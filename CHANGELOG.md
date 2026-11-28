@@ -7,6 +7,17 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **The `llms-txt` export names each entity's own address.** The type
+  line of every entity in the document (`memstead export --format
+  llms-txt`, and `/llms-full.txt` on a deployment) now ends with the
+  address of that entity's page: absolute under `--base-url` or on a
+  deployment, the document-relative `entity/<id>` otherwise. A reader
+  holding only this document could not cite an entity before, because
+  the id appeared in other entities' links but never in the entity's
+  own block.
+
 ## [0.29.1] - 2026-11-26
 
 ### Added

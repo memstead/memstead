@@ -5,8 +5,9 @@
 //! The document is built to be *swallowed whole*: an agent whose goal is
 //! "understand this graph fast" reads one document instead of walking the
 //! graph entity by entity. That is why the shape is what it is — every
-//! non-stub entity exactly once, in stable order, with its type visible and
-//! its references resolved to links that work from inside the flat document.
+//! non-stub entity exactly once, in stable order, with its type and its own
+//! address visible and its references resolved to links that work from inside
+//! the flat document.
 //!
 //! **This lives in the engine so the served and exported documents cannot
 //! drift.** It was previously deployment-local, and matching the deployed
@@ -329,9 +330,11 @@ impl crate::Engine {
             format!("The wider project:\n{lines}\n")
         };
         let links_sentence = if ctx.href_prefix.is_empty() {
-            "Entity references are relative links to that entity's own page."
+            "Entity references are relative links to that entity's own page. The address after \
+             each type line is the entity's own page."
         } else {
-            "Entity references are absolute links to that entity's own page."
+            "Entity references are absolute links to that entity's own page. The address after \
+             each type line is the entity's own page."
         };
 
         let scope_sentence = if chain.is_some() {
@@ -359,13 +362,22 @@ Provenance: {provenance}\n\n\
                 continue;
             };
             let md = strip_frontmatter(&render::render_entity_markdown(entity, None));
+            // The entity's own address rides on the type line. The document
+            // is read whole and cited from, and a reader that has only this
+            // document cannot derive an entity's page from its title: the id
+            // appears nowhere else in the entity's own block.
+            let address = if ctx.href_prefix.is_empty() {
+                format!("entity/{id}")
+            } else {
+                format!("{}/entity/{id}", ctx.href_prefix)
+            };
             let typed = match md.split_once('\n') {
                 Some((title_line, rest)) => format!(
-                    "{title_line}\n\n_Type: {}_\n\n{}",
+                    "{title_line}\n\n_Type: {}_ · {address}\n\n{}",
                     entity.entity_type,
                     rest.trim_start_matches('\n')
                 ),
-                None => format!("{md}\n\n_Type: {}_", entity.entity_type),
+                None => format!("{md}\n\n_Type: {}_ · {address}", entity.entity_type),
             };
             let linked = linkify_wikilinks(typed, &id_titles, &ctx.href_prefix, mem);
             // The header's `Provenance:` line vouches for the document as a
