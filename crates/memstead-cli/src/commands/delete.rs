@@ -1,4 +1,6 @@
 //! `memstead delete` — remove an entity, its file, and all its relationships.
+//! On a mem-repo workspace the entity is buried and stays readable and
+//! restorable; on a filesystem-mem the delete is final. The output says which.
 //!
 //! `--dry-run` does a non-destructive preview by reading the entity and
 //! counting its relations; no engine-side dry-run exists — the MCP tool

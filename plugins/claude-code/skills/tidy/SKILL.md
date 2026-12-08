@@ -50,7 +50,7 @@ Apply only the approved items, each through the Memstead tools:
 - Create a missing entity with `memstead_create`.
 - Add or remove a relationship with `memstead_relate`.
 - Fill a field or rewrite a section with `memstead_update`.
-- Remove a genuinely dead entity with `memstead_delete`.
+- Remove a genuinely dead entity with `memstead_delete`. The response's `buried` says what became of it: on a mem with history it is buried (still readable by its id, restorable by creating it again under the same title), on a folder mem the delete is final. Say which when you report.
 
 When you are done, re-run `memstead_health` and report what changed and what remains open.
 

@@ -602,6 +602,71 @@ mod tests {
     /// carried through the canonical re-pack. An engine older than the
     /// member sees an unrecognised `.memstead/` file, which it tolerates
     /// and ignores (the rule `unknown_meta_member_is_tolerated` pins).
+    /// The burial records are a recognised member: threaded through the
+    /// extract and the canonical re-pack verbatim, refused when they do
+    /// not parse, and refused when a record names an entity the archive
+    /// carries as live (a record and a live entity never stand at one
+    /// id). No body of a buried entity is a member, so the record is
+    /// all an installed mem knows of it.
+    #[test]
+    fn recognises_the_burials_member_and_refuses_one_that_names_a_live_entity() {
+        let records = br#"{"version":1,"buried":{"gone":{"title":"Gone","entity_type":"spec","file_path":"gone.md","last_write":"0000000000000000000000000000000000000000","buried_at":"2026-01-01T00:00:00Z"}}}"#;
+        let archive = build_archive(&[
+            (".memstead/config.json", ok_config()),
+            (".memstead/burials.json", records),
+            ("foo.md", b"# Foo\n"),
+        ]);
+        let entries = extract_entries(&archive, &ValidatorLimits::DEFAULT).unwrap();
+        assert_eq!(entries.burials_bytes.as_deref(), Some(&records[..]));
+        assert_eq!(
+            entries.markdown_files.len(),
+            1,
+            "the member is not an entity"
+        );
+        let config: memstead_schema::PublishedMemConfig =
+            serde_json::from_slice(ok_config()).unwrap();
+        let repacked = crate::validator::canonical::canonical_bytes(
+            &config,
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(records),
+        )
+        .unwrap();
+        let again = extract_entries(&repacked, &ValidatorLimits::DEFAULT).unwrap();
+        assert_eq!(again.burials_bytes.as_deref(), Some(&records[..]));
+
+        let broken = build_archive(&[
+            (".memstead/config.json", ok_config()),
+            (".memstead/burials.json", b"not records"),
+            ("foo.md", b"# Foo\n"),
+        ]);
+        let err = extract_entries(&broken, &ValidatorLimits::DEFAULT).unwrap_err();
+        assert!(
+            matches!(err, ValidationError::InvalidBurialsMember { .. }),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains(".memstead/burials.json"), "{err}");
+
+        let names_live = br#"{"version":1,"buried":{"foo":{"title":"Foo","entity_type":"spec","file_path":"foo.md","last_write":"0000000000000000000000000000000000000000","buried_at":"2026-01-01T00:00:00Z"}}}"#;
+        let both = build_archive(&[
+            (".memstead/config.json", ok_config()),
+            (".memstead/burials.json", names_live),
+            ("foo.md", b"# Foo\n"),
+        ]);
+        let err = extract_entries(&both, &ValidatorLimits::DEFAULT).unwrap_err();
+        match &err {
+            ValidationError::InvalidBurialsMember { reason } => {
+                assert!(reason.contains("`foo`"), "{reason}")
+            }
+            other => panic!("expected InvalidBurialsMember, got {other:?}"),
+        }
+    }
+
     #[test]
     fn recognises_and_repacks_the_proposals_member_and_refuses_a_malformed_one() {
         let record = br#"{"version":1,"proposals":[{"id":"f@b","proposer":"p","ancestor":"a","base":"b","target_tip":"t","merged_by":"m","at":"2026-09-20T00:00:00Z","entities":{"foo":{"disposition":"reject","reason":"weak","content_hash":"h1"}}}]}"#;

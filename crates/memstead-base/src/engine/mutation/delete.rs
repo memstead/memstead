@@ -1,5 +1,7 @@
 //! `Engine::delete_entity` — remove an entity from a mount's backend
-//! and the in-memory store.
+//! and the in-memory store. On a backend that keeps history the delete
+//! buries: a record staged into the same commit keeps the id
+//! addressable ([`crate::burial`]). On one that keeps none it is final.
 
 use std::path::Path;
 
@@ -82,6 +84,16 @@ impl Engine {
     }
 
     /// Delete an entity from its mount.
+    ///
+    /// What the delete leaves depends on the storage, and
+    /// [`DeleteEntityOutcome::buried`] says which. Where the backend
+    /// keeps history (git-branch) the entity is buried: its file leaves
+    /// the tip with its edges, and a burial record written in the same
+    /// commit names the write that last held the body, so the entity
+    /// read, a search over the buried layer, the history query and a
+    /// create onto the id all still reach it. Where the backend holds
+    /// one state (folder, in-memory) the delete is final and no record
+    /// is written. A stub has no body either way.
     ///
     /// Binary semantics — there is no force flag. The engine partitions
     /// incoming references by the source mem's
