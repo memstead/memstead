@@ -290,6 +290,20 @@ fn search_reaches_the_buried_layer_only_when_asked() {
         search(&engine, "angstr", true).is_empty(),
         "half a word finds nothing, as on the front"
     );
+    // A term of several words is matched inside one field: "notes spec"
+    // runs from the title's last word into the type, and is in neither.
+    assert_eq!(
+        search(&engine, "Ångström notes", true),
+        [(cafe.to_string(), Some("buried"))]
+    );
+    assert!(
+        search(&engine, "notes spec", true).is_empty(),
+        "words that straddle two fields of the record match nothing"
+    );
+    assert!(
+        search(&engine, "spec accented", true).is_empty(),
+        "nor from the type into the summary"
+    );
     // An asked search that finds nothing still says the layer was read.
     let none = engine
         .search(&SearchScope {

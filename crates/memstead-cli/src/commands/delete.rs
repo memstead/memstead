@@ -206,8 +206,9 @@ fn run_filesystem(
 /// referrer classification comes straight from the engine's delete guard
 /// (`classify_delete_referrers`), so the preview's verdict matches what
 /// the real `memstead delete` would do: Write-Mem referrers would refuse
-/// with `HAS_INCOMING_REFS`; ReadOnly-only referrers would proceed via
-/// the residual-stub demotion; none would remove cleanly. The agent can
+/// with `HAS_INCOMING_REFS`; ReadOnly-only referrers would proceed and
+/// keep the id as their target (the buried entity on a storage with
+/// history, a residual stub otherwise); none would remove cleanly. The agent can
 /// branch on the preview alone without re-encoding the deletion ruleset.
 fn print_dry_run(
     ctx: &CliContext,

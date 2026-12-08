@@ -732,8 +732,14 @@ impl FoldedQuery {
     }
 }
 
-fn record_contains(haystack: &str, needle: &Option<String>) -> bool {
-    needle.as_deref().is_some_and(|n| haystack.contains(n))
+/// Whether a folded term occurs in one of a record's folded fields.
+/// Each field is matched on its own, as the front matches a phrase
+/// inside one field: words that run from the end of the title into the
+/// type, or from the type into the summary, are in no field.
+fn record_contains(fields: &[String], needle: &Option<String>) -> bool {
+    needle
+        .as_deref()
+        .is_some_and(|n| fields.iter().any(|field| field.contains(n)))
 }
 
 /// One hit per burial record `query` matches, across the mems in scope.
@@ -773,12 +779,12 @@ fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec
             }
             let mut score = 0.0f32;
             if let (Some(q), Some(folded)) = (query, folded.as_ref()) {
-                let haystack = match q.field.as_deref() {
-                    None => fold_for_record_match(
-                        &mut analyzer,
-                        &format!("{} {} {}", record.title, record.entity_type, record.summary),
-                    ),
-                    Some("title") => fold_for_record_match(&mut analyzer, &record.title),
+                let haystack: Vec<String> = match q.field.as_deref() {
+                    None => [&record.title, &record.entity_type, &record.summary]
+                        .into_iter()
+                        .map(|field| fold_for_record_match(&mut analyzer, field))
+                        .collect(),
+                    Some("title") => vec![fold_for_record_match(&mut analyzer, &record.title)],
                     Some(_) => continue,
                 };
                 if folded

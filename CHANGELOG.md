@@ -26,7 +26,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - `memstead search --include-buried` and `memstead_search` with
     `include_buried: true` also match the burial records, on title,
     type and summary, never on the body, by whole words with case and
-    diacritics folded as on the front (`cafe` finds `Café`). Every hit
+    diacritics folded as on the front (`cafe` finds `Café`), each of
+    the three matched on its own (a phrase is inside one of them or
+    matches nothing). Every hit
     then carries `layer` (`front` or `buried`) and the facets count
     `by_layer`, with both keys, a zero included. Without the opt-in a
     search answers as before and never returns a buried entity, under
@@ -62,7 +64,10 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     that is no entity slug in normal form, is refused.
   - A proposal merge buries what it deletes and restores what it
     creates onto a buried id, as the direct verbs do, and its receipt's
-    `warnings` carry `BURIED_ID_ADOPTED` and `EDGE_TARGET_BURIED`.
+    `warnings` carry `BURIED_ID_ADOPTED` and `EDGE_TARGET_BURIED`. The
+    burial record of a merged deletion points at the proposal and
+    repeats none of its words: the merge's note and the disposition's
+    reason stay in the proposal record.
   - `memstead delete --dry-run` says what the delete would leave
     (`would_bury` in JSON, a `Leaves:` line in text), and for a stub
     that the reason is the stub: it has no body on any storage.
@@ -99,8 +104,10 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   noted record of every id the mem's history knew, so a deleted
   entity's id and the note of its delete left with the archive, and
   so did an id renamed away. It now holds one record per entity the
-  archive carries and nothing else. An installed mem answers
-  `memstead entity <id> --provenance` for those as before.
+  archive carries and nothing else, and never takes the note of a
+  delete as the rationale of an entity that was brought back after it.
+  An installed mem answers `memstead entity <id> --provenance` for the
+  carried entities as before.
 
 ### Security
 

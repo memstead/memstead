@@ -1006,10 +1006,20 @@ impl Engine {
                                         file_path: file_path.clone(),
                                         last_write: parent.clone(),
                                         buried_at: buried_at.clone(),
-                                        note: note
-                                            .map(str::trim)
-                                            .filter(|n| !n.is_empty())
-                                            .map(String::from),
+                                        // The record points at the
+                                        // proposal and repeats none of
+                                        // its words: the merge's note
+                                        // and the disposition's reason
+                                        // have one home, the proposal
+                                        // record, which an archive
+                                        // publishes by design. A burial
+                                        // note is what an archive never
+                                        // carries, so the two are kept
+                                        // apart.
+                                        note: Some(format!(
+                                            "deleted by the merge of proposal `{fork}`; \
+                                             the proposal record holds the reason"
+                                        )),
                                         identity: Some(proposer.clone()),
                                         successors: Vec::new(),
                                     },

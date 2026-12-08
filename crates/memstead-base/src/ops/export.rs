@@ -47,7 +47,9 @@ use crate::validator::canonical::canonical_json;
 /// archive does not carry (a deleted or buried entity, an id renamed
 /// away) stays behind, its note with it: the newest record of such an id
 /// is the note of the delete, and neither that nor the id is part of
-/// what the archive publishes.
+/// what the archive publishes. For the same reason a delete's note is
+/// never the rationale of a carried entity (one brought back after a
+/// burial): the newest noted record of another kind is.
 pub fn build_archive_provenance(
     records: &[Provenance],
     entity_paths: &[String],
@@ -98,6 +100,12 @@ pub fn build_redacted_archive_provenance(
         };
         let path = EntityId(entity.to_string()).path().to_string();
         if path.is_empty() || !carried.contains(path.as_str()) {
+            continue;
+        }
+        // The note of a delete says why an entity left, never why the
+        // one the archive carries is as it is: a carried entity whose
+        // history holds a delete was brought back after it.
+        if matches!(r.kind, crate::provenance::ProvenanceKind::Delete) {
             continue;
         }
         let (note, counts) = crate::ops::redaction::redact(note);

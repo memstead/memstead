@@ -105,8 +105,10 @@ impl Engine {
     /// - only **ReadOnly-mount** referrers → delete the file +
     ///   commit, then demote the in-memory entity to a stub at the
     ///   same id so the surviving incoming edges keep a valid target.
-    ///   A `RESIDUAL_STUB_FOR_READONLY_REFERRERS` warning rides on
-    ///   the outcome;
+    ///   Where the delete buried (a storage with history) that stub
+    ///   reads as the buried entity; where the delete is final it is
+    ///   a residual stub. A `RESIDUAL_STUB_FOR_READONLY_REFERRERS`
+    ///   warning rides on the outcome;
     /// - no referrers → clean removal (file + store entry + cascading
     ///   edges). Orphaned stubs whose last incoming edge was the
     ///   deleted entity are GC'd.

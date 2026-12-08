@@ -148,10 +148,14 @@ who reaches them.
   nothing of the entity's content or type.
 - **Integrity checks see the view's mems only.** A delete or rename
   from a view does not know of entities in unmounted mems that link to
-  the target. The reference is left dangling there, and the store's
-  health read shows it: `memstead health --include dangling_links,stubs`
-  lists a body link under dangling links and a relation's target under
-  stubs.
+  the target. After a rename the reference is left dangling there, and
+  the store's health read shows it: `memstead health --include
+  dangling_links,stubs` lists a body link under dangling links and a
+  relation's target under stubs. After a delete nothing dangles: a
+  view's mems are git-branch mems, so the delete buries, and the
+  reference in the unmounted mem points at a buried entity
+  (`memstead relations` marks it `(buried)`) that the store still reads
+  by its id and a create under the same title brings back.
 - **Checks of a git-branch mem live in the store.** A check recorded
   through a view lands on the mem's checks ref in the store, and every
   view and the store's own workspace read it. A folder mem's checks

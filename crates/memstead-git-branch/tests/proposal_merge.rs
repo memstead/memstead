@@ -815,7 +815,9 @@ fn merge_lands_the_six_shapes_under_two_identities_with_checks_and_the_record() 
     );
     // The deletion the merge landed buried gamma in the target, as a
     // delete does: the record names the tip before the proposer's
-    // commit, the proposer and the merge's note, and the last body the
+    // commit and the proposer, its note points at the proposal and
+    // repeats none of the merge's words (those live in the proposal
+    // record, which an archive publishes), and the last body the
     // TARGET held reads back from history, in the engine that merged
     // and in one booted from storage. The rename is no burial.
     for engine in [&engine, &engine2] {
@@ -824,14 +826,16 @@ fn merge_lands_the_six_shapes_under_two_identities_with_checks_and_the_record() 
         let buried = view.buried.expect("gamma is buried in the target");
         assert_eq!(buried.body, memstead_base::burial::BuriedBody::Read);
         assert_eq!(buried.record.identity.as_deref(), Some(PROPOSER));
+        let note = buried.record.note.as_deref().expect("a pointer note");
+        assert!(note.contains("the merge of proposal"), "{note}");
         assert_eq!(view.entity.sections["identity"], "gamma stands");
         assert!(engine.burial(&EntityId::new("specs", "delta")).is_none());
     }
     // A create onto the id the merge buried restores gamma, and its
     // story covers the first life, the merge that buried it and the
-    // restore. The first grade of the burial plan found the story cut
-    // down to the restoring create on this route: the walk looked for a
-    // delete of its own and took the merge for no burial.
+    // restore. The walk must not look for a delete of its own only and
+    // take the merge for no burial: the story would then be cut down to
+    // the restoring create.
     let mut engine = engine;
     create(
         &mut engine,
