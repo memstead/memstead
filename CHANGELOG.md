@@ -71,6 +71,15 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **The MCP server instructions grew past 12.8 kB** (now within
   13.1 kB) to say what a delete leaves.
 
+### Security
+
+- **`serde_json` 1.0.157 and `curve25519-dalek` 5.1.0.** The lock moves
+  past RUSTSEC-2026-0649, -0650 and -0659 (`serde_json`: a stack
+  overflow on deeply nested untrusted input, a `RawValue` read that
+  skipped validation, a non-UTF-8 error message) and RUSTSEC-2026-0620
+  (`curve25519-dalek`: a scalar-multiplication bug in the AVX-512
+  backend). No engine code changed for them.
+
 - **The `llms-txt` export names each entity's own address.** The type
   line of every entity in the document (`memstead export --format
   llms-txt`, and `/llms-full.txt` on a deployment) now ends with the
