@@ -25,10 +25,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     A bare slug that only a buried entity carries resolves to it.
   - `memstead search --include-buried` and `memstead_search` with
     `include_buried: true` also match the burial records, on title,
-    type and summary, never on the body. Every hit then carries `layer`
-    (`front` or `buried`) and the facets count `by_layer`. Without the
-    opt-in a search answers as before and never returns a buried
-    entity, under any filter.
+    type and summary, never on the body, by whole words with case and
+    diacritics folded as on the front (`cafe` finds `Café`). Every hit
+    then carries `layer` (`front` or `buried`) and the facets count
+    `by_layer`, with both keys, a zero included. Without the opt-in a
+    search answers as before and never returns a buried entity, under
+    any filter.
   - The entity's history reads on, the burial being one touch.
   - A create under the same title lands on the buried id through the
     ordinary write gate, removes the record in the same commit and
@@ -51,7 +53,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - A `.mem` archive seals, as `.memstead/burials.json`, a reduced
     record (title, type, when it was buried) for each buried entity a
     live one still cites, and nothing of the others: no summary, no
-    note, no identity, no body. Deleting an entity and then publishing
+    note, no identity, no body. The provenance member no longer names
+    it either (see Changed). Deleting an entity and then publishing
     the mem publishes nothing of it beyond what a citation already
     shows. On an installed mem such an id answers with the record and
     `body: not_carried`, and the edge to it resolves. An archive whose
@@ -61,7 +64,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     creates onto a buried id, as the direct verbs do, and its receipt's
     `warnings` carry `BURIED_ID_ADOPTED` and `EDGE_TARGET_BURIED`.
   - `memstead delete --dry-run` says what the delete would leave
-    (`would_bury` in JSON, a `Leaves:` line in text).
+    (`would_bury` in JSON, a `Leaves:` line in text), and for a stub
+    that the reason is the stub: it has no body on any storage.
   The delete responses carry `buried: true|false`, and the CLI says in
   words which it was.
 
@@ -81,15 +85,6 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **The MCP server instructions grew past 12.8 kB** (now within
   13.1 kB) to say what a delete leaves.
 
-### Security
-
-- **`serde_json` 1.0.157 and `curve25519-dalek` 5.1.0.** The lock moves
-  past RUSTSEC-2026-0649, -0650 and -0659 (`serde_json`: a stack
-  overflow on deeply nested untrusted input, a `RawValue` read that
-  skipped validation, a non-UTF-8 error message) and RUSTSEC-2026-0620
-  (`curve25519-dalek`: a scalar-multiplication bug in the AVX-512
-  backend). No engine code changed for them.
-
 - **The `llms-txt` export names each entity's own address.** The type
   line of every entity in the document (`memstead export --format
   llms-txt`, and `/llms-full.txt` on a deployment) now ends with the
@@ -98,6 +93,23 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   holding only this document could not cite an entity before, because
   the id appeared in other entities' links but never in the entity's
   own block.
+
+- **The provenance member of a `.mem` archive speaks of carried
+  entities only.** `.memstead/provenance.json` used to keep the newest
+  noted record of every id the mem's history knew, so a deleted
+  entity's id and the note of its delete left with the archive, and
+  so did an id renamed away. It now holds one record per entity the
+  archive carries and nothing else. An installed mem answers
+  `memstead entity <id> --provenance` for those as before.
+
+### Security
+
+- **`serde_json` 1.0.157 and `curve25519-dalek` 5.1.0.** The lock moves
+  past RUSTSEC-2026-0649, -0650 and -0659 (`serde_json`: a stack
+  overflow on deeply nested untrusted input, a `RawValue` read that
+  skipped validation, a non-UTF-8 error message) and RUSTSEC-2026-0620
+  (`curve25519-dalek`: a scalar-multiplication bug in the AVX-512
+  backend). No engine code changed for them.
 
 ## [0.29.1] - 2026-11-26
 

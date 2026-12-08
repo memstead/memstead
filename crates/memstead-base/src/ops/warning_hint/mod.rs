@@ -573,16 +573,18 @@ pub enum WarningHint {
     },
     /// `memstead_delete` (or `memstead_rename`, when implemented) on a
     /// Write-Mem entity that had **no** Write-Mem referrers but
-    /// **does** have ReadOnly-mount referrers. The on-disk file is
-    /// removed and committed; the in-memory entity is demoted to a
-    /// stub at the same id so the surviving incoming edges from the
-    /// ReadOnly mount(s) keep a valid target. The agent sees
-    /// `memstead_entity <id>` returning a stub immediately and not
-    /// stale data after a server reload — fresh boot from disk
-    /// reconstructs the same stub via the parser's auto-stub-on-
-    /// unresolved-link path. `referrers` carries the surviving
-    /// ReadOnly source ids so the agent can either accept the stub
-    /// or uninstall the archive.
+    /// **does** have ReadOnly-mount referrers. The file is removed
+    /// and committed, and the id stays a valid target for the
+    /// surviving incoming edges from the ReadOnly mount(s). What
+    /// stands at the id follows the storage of the mem. On a mem
+    /// with history the delete buried: `memstead_entity <id>` returns
+    /// the buried entity and no reader counts a stub there. On a mem
+    /// that holds one state the in-memory entity is demoted to a stub
+    /// at the same id, and a fresh boot reconstructs the same stub
+    /// via the parser's auto-stub-on-unresolved-link path. The delete
+    /// response's `buried` says which. `referrers` carries the
+    /// surviving ReadOnly source ids so the agent can either accept
+    /// what stands there or uninstall the archive.
     ResidualStubForReadOnlyReferrers {
         id: EntityId,
         referrers: Vec<EntityId>,

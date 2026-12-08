@@ -229,6 +229,9 @@ pub enum StubKind {
     /// live in ReadOnly mounts at the time. The in-memory stub
     /// preserves those edges so `incoming(<old-id>)` stays
     /// consistent with what a fresh boot from disk would produce.
+    /// Where the delete buried (a mem with history), the stub at the
+    /// id is tagged [`StubKind::Buried`] instead and reads as the
+    /// buried entity.
     /// `since_commit` records the commit that produced the demote;
     /// `readonly_referrers` snapshots the surviving source ids at
     /// mutation time (not live-updated).

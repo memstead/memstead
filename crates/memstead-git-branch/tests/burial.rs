@@ -275,6 +275,38 @@ fn search_reaches_the_buried_layer_only_when_asked() {
         search(&engine, "bodyonlyword", true).is_empty(),
         "a word only the body holds finds nothing: the body is not read"
     );
+    // A buried record matches the way the front does: whole words,
+    // case and diacritics folded.
+    let cafe = create(&mut engine, "Café Ångström notes", "accented identity");
+    delete(&mut engine, &cafe, "left").expect("delete lands");
+    for term in ["cafe", "CAFÉ", "angstrom", "Ångström"] {
+        assert_eq!(
+            search(&engine, term, true),
+            [(cafe.to_string(), Some("buried"))],
+            "`{term}` finds the buried title as it would a live one"
+        );
+    }
+    assert!(
+        search(&engine, "angstr", true).is_empty(),
+        "half a word finds nothing, as on the front"
+    );
+    // An asked search that finds nothing still says the layer was read.
+    let none = engine
+        .search(&SearchScope {
+            query: Some(Query {
+                any: vec!["nosuchwordanywhere".to_string()],
+                ..Default::default()
+            }),
+            include_buried: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(none.hits.is_empty());
+    let facets = none.facets.unwrap();
+    assert_eq!(
+        (facets.by_layer.get("front"), facets.by_layer.get("buried")),
+        (Some(&0), Some(&0))
+    );
     // Every hit names its layer once the layer is asked for.
     let both = engine
         .search(&SearchScope {
@@ -292,11 +324,13 @@ fn search_reaches_the_buried_layer_only_when_asked() {
         [
             ("specs--beta".to_string(), Some("front")),
             ("specs--alpha".to_string(), Some("buried")),
-        ]
+            (cafe.to_string(), Some("buried")),
+        ],
+        "the front first, then the buried"
     );
     let facets = both.facets.unwrap();
     assert_eq!(facets.by_layer.get("front"), Some(&1));
-    assert_eq!(facets.by_layer.get("buried"), Some(&1));
+    assert_eq!(facets.by_layer.get("buried"), Some(&2));
     // And none without it: no layer on a hit, no facet.
     let front = engine.search(&SearchScope::default()).unwrap();
     assert!(front.hits.iter().all(|h| h.layer.is_none()));
@@ -512,19 +546,45 @@ fn an_archive_seals_the_records_without_bodies() {
         sealed.get("zed").is_none(),
         "an uncited buried entity is not sealed"
     );
-    let archive_text = String::from_utf8_lossy(&bytes);
+    // Every member that carries prose, the provenance member included:
+    // the newest note of a buried id is the note of its delete.
+    let members: Vec<(&str, std::borrow::Cow<'_, str>)> = [
+        ("burials", entries.burials_bytes.as_deref()),
+        ("provenance", entries.provenance_bytes.as_deref()),
+        ("checks", entries.checks_bytes.as_deref()),
+        ("anchors", entries.anchors_bytes.as_deref()),
+        ("proposals", entries.proposals_bytes.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(name, bytes)| Some((name, String::from_utf8_lossy(bytes?))))
+    .collect();
     for word in ["secretbodyword", "anothersecretword", "private remark"] {
         assert!(
             !entries
                 .markdown_files
                 .iter()
-                .any(|m| m.content.contains(word))
-                && !String::from_utf8_lossy(entries.burials_bytes.as_deref().unwrap())
-                    .contains(word),
-            "`{word}` left with the archive"
+                .any(|m| m.content.contains(word)),
+            "`{word}` left with the archive in an entity"
         );
+        for (name, text) in &members {
+            assert!(
+                !text.contains(word),
+                "`{word}` left with the archive in the {name} member"
+            );
+        }
     }
-    let _ = archive_text;
+    let provenance: serde_json::Value =
+        serde_json::from_slice(entries.provenance_bytes.as_deref().expect("provenance")).unwrap();
+    let named: Vec<&String> = provenance["entities"]
+        .as_object()
+        .expect("per-entity records")
+        .keys()
+        .collect();
+    assert_eq!(
+        named,
+        ["beta"],
+        "the provenance member names carried entities only"
+    );
     assert!(
         entries.markdown_files.iter().all(|m| m.path != "alpha.md"),
         "no body of the buried entity is a member"

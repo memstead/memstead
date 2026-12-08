@@ -84,7 +84,7 @@ pub struct SearchParams {
     )]
     pub stub: Option<bool>,
     #[schemars(
-        description = "Include the buried layer: entities that left the front of their mem (deleted on a mem with history), matched on their burial record's title, type and one-line summary, never on the body. Default false: a search sees the front. With it every hit carries `layer` (`front` | `buried`) and `facets.by_layer` counts both; read a buried hit with memstead_entity. Buried hits are not reached by `related_to` / `expand_via` and not selected by `filters`, `range_filters` or `edge_type`."
+        description = "Include the buried layer: entities that left the front of their mem (deleted on a mem with history), matched on their burial record's title, type and one-line summary, never on the body, by whole words folded like the front's. Default false: a search sees the front. With it every hit carries `layer` (`front` | `buried`) and `facets.by_layer` counts both (zeros included); read a buried hit with memstead_entity. Buried hits are not reached by `related_to` / `expand_via` and not selected by `filters`, `range_filters` or `edge_type`."
     )]
     pub include_buried: Option<bool>,
     #[schemars(

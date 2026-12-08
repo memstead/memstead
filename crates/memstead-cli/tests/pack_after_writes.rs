@@ -242,6 +242,13 @@ fn below_the_threshold_and_in_a_folder_mem_no_git_process_is_started() {
     let root = TempDir::new().unwrap();
     let (ws, gitdir) = workspace(root.path());
     let (bin, log) = stand_in(root.path(), 0);
+    // "Below the threshold" must not hang on where three writes' objects
+    // happen to hash. At the lowered threshold a second object in the
+    // judged bucket is already over it, and one of the first write's
+    // objects (a tree that names the engine version) lands there on
+    // some builds, so about one run in twenty was over by chance. Git's
+    // own default threshold is out of three writes' reach on any build.
+    git(&gitdir, &["config", "gc.auto", "6700"], None);
     for title in ["First", "Second", "Third"] {
         let (succeeded, printed) = run(&ws, Some(&bin), &spec_args("notes", title));
         assert!(succeeded, "{printed}");
@@ -252,6 +259,7 @@ fn below_the_threshold_and_in_a_folder_mem_no_git_process_is_started() {
         fs::read_to_string(&log).unwrap_or_default()
     );
 
+    git(&gitdir, &["config", "gc.auto", "256"], None);
     seed_the_bucket(&gitdir);
     let (succeeded, printed) = run(&ws, Some(&bin), &spec_args("papers", "On Paper"));
     assert!(succeeded, "{printed}");

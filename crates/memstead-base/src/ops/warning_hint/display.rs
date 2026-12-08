@@ -612,13 +612,14 @@ impl fmt::Display for WarningHint {
             }
             WarningHint::ResidualStubForReadOnlyReferrers { id, referrers } => write!(
                 f,
-                "{id} was deleted from disk but {n} read-only-mount \
-                 referrer(s) still target it; the in-memory entity is \
-                 demoted to a stub at the same id so the surviving \
-                 incoming edges keep a valid target. Surviving referrers: \
-                 [{}]. Either accept the stub or remove the source mount \
-                 (`memstead uninstall <mem>`) — read-only content cannot \
-                 be rewritten by the engine.",
+                "{id} was deleted but {n} read-only-mount referrer(s) \
+                 still target it, so the id stays a valid target for \
+                 their edges: where the delete buried (`buried: true`, \
+                 a mem with history) it reads as the buried entity, on \
+                 a mem without history a stub stays at the id. \
+                 Surviving referrers: [{}]. Either accept that or \
+                 remove the source mount (`memstead uninstall <mem>`): \
+                 read-only content cannot be rewritten by the engine.",
                 referrers
                     .iter()
                     .map(|r| r.to_string())

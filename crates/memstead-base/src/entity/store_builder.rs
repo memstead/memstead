@@ -217,8 +217,10 @@ fn scan_nested_prefix_drift(
             // entity is *missing* is left to fire (it may be genuine
             // rename-drift where a suffix-sibling mem holds the real
             // entity — see `suffix_collision_resolves_first_match`).
+            // A buried target is the same case: the link names an
+            // entity that left the front and still answers at its id.
             if ctx.mem_names.iter().any(|v| v.as_str() == target_mem)
-                && store.get(&target_id).is_some_and(|e| !e.stub)
+                && (store.get(&target_id).is_some_and(|e| !e.stub) || store.is_buried(&target_id))
             {
                 continue;
             }
@@ -1160,6 +1162,60 @@ mod tests {
         assert!(
             warnings2.is_empty(),
             "a well-formed link to an existing target is silent: {warnings2:?}"
+        );
+    }
+
+    /// A cross-mem link to a buried entity is a link to something that
+    /// still answers at its id: no drift warning, as for a live target.
+    #[test]
+    fn a_cross_mem_link_to_a_buried_entity_is_no_drift() {
+        let fallback = default_fallback();
+        let mem_names = vec!["alpha".to_string(), "beta".to_string()];
+        let known_suffixes = mem_names.clone();
+        let author = || real_entity("beta--author", &[("purpose", "[[alpha--gone]]")]);
+        let load = |store: &mut Store| {
+            let mut warnings = Vec::new();
+            push_entities_into_store(
+                store,
+                vec![author()],
+                &fallback,
+                Some(LoadCollector {
+                    warnings: &mut warnings,
+                    known_suffixes: &known_suffixes,
+                    mem_names: &mem_names,
+                }),
+            );
+            warnings
+        };
+
+        let mut missing = Store::new();
+        assert_eq!(
+            load(&mut missing).len(),
+            1,
+            "a target that names nothing fires"
+        );
+
+        let mut buried = Store::new();
+        let mut sidecar = crate::burial::BurialSidecar::default();
+        sidecar.set(
+            "gone",
+            crate::burial::BurialRecord {
+                title: "Gone".to_string(),
+                entity_type: "spec".to_string(),
+                summary: String::new(),
+                file_path: "gone.md".to_string(),
+                last_write: String::new(),
+                buried_at: "2026-01-01T00:00:00Z".to_string(),
+                note: None,
+                identity: None,
+                successors: Vec::new(),
+            },
+        );
+        buried.set_burials("alpha", sidecar);
+        let warnings = load(&mut buried);
+        assert!(
+            warnings.is_empty(),
+            "a buried target is silent: {warnings:?}"
         );
     }
 

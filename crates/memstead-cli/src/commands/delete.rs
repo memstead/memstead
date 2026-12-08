@@ -64,8 +64,7 @@ fn run_mem_repo(
         return print_dry_run(
             ctx,
             &id,
-            &entity.title,
-            &entity.file_path,
+            &entity,
             &referrers,
             outgoing,
             engine.delete_would_bury(&id),
@@ -141,8 +140,7 @@ fn run_filesystem(
         return print_dry_run(
             ctx,
             &id,
-            &entity.title,
-            &entity.file_path,
+            &entity,
             &referrers,
             outgoing,
             engine.delete_would_bury(&id),
@@ -214,12 +212,12 @@ fn run_filesystem(
 fn print_dry_run(
     ctx: &CliContext,
     id: &EntityId,
-    title: &str,
-    file_path: &str,
+    entity: &memstead_base::Entity,
     referrers: &memstead_base::DeleteReferrers,
     outgoing: usize,
     would_bury: bool,
 ) -> anyhow::Result<()> {
+    let (title, file_path, stub) = (&entity.title, &entity.file_path, entity.stub);
     let blocking = &referrers.write_referrers;
     let readonly = &referrers.readonly_referrers;
     let incoming = blocking.len() + readonly.len();
@@ -267,9 +265,15 @@ fn print_dry_run(
                 blocking.len()
             )
         } else if !readonly.is_empty() {
+            // What stands at the id for them follows the storage.
             format!(
-                "would PROCEED — {} read-only referrer(s) keep a residual stub at this id",
-                readonly.len()
+                "would PROCEED — {} read-only referrer(s) keep this id as their target ({})",
+                readonly.len(),
+                if would_bury {
+                    "it will read as the buried entity"
+                } else {
+                    "a residual stub stays there"
+                }
             )
         } else {
             "would PROCEED — clean removal".to_string()
@@ -286,6 +290,10 @@ fn print_dry_run(
                 "- Leaves: a burial record. The entity stays readable from the mem's history \
                  and a create under the same title brings it back"
                     .to_string()
+            } else if stub {
+                // A stub has no body on any storage: the reason is the
+                // stub, never the storage.
+                "- Leaves: nothing. A stub has no body, so there is nothing to bury".to_string()
             } else {
                 "- Leaves: nothing. This mem's storage keeps no history, so the delete is final"
                     .to_string()

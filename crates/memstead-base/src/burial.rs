@@ -29,9 +29,11 @@
 //! for it ([`crate::Engine::entity_view`]).
 //!
 //! A mem without history (a folder mem, an in-memory mem) writes no
-//! record: its delete is final, and says so. An archive seals the
-//! records without bodies, so an installed mem still resolves an edge to
-//! a buried entity and says that the body is not carried.
+//! record: its delete is final, and says so. An archive seals a reduced
+//! record (title, type, when it was buried) for each buried entity a
+//! live one still cites and nothing of the others, so an installed mem
+//! still resolves an edge to a buried entity and says that the body is
+//! not carried.
 
 use std::collections::BTreeMap;
 
@@ -275,6 +277,25 @@ pub fn mark_envelope_targets(envelope: &mut serde_json::Value, targets: &[String
                 .and_then(|t| t.as_str())
                 .is_some_and(|t| targets.iter().any(|b| b == t));
         if is_buried_target && let Some(obj) = row.as_object_mut() {
+            obj.insert("target_buried".into(), serde_json::Value::Bool(true));
+        }
+    }
+}
+
+/// The same mark on a relations listing (`{ outgoing: [...], incoming:
+/// [...] }`, what [`crate::render::render_relations_json`] builds): every
+/// outgoing row whose target `is_buried` names carries `target_buried:
+/// true`. One marker for every reader that prints that listing.
+pub fn mark_relation_rows(listing: &mut serde_json::Value, is_buried: impl Fn(&str) -> bool) {
+    let Some(rows) = listing.get_mut("outgoing").and_then(|r| r.as_array_mut()) else {
+        return;
+    };
+    for row in rows {
+        let buried = row
+            .get("target")
+            .and_then(|t| t.as_str())
+            .is_some_and(&is_buried);
+        if buried && let Some(obj) = row.as_object_mut() {
             obj.insert("target_buried".into(), serde_json::Value::Bool(true));
         }
     }

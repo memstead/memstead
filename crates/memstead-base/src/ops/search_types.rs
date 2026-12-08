@@ -166,8 +166,9 @@ pub struct Facets {
     pub by_expansion: HashMap<String, usize>,
     /// `"front"` / `"buried"`: hits by the layer of the mem they are
     /// from. Present exactly when the search asked for the buried layer
-    /// (`include_buried`); a search of the front alone carries no such
-    /// facet, since every hit is from the front.
+    /// (`include_buried`), with both keys, a zero included; a search of
+    /// the front alone carries no such facet, since every hit is from
+    /// the front.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub by_layer: HashMap<String, usize>,
 }

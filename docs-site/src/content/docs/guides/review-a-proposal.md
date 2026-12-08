@@ -144,7 +144,12 @@ What lands, per disposition:
 
 - `adopt`: the entity as the fork has it, created, updated or deleted in
   the target, with its anchor rows and self-links under the target's
-  ids and the relations the fork dropped removed;
+  ids and the relations the fork dropped removed. A merged deletion
+  leaves what a delete on the target's storage leaves: on a git-branch
+  mem the delete buries (the id stays readable and a create under the
+  same title brings it back), on a folder mem the delete is final. An
+  adopted creation onto a buried id restores it, and the merge's
+  `warnings` say so (`BURIED_ID_ADOPTED`);
 - `adopt_with_changes`: the fork's version first, then your final body
   in a second commit under your identity. The body's `sections` replace
   the landed ones, its `metadata` sets the fields it names (a field it

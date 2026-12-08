@@ -139,7 +139,8 @@ pub struct Args {
 
     /// Include the buried layer: entities that left the front of their
     /// mem (deleted on a mem with history), matched on their burial
-    /// record's title, type and one-line summary, never on the body.
+    /// record's title, type and one-line summary, never on the body,
+    /// by whole words with case and diacritics folded as on the front.
     /// Every hit then names its layer (`front` or `buried`) and the
     /// facets count by layer. Read a buried hit with `memstead entity`.
     /// Buried hits are not reached by `--related-to` or `--expand-via`

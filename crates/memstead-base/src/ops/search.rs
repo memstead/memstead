@@ -395,7 +395,15 @@ pub fn search(
     // Facets are computed over the unpaginated hit set. Pagination
     // is for display, facets are for navigation — counting only the page
     // window would mislead the agent.
-    let facets = compute_facets(&hits, store);
+    let mut facets = compute_facets(&hits, store);
+    // A search that asked for the buried layer says how many hits each
+    // layer gave, a zero included: the facet's presence is the answer
+    // to "was the layer looked at", whatever it found.
+    if scope.include_buried {
+        for layer in ["front", "buried"] {
+            facets.by_layer.entry(layer.to_string()).or_insert(0);
+        }
+    }
     let offset = scope.offset.unwrap_or(0);
     let limit = scope.limit.unwrap_or(50).min(200);
 
@@ -682,18 +690,50 @@ fn compute_facets(hits: &[SearchHit], store: &Store) -> Facets {
 // The buried layer
 // ---------------------------------------------------------------------------
 
-/// Fold text for a match against a burial record: NFC, lowercased,
-/// whitespace runs to one space. The record holds a title, a type and
-/// one line of summary, so a plain containment test is the whole
-/// matcher; there is no index over what was buried.
-fn fold_for_record_match(text: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    text.nfc()
-        .collect::<String>()
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+/// Fold text for a match against a burial record: the words the
+/// front's analyzer makes of it ([`crate::search_index::tokenizer::analyzer`]:
+/// NFC, split on every non-alphanumeric character, lowercased,
+/// diacritics folded), each set between two spaces. A term then matches
+/// where its own folded words occur as whole words in a row, which is
+/// what the same term does on the front: `cafe` finds `Café`, and half
+/// a word finds nothing. The record holds a title, a type and one line
+/// of summary, so this is the whole matcher; there is no index over
+/// what was buried.
+fn fold_for_record_match(analyzer: &mut tantivy::tokenizer::TextAnalyzer, text: &str) -> String {
+    let mut stream = analyzer.token_stream(text);
+    let mut folded = String::from(" ");
+    while let Some(token) = stream.next() {
+        folded.push_str(&token.text);
+        folded.push(' ');
+    }
+    folded
+}
+
+/// A query's terms, folded once for a whole pass over the records. A
+/// term that folds to no word at all (punctuation alone) matches
+/// nothing, so it is kept as `None`.
+struct FoldedQuery {
+    any: Vec<Option<String>>,
+    not: Vec<Option<String>>,
+    phrase: Option<Option<String>>,
+}
+
+impl FoldedQuery {
+    fn of(analyzer: &mut tantivy::tokenizer::TextAnalyzer, q: &Query) -> Self {
+        let mut fold = |term: &String| {
+            let needle = fold_for_record_match(analyzer, term);
+            (needle.len() > 1).then_some(needle)
+        };
+        Self {
+            any: q.any.iter().map(&mut fold).collect(),
+            not: q.not.iter().map(&mut fold).collect(),
+            phrase: q.phrase.as_ref().map(&mut fold),
+        }
+    }
+}
+
+fn record_contains(haystack: &str, needle: &Option<String>) -> bool {
+    needle.as_deref().is_some_and(|n| haystack.contains(n))
 }
 
 /// One hit per burial record `query` matches, across the mems in scope.
@@ -715,6 +755,8 @@ fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec
             all
         }
     };
+    let mut analyzer = crate::search_index::tokenizer::analyzer();
+    let folded = query.map(|q| FoldedQuery::of(&mut analyzer, q));
     let mut hits = Vec::new();
     for mem in mems {
         for (slug, record) in store.burials_of(mem) {
@@ -730,32 +772,33 @@ fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec
                 continue;
             }
             let mut score = 0.0f32;
-            if let Some(q) = query {
+            if let (Some(q), Some(folded)) = (query, folded.as_ref()) {
                 let haystack = match q.field.as_deref() {
-                    None => fold_for_record_match(&format!(
-                        "{} {} {}",
-                        record.title, record.entity_type, record.summary
-                    )),
-                    Some("title") => fold_for_record_match(&record.title),
+                    None => fold_for_record_match(
+                        &mut analyzer,
+                        &format!("{} {} {}", record.title, record.entity_type, record.summary),
+                    ),
+                    Some("title") => fold_for_record_match(&mut analyzer, &record.title),
                     Some(_) => continue,
                 };
-                if q.not
+                if folded
+                    .not
                     .iter()
-                    .any(|term| haystack.contains(&fold_for_record_match(term)))
+                    .any(|term| record_contains(&haystack, term))
                 {
                     continue;
                 }
-                if let Some(phrase) = &q.phrase
-                    && !haystack.contains(&fold_for_record_match(phrase))
+                if let Some(phrase) = &folded.phrase
+                    && !record_contains(&haystack, phrase)
                 {
                     continue;
                 }
-                let matched = q
+                let matched = folded
                     .any
                     .iter()
-                    .filter(|term| haystack.contains(&fold_for_record_match(term)))
+                    .filter(|term| record_contains(&haystack, term))
                     .count();
-                if !q.any.is_empty() && matched == 0 {
+                if !folded.any.is_empty() && matched == 0 {
                     continue;
                 }
                 score = matched as f32;

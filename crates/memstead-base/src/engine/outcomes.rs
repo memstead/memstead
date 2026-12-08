@@ -435,8 +435,9 @@ pub struct RelationDeclared {
 ///
 /// No `force` flag — delete is binary. The engine refuses on any
 /// Write-Mem incoming reference (typed `HAS_INCOMING_REFS`); when
-/// only ReadOnly-mount referrers remain, the entity is demoted to a
-/// stub in-memory and the delete proceeds, surfaced via a typed
+/// only ReadOnly-mount referrers remain, the delete proceeds and the
+/// id stays their target (a stub in-memory, which reads as the buried
+/// entity where the delete buried), surfaced via a typed
 /// `RESIDUAL_STUB_FOR_READONLY_REFERRERS` warning on the outcome.
 #[derive(Debug, Clone)]
 pub struct DeleteEntityArgs {

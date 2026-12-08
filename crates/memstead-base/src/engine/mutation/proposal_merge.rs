@@ -81,7 +81,9 @@ enum Landing {
     Create(PreparedCreate),
     Update(PreparedUpdate),
     /// A deletion in the target: the id, its file path, and the
-    /// read-only referrers that demote it to a residual stub.
+    /// read-only referrers that keep the id as their target (a
+    /// residual stub on a storage that holds one state, the buried
+    /// entity where the storage keeps history).
     Delete {
         id: EntityId,
         file_path: String,
@@ -1663,8 +1665,9 @@ impl Engine {
 
     /// The deletion of `id` in the target, when the target holds it;
     /// the write-mem referrers are judged later, against the adopted
-    /// bodies. Read-only referrers demote the id to a residual stub, as
-    /// a plain delete does.
+    /// bodies. Read-only referrers keep the id as their target, as
+    /// under a plain delete: a residual stub, or the buried entity
+    /// where the target's storage keeps history.
     fn plan_delete(
         &self,
         id: &EntityId,

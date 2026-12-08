@@ -23,17 +23,9 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
     let mut payload = render::render_relations_json(id.as_ref(), &outgoing, &incoming);
     // An outgoing edge whose target is buried says so, as the entity
     // read does: `target_buried: true` on that row and on no other.
-    if let Some(rows) = payload.get_mut("outgoing").and_then(|r| r.as_array_mut()) {
-        for row in rows {
-            let buried = row
-                .get("target")
-                .and_then(|t| t.as_str())
-                .is_some_and(|t| buried_targets.iter().any(|b| b == t));
-            if buried && let Some(obj) = row.as_object_mut() {
-                obj.insert("target_buried".into(), serde_json::Value::Bool(true));
-            }
-        }
-    }
+    memstead_base::burial::mark_relation_rows(&mut payload, |target| {
+        buried_targets.iter().any(|b| b == target)
+    });
 
     if ctx.json {
         print_json(&payload)?;

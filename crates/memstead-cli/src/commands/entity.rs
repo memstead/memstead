@@ -556,7 +556,11 @@ fn render_with_optional_relations(
     if args.include_relations {
         let outgoing = store.outgoing(id).to_vec();
         let incoming = store.incoming(id).to_vec();
-        let rel_json = render::render_relations_json(id.as_ref(), &outgoing, &incoming);
+        let mut rel_json = render::render_relations_json(id.as_ref(), &outgoing, &incoming);
+        // The same mark the JSON read and `memstead relations` carry.
+        memstead_base::burial::mark_relation_rows(&mut rel_json, |target| {
+            store.is_buried(&EntityId::canonical(target))
+        });
         md.push_str("\n## Relations (JSON)\n\n```json\n");
         md.push_str(&serde_json::to_string_pretty(&rel_json).unwrap_or_else(|_| "{}".to_string()));
         md.push_str("\n```\n");

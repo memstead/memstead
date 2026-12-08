@@ -42,6 +42,12 @@ use crate::validator::canonical::canonical_json;
 /// mutation exists, an explicit no-rationale record otherwise. The member
 /// therefore always ships, and a reader tells "never noted" apart from
 /// "member missing" (an archive from an earlier engine).
+///
+/// The member speaks of carried entities only. A record about an id the
+/// archive does not carry (a deleted or buried entity, an id renamed
+/// away) stays behind, its note with it: the newest record of such an id
+/// is the note of the delete, and neither that nor the id is part of
+/// what the archive publishes.
 pub fn build_archive_provenance(
     records: &[Provenance],
     entity_paths: &[String],
@@ -80,6 +86,8 @@ pub fn build_redacted_archive_provenance(
     use std::time::SystemTime;
 
     type Counted = (EntityProvenance, BTreeMap<&'static str, usize>);
+    let carried: std::collections::BTreeSet<&str> =
+        entity_paths.iter().map(String::as_str).collect();
     let mut by_path: BTreeMap<String, (SystemTime, Counted)> = BTreeMap::new();
     for r in records {
         let Some(entity) = r.entity.as_deref() else {
@@ -89,7 +97,7 @@ pub fn build_redacted_archive_provenance(
             continue;
         };
         let path = EntityId(entity.to_string()).path().to_string();
-        if path.is_empty() {
+        if path.is_empty() || !carried.contains(path.as_str()) {
             continue;
         }
         let (note, counts) = crate::ops::redaction::redact(note);
