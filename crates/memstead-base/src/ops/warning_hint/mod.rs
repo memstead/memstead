@@ -493,6 +493,29 @@ pub enum WarningHint {
     /// (response-shape stability), only the message branches, so a
     /// rehearsed response never claims a performed effect.
     AutoStubCreated { stub_id: EntityId, pending: bool },
+    /// A write added an edge (a relation or a body wiki-link) from a
+    /// live entity to a buried one ([`crate::burial`]). The edge lands:
+    /// pointing at something one knows was there is what the buried
+    /// layer is for. The warning says that the target is not at the
+    /// front, so the writer can decide whether it meant to cite it.
+    /// `pending` marks a rehearsal, as on `AutoStubCreated`.
+    EdgeTargetBuried {
+        from: EntityId,
+        target: EntityId,
+        buried_at: String,
+        pending: bool,
+    },
+    /// A create landed on the id of a buried entity and brought it back
+    /// to the front: the burial record is gone in the same commit, and
+    /// the entity's history covers both lives. Carries the record's
+    /// note so the writer sees why the entity had been buried.
+    /// `pending` marks a rehearsal.
+    BuriedIdAdopted {
+        id: EntityId,
+        buried_at: String,
+        note: Option<String>,
+        pending: bool,
+    },
     /// A duplicate-add `memstead_relate` on a derivation-declared
     /// rel-type refreshed the edge's baseline —
     /// the agent's explicit "I have reviewed the target's change; the

@@ -23,6 +23,7 @@ fn make_hit(id: &str, title: &str, entity_type: &str, sections: &[(&str, &str)])
         score_breakdown: None,
         matched_terms: None,
         expansion: None,
+        layer: None,
         // Test fixtures exercise the render-time fallback (default-schema
         // lookup); the engine-precomputed path is set in the search op.
         summary: None,
@@ -894,6 +895,7 @@ fn sample_facets() -> Facets {
             },
         ],
         by_expansion: HashMap::from([("primary".to_string(), 8), ("expanded".to_string(), 4)]),
+        by_layer: HashMap::new(),
     }
 }
 

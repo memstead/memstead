@@ -471,6 +471,13 @@ pub struct DeleteEntityOutcome {
     /// stub's last referrer. Wire-equivalent to full's
     /// `DeleteResult.orphan_stubs_removed`.
     pub orphan_stubs_removed: Vec<EntityId>,
+    /// Whether the entity is buried or gone. `true` on a mem whose
+    /// storage keeps history: a burial record was written in this
+    /// commit, a read of the id returns the last body from history, and
+    /// a create onto the id brings it back. `false` where the delete is
+    /// final: a folder or in-memory mem, which holds one state and
+    /// nothing behind it, and a stub, which had no body.
+    pub buried: bool,
     /// Typed non-fatal issues — populated on the residual-stub
     /// demotion path with a `RESIDUAL_STUB_FOR_READONLY_REFERRERS`
     /// warning naming the surviving ReadOnly-mount referrers. Empty
@@ -859,6 +866,7 @@ mod tests {
             write_id: "sha".to_string(),
             relations_removed: 0,
             orphan_stubs_removed: Vec::new(),
+            buried: false,
             warnings: Vec::new(),
         };
         assert!(serde_json::to_string(&delete).is_ok());

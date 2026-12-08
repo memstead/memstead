@@ -783,6 +783,22 @@ pub enum EngineError {
         "entity {id} is a stub — promote it to a real entity via memstead_create before renaming"
     )]
     StubNotRenamable { id: String },
+    /// The id names a buried entity ([`crate::burial`]): it left the
+    /// front of its mem and is no live entity. It can be read (the
+    /// entity read returns its last body from history) and it can be
+    /// the target of an edge, but it takes no update, rename, retype or
+    /// outgoing edge, and it cannot be deleted a second time. The one
+    /// way back is a create onto the id.
+    #[error(
+        "entity {id} is buried: it left the front of its mem on {buried_at} and takes no update, \
+         rename, retype or outgoing edge. Read it with the entity read; to bring it back, create \
+         it again under the same title"
+    )]
+    EntityBuried {
+        id: String,
+        buried_at: String,
+        note: Option<String>,
+    },
     /// An `EntityId` reaching a write path (notably `memstead_relate to=`)
     /// does not match the wiki-link grammar
     /// (`^[a-z0-9-]+(/[a-z0-9-]+)*$` for the slug; `^[a-z0-9-]+$` for
@@ -1809,6 +1825,7 @@ impl EngineError {
             EngineError::StubCannotRelate { .. } => "STUB_CANNOT_RELATE",
             EngineError::StubNotUpdatable { .. } => "STUB_NOT_UPDATABLE",
             EngineError::StubNotRenamable { .. } => "STUB_NOT_RENAMABLE",
+            EngineError::EntityBuried { .. } => "ENTITY_BURIED",
             EngineError::InvalidEntityId { .. } => "INVALID_ENTITY_ID",
             EngineError::EntityIdTooLong { .. } => "INVALID_ENTITY_ID",
             EngineError::InvalidWikiLinkTarget { .. } => "INVALID_WIKI_LINK_TARGET",
@@ -2571,6 +2588,16 @@ impl EngineError {
             | EngineError::StubNotUpdatable { id }
             | EngineError::StubNotRenamable { id }
             | EngineError::NotConflicted { id } => serde_json::json!({ "id": id }),
+            EngineError::EntityBuried {
+                id,
+                buried_at,
+                note,
+            } => serde_json::json!({
+                "id": id,
+                "buried_at": buried_at,
+                "note": note,
+                "restore": "create the entity again under the same title",
+            }),
             EngineError::ConflictNotTimestampOnly { id, key, section } => {
                 let mut d = serde_json::json!({ "id": id });
                 if let Some(k) = key {
@@ -3663,10 +3690,32 @@ impl super::Engine {
         if let Some(refusal) = self.mem_out_of_view(id) {
             return refusal;
         }
+        // An id the store does not hold may still name something: an
+        // entity that was buried. Saying "not found" there would send
+        // the caller looking for a typo.
+        if let Some(refusal) = self.buried_refusal(&crate::entity::EntityId::canonical(id)) {
+            return refusal;
+        }
         EngineError::NotFound {
             id: id.to_string(),
             suggestions: suggest_similar(&self.store, id),
         }
+    }
+
+    /// `ENTITY_BURIED` for `id` when its mem's burial records hold it;
+    /// `None` for a live entity, a plain stub and an id that names
+    /// nothing. What a mutation that needs a live entity answers with
+    /// in place of "not found" or "is a stub".
+    pub fn buried_refusal(&self, id: &crate::entity::EntityId) -> Option<EngineError> {
+        if self.store.get(id).is_some_and(|e| !e.stub) {
+            return None;
+        }
+        let record = self.store.burial(id)?;
+        Some(EngineError::EntityBuried {
+            id: id.to_string(),
+            buried_at: record.buried_at.clone(),
+            note: record.note.clone(),
+        })
     }
 
     /// The refusal for the mem of `id`, when that mem is quarantined or

@@ -81,6 +81,8 @@ impl WarningHint {
             Self::SchemaHeadingRoundtripViolation { .. } => "SCHEMA_HEADING_ROUNDTRIP_VIOLATION",
             Self::SectionHeadingDivergence { .. } => "SECTION_HEADING_DIVERGENCE",
             Self::AutoStubCreated { .. } => "AUTO_STUB_CREATED",
+            Self::EdgeTargetBuried { .. } => "EDGE_TARGET_BURIED",
+            Self::BuriedIdAdopted { .. } => "BURIED_ID_ADOPTED",
             Self::DerivationBaselineRefreshed { .. } => "DERIVATION_BASELINE_REFRESHED",
             Self::SelfLinkIgnored { .. } => "SELF_LINK_IGNORED",
             Self::CrossSchemaLinkUndeclared { .. } => "CROSS_SCHEMA_LINK_UNDECLARED",
@@ -139,6 +141,8 @@ impl WarningHint {
             Self::SelfLinkIgnored { id } => Some(id.mem()),
             Self::CrossMemTargetMemUncreated { from_mem, .. } => Some(from_mem.as_str()),
             Self::AutoStubCreated { stub_id, .. } => Some(stub_id.mem()),
+            Self::EdgeTargetBuried { from, .. } => Some(from.mem()),
+            Self::BuriedIdAdopted { id, .. } => Some(id.mem()),
             Self::DerivationBaselineRefreshed { from, .. } => Some(from.mem()),
             Self::UpdateNoop { id } => Some(id.mem()),
             Self::ParsedRelationInvalid { entity_id, .. } => Some(entity_id.mem()),
@@ -395,6 +399,18 @@ impl WarningHint {
             },
             WarningHint::AutoStubCreated {
                 stub_id: EntityId("specs--future-target".into()),
+                pending: false,
+            },
+            WarningHint::EdgeTargetBuried {
+                from: EntityId("specs--example-source".into()),
+                target: EntityId("specs--buried-target".into()),
+                buried_at: "2026-01-01T00:00:00Z".into(),
+                pending: false,
+            },
+            WarningHint::BuriedIdAdopted {
+                id: EntityId("specs--buried-target".into()),
+                buried_at: "2026-01-01T00:00:00Z".into(),
+                note: Some("left the front".into()),
                 pending: false,
             },
             WarningHint::ParsedRelationInvalid {
@@ -705,6 +721,26 @@ impl WarningHint {
                 "failures": failures,
             }),
             Self::AutoStubCreated { stub_id, .. } => serde_json::json!({ "stub_id": stub_id }),
+            Self::EdgeTargetBuried {
+                from,
+                target,
+                buried_at,
+                ..
+            } => serde_json::json!({
+                "from": from,
+                "target": target,
+                "buried_at": buried_at,
+            }),
+            Self::BuriedIdAdopted {
+                id,
+                buried_at,
+                note,
+                ..
+            } => serde_json::json!({
+                "id": id,
+                "buried_at": buried_at,
+                "note": note,
+            }),
             Self::DerivationBaselineRefreshed { from, rel_type, to } => serde_json::json!({
                 "from": from,
                 "rel_type": rel_type,

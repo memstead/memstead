@@ -46,6 +46,10 @@ impl Engine {
         // entities removed) is informational only — the caller
         // already knows the mem and doesn't need the count.
         let prior_targets = self.targets_of_mem(mem_name);
+        // Its burial records leave with it: a stub another mem keeps at
+        // one of its ids is an unresolved reference again, as a fresh
+        // load without the mem would build it.
+        self.store.clear_burials(mem_name);
         let _removed = self.store.remove_entities_by_mem(mem_name);
         // What other mems point into it stays, at stubs, as a fresh
         // load without the mem builds it.
@@ -130,6 +134,10 @@ impl Engine {
         let mount = self.mounts.remove(idx);
         self.schemas_remove(&mount.mount.mem);
         let prior_targets = self.targets_of_mem(mem_name);
+        // Its burial records leave with it: a stub another mem keeps at
+        // one of its ids is an unresolved reference again, as a fresh
+        // load without the mem would build it.
+        self.store.clear_burials(mem_name);
         let _removed = self.store.remove_entities_by_mem(mem_name);
         // What other mems point into it stays, at stubs, as a fresh
         // load without the mem builds it.
@@ -363,6 +371,13 @@ impl Engine {
             .collect();
         let fallback = engine_fallback_type();
         let prior_targets = self.targets_of_mem(&mount.mem);
+        match crate::burial::read_burials(backend.as_ref(), &mount.mem) {
+            Ok(burials) => self.store.set_burials(&mount.mem, burials),
+            Err(e) => self.load_errors.push((
+                std::path::PathBuf::from(crate::burial::BURIAL_SIDECAR_PATH),
+                e.to_string(),
+            )),
+        }
         push_entities_into_store(
             &mut self.store,
             load_result.entities,

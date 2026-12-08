@@ -104,6 +104,9 @@ methods! {
     ReadArchiveProvenance => "read_archive_provenance",
     ReadArchiveChecks => "read_archive_checks",
     ReadProposalRecord => "read_proposal_record",
+    ReadBurialDocuments => "read_burial_documents",
+    KeepsHistory => "keeps_history",
+    ReadEntityAt => "read_entity_at",
     WriteMemConfig => "write_mem_config",
     WriteMemConfigCas => "write_mem_config_cas",
     RecordPipelineEdit => "record_pipeline_edit",
@@ -377,6 +380,19 @@ impl MemBackend for FaultBackend {
         self.gate(Method::ReadProposalRecord)?;
         self.inner.read_proposal_record()
     }
+    fn read_burial_documents(&self) -> Result<Vec<(String, Vec<u8>)>, BackendError> {
+        self.gate(Method::ReadBurialDocuments)?;
+        self.inner.read_burial_documents()
+    }
+    fn keeps_history(&self) -> bool {
+        // Infallible by signature: recorded, never failed.
+        let _ = self.gate(Method::KeepsHistory);
+        self.inner.keeps_history()
+    }
+    fn read_entity_at(&self, at: &str, rel_path: &Path) -> Result<Option<Vec<u8>>, BackendError> {
+        self.gate(Method::ReadEntityAt)?;
+        self.inner.read_entity_at(at, rel_path)
+    }
     fn write_mem_config(&self, bytes: &[u8], ctx: &CommitContext<'_>) -> Result<(), BackendError> {
         self.gate(Method::WriteMemConfig)?;
         self.inner.write_mem_config(bytes, ctx)
@@ -477,6 +493,14 @@ fn every_listed_method_is_gated_by_the_wrapper() {
             Method::ReadArchiveProvenance => backend.read_archive_provenance().is_err(),
             Method::ReadArchiveChecks => backend.read_archive_checks().is_err(),
             Method::ReadProposalRecord => backend.read_proposal_record().is_err(),
+            Method::ReadBurialDocuments => backend.read_burial_documents().is_err(),
+            Method::KeepsHistory => {
+                backend.keeps_history();
+                faults.fired()
+            }
+            Method::ReadEntityAt => backend
+                .read_entity_at("0".repeat(40).as_str(), Path::new("a.md"))
+                .is_err(),
             Method::WriteMemConfig => backend.write_mem_config(b"{}", &ctx).is_err(),
             Method::WriteMemConfigCas => backend.write_mem_config_cas(None, b"{}", &ctx).is_err(),
             Method::RecordPipelineEdit => backend
@@ -922,6 +946,9 @@ impl Method {
             | Method::ReadArchiveProvenance
             | Method::ReadArchiveChecks
             | Method::ReadProposalRecord
+            | Method::ReadBurialDocuments
+            | Method::KeepsHistory
+            | Method::ReadEntityAt
             | Method::ReadAnchorsSidecar => false,
         }
     }
@@ -1042,6 +1069,15 @@ const VERBS: &[(&str, &[Verb])] = &[
     (
         "engine/mutation/mod.rs::stage_derivation_sidecar",
         &[Verb::Create, Verb::Update, Verb::Relate],
+    ),
+    (
+        "engine/mutation/mod.rs::stage_burial_sidecar",
+        &[
+            Verb::Delete,
+            Verb::Create,
+            Verb::BatchCreate,
+            Verb::ProposalMerge,
+        ],
     ),
     (
         "engine/mutation/delete.rs::delete_entity",
@@ -2078,6 +2114,7 @@ const ABSORBED: &[Method] = &[
     Method::WriteLockPath,
     Method::SetLockWait,
     Method::LockWait,
+    Method::KeepsHistory,
     Method::DiscardPending,
 ];
 
@@ -2237,7 +2274,10 @@ fn run_matrix(kind: Kind) {
             // Infallible by signature: there is no failure to inject.
             if matches!(
                 method,
-                Method::WriteLockPath | Method::SetLockWait | Method::LockWait
+                Method::WriteLockPath
+                    | Method::SetLockWait
+                    | Method::LockWait
+                    | Method::KeepsHistory
             ) {
                 continue;
             }

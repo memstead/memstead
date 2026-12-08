@@ -154,9 +154,21 @@ impl Engine {
         // `{ code, message, details }` warning shape.
         let mut stub_target: Option<EntityId> = None;
         let mut stub_kind = crate::entity::StubKind::ForwardReference;
+        // An edge added to a buried entity lands and says so. The
+        // target is no forward reference awaiting creation, so the
+        // auto-stub notice below does not apply to it.
+        let target_buried = matches!(action, RelateAction::Added)
+            && self
+                .buried_edge_warnings(&args.source, [&args.target], args.dry_run)
+                .into_iter()
+                .map(|w| warnings.push(w))
+                .count()
+                > 0;
         if matches!(action, RelateAction::Added) && !self.store.contains(&args.target) {
             stub_target = Some(args.target.clone());
-            if target_verified_in_storage {
+            if target_buried {
+                stub_kind = crate::entity::StubKind::Buried;
+            } else if target_verified_in_storage {
                 // The target EXISTS — storage said so. The in-store
                 // stub is only the until-load representation of
                 // a cross-mem link into a deferred mem (it resolves

@@ -353,7 +353,9 @@ pub fn leaf_population(
 pub fn find_stubs(store: &Store) -> Vec<(EntityId, Vec<EntityId>)> {
     let mut results = Vec::new();
     for entity in store.all_entities() {
-        if !entity.stub {
+        // A stub at a buried id is no unresolved reference: its target
+        // existed and can be read from history.
+        if !entity.is_open_stub() {
             continue;
         }
         let mut referenced_by: Vec<EntityId> = store

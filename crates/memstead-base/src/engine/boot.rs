@@ -518,6 +518,17 @@ impl Engine {
             // (`SuspiciousNestedPrefix`, `DuplicateSectionHeading`,
             // `InlineWikiLinkAutoStubbed`) into `load_warnings`.
             // Mutation paths still pass `None` to stay silent.
+            // The mem's burial records first, so a stub the push makes
+            // at a buried id is tagged as it enters the store.
+            match crate::burial::read_burials(m.backend.as_ref(), &m.mount.mem) {
+                Ok(burials) => store.set_burials(&m.mount.mem, burials),
+                // The front loads; what the records would have pointed
+                // at is unknown, and the load says so by name.
+                Err(e) => load_errors.push((
+                    std::path::PathBuf::from(crate::burial::BURIAL_SIDECAR_PATH),
+                    e.to_string(),
+                )),
+            }
             push_entities_into_store(
                 &mut store,
                 load_result.entities,

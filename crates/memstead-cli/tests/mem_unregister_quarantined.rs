@@ -281,7 +281,10 @@ fn a_mount_whose_git_directory_is_gone_leaves_the_roster(capability: &str) {
 
     // The workspace is whole again, and the name is free.
     ok(&view, &["delete", "local--goner"]);
-    refused(&view, &["entity", "local--goner"], "ENTITY_NOT_FOUND");
+    // The mem keeps history, so the delete buried it: the id answers
+    // from history and says so, and an unknown id is still not found.
+    assert!(ok(&view, &["entity", "local--goner"]).contains("**BURIED**"));
+    refused(&view, &["entity", "local--never-was"], "ENTITY_NOT_FOUND");
     refused(
         &view,
         &["mem", "unregister", "notes", "--operator-mode"],

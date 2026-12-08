@@ -136,6 +136,16 @@ pub struct Args {
     /// Return only real (non-stub) entities (conflicts with --stub).
     #[arg(long, conflicts_with = "stub")]
     pub no_stub: bool,
+
+    /// Include the buried layer: entities that left the front of their
+    /// mem (deleted on a mem with history), matched on their burial
+    /// record's title, type and one-line summary, never on the body.
+    /// Every hit then names its layer (`front` or `buried`) and the
+    /// facets count by layer. Read a buried hit with `memstead entity`.
+    /// Buried hits are not reached by `--related-to` or `--expand-via`
+    /// and not selected by a metadata, range or edge filter.
+    #[arg(long)]
+    pub include_buried: bool,
 }
 
 /// CLI form of the traversal-direction selector. clap's `ValueEnum`
@@ -234,6 +244,7 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         direction: args.direction.into(),
         stub,
         token_budget: None,
+        include_buried: args.include_buried,
     };
 
     let cli_engine = ctx.cli_engine()?;

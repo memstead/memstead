@@ -583,10 +583,15 @@ impl Engine {
         // An unknown entity refuses — marklessness-style honesty: the
         // caller learns "no such entity", never an empty history that
         // reads as "exists, untouched".
+        // A buried entity is known: it left the front, its story did
+        // not end, and the burial is one of its touches.
         let known = self
             .store
             .all_entities()
-            .any(|e| e.mem == mem && e.id.0 == entity_id);
+            .any(|e| e.mem == mem && e.id.0 == entity_id)
+            || self
+                .store
+                .is_buried(&crate::EntityId(entity_id.to_string()));
         if !known {
             return Err(self.not_found(entity_id));
         }
@@ -750,17 +755,30 @@ fn parse_cursor(c: &str) -> Option<(String, usize)> {
 ///
 /// The walk STOPS at the entity's creation: a `create` of the tracked
 /// id is the story's birth, and anything older under the same id
-/// belonged to a previous holder of a reused slug (renamed away or
-/// deleted before this entity existed) — absorbing it would attribute
-/// a stranger's touches to this entity and present the polluted story
-/// as `Recorded`.
+/// belonged to a previous holder of a reused slug that was renamed
+/// away — absorbing it would attribute a stranger's touches to this
+/// entity and present the polluted story as `Recorded`.
+///
+/// One creation is no birth: a create onto an id the mem had buried.
+/// On this backend a delete buries ([`crate::burial`]) and a create
+/// onto the buried id brings the same entity back, so the walk goes on
+/// through it: the next older touch of the id is the `delete` that
+/// buried it, and the story covers both lives and the burial between.
 pub(crate) fn filter_notes_for_entity(
     entity_id: &str,
     notes: &[crate::ops::agent_notes::CommitNote],
 ) -> Vec<EntityTouch> {
     let mut current = entity_id.to_string();
     let mut out: Vec<EntityTouch> = Vec::new();
-    for n in notes {
+    // Whether the creation at `at` restored a buried entity: the next
+    // older note that names the id as its own subject is its delete.
+    let restores_a_burial = |at: usize, id: &str| {
+        notes[at + 1..]
+            .iter()
+            .find(|older| older.entity_id.as_deref() == Some(id))
+            .is_some_and(|older| older.tool_verb.as_deref() == Some("delete"))
+    };
+    for (at, n) in notes.iter().enumerate() {
         let base = |id_at: &str| EntityTouch {
             reference: n.sha.clone(),
             timestamp: n.timestamp,
@@ -802,7 +820,7 @@ pub(crate) fn filter_notes_for_entity(
         if n.entity_id.as_deref() == Some(current.as_str()) {
             let is_create = n.tool_verb.as_deref() == Some("create");
             out.push(base(&current));
-            if is_create {
+            if is_create && !restores_a_burial(at, &current) {
                 break;
             }
         } else if n.entity_ids.iter().any(|id| id == &current) {
@@ -831,7 +849,9 @@ pub(crate) fn filter_notes_for_entity(
             }
             // A batch-create that lists this entity is its creation —
             // nothing older can touch it, same stop as single create.
-            if n.tool_verb.as_deref() == Some("batch-create") || created_by_merge {
+            if (n.tool_verb.as_deref() == Some("batch-create") || created_by_merge)
+                && !restores_a_burial(at, &current)
+            {
                 break;
             }
         }

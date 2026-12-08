@@ -532,6 +532,34 @@ impl fmt::Display for WarningHint {
                     format!("; not applied: {}", failures.join("; "))
                 }
             ),
+            WarningHint::EdgeTargetBuried {
+                from,
+                target,
+                buried_at,
+                pending,
+            } => write!(
+                f,
+                "'{from}' {} an edge to '{target}', which is buried: it left the front of its \
+                 mem on {buried_at}. The edge resolves and the entity read returns the target's \
+                 last body from history; it is in no default search and no count.",
+                if *pending { "would add" } else { "now has" }
+            ),
+            WarningHint::BuriedIdAdopted {
+                id,
+                buried_at,
+                note,
+                pending,
+            } => write!(
+                f,
+                "'{id}' was buried on {buried_at}{}; this create {} it back to the front and \
+                 {} its burial record. Its history covers both lives.",
+                match note {
+                    Some(n) => format!(" (note: \"{n}\")"),
+                    None => String::new(),
+                },
+                if *pending { "would bring" } else { "brought" },
+                if *pending { "would remove" } else { "removed" },
+            ),
             WarningHint::AutoStubCreated { stub_id, pending } => {
                 if *pending {
                     write!(

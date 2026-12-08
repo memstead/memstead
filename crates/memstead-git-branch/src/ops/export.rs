@@ -353,6 +353,26 @@ pub fn export_mem_from_branch_to_bytes(
         .iter()
         .find(|b| b.path == memstead_base::ops::proposal::PROPOSAL_RECORD_PATH)
         .map(|b| b.bytes.clone());
+    // The burial records ride the branch tree the same way. Sealed
+    // without bodies (a record holds none, and an archive carries no
+    // history), they keep an installed mem's edges to buried entities
+    // resolving. Keyed by slug, so a mem published under its leaf name
+    // needs no re-keying. An empty document is not sealed.
+    let burials_bytes: Option<Vec<u8>> = {
+        let shard_prefix = format!("{}/", memstead_base::burial::BURIAL_SHARD_DIR);
+        let mut sealed = memstead_base::burial::BurialSidecar::default();
+        for blob in blobs.iter().filter(|b| b.path.starts_with(&shard_prefix)) {
+            let shard =
+                memstead_base::burial::BurialSidecar::from_bytes(&blob.bytes).map_err(|e| {
+                    MemExportError::Io(std::io::Error::other(format!(
+                        "the burial records of mem `{mem_name}` ({}) do not parse: {e}",
+                        blob.path
+                    )))
+                })?;
+            sealed.absorb(shard);
+        }
+        (!sealed.is_empty()).then(|| sealed.to_bytes())
+    };
     // A hierarchical mem publishes under its leaf, so every link that
     // qualifies itself with the workspace path follows the name into the
     // archive (`[[planning/plan-x--slug]]` → `[[plan-x--slug]]`); the
@@ -445,6 +465,12 @@ pub fn export_mem_from_branch_to_bytes(
         all_entries.push((
             memstead_base::ops::proposal::PROPOSAL_RECORD_PATH.to_string(),
             proposals,
+        ));
+    }
+    if let Some(burials) = burials_bytes {
+        all_entries.push((
+            memstead_base::burial::BURIAL_SIDECAR_PATH.to_string(),
+            burials,
         ));
     }
     for sf in &schema_files {

@@ -718,11 +718,13 @@ impl Engine {
 // -------------------------------------------------------------------------
 
 mod anchors;
+mod burial;
 mod health;
 mod mounts;
 mod reads;
 
 pub use anchors::*;
+pub use burial::{BuriedView, EntityView};
 
 #[cfg(test)]
 mod tests;

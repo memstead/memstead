@@ -37,6 +37,7 @@ pub fn canonical_bytes(
     anchors_bytes: Option<&[u8]>,
     checks_bytes: Option<&[u8]>,
     proposals_bytes: Option<&[u8]>,
+    burials_bytes: Option<&[u8]>,
 ) -> Result<Vec<u8>, ValidationError> {
     let mut files: Vec<(String, Vec<u8>)> =
         Vec::with_capacity(entities.len() + schema_files.len() + 4);
@@ -82,6 +83,16 @@ pub fn canonical_bytes(
         files.push((
             crate::ops::proposal::PROPOSAL_RECORD_PATH.to_string(),
             proposals.to_vec(),
+        ));
+    }
+
+    // Preserve the burial records verbatim: a normalized archive that
+    // lost them would turn every edge to a buried entity into a
+    // dangling one. Validated at extract time.
+    if let Some(burials) = burials_bytes {
+        files.push((
+            crate::burial::BURIAL_SIDECAR_PATH.to_string(),
+            burials.to_vec(),
         ));
     }
 
@@ -311,8 +322,8 @@ mod tests {
         // Same config + empty entities + empty schema files twice → identical
         // bytes.
         let c = config();
-        let a = canonical_bytes(&c, &[], &[], None, None, None, None, None).unwrap();
-        let b = canonical_bytes(&c, &[], &[], None, None, None, None, None).unwrap();
+        let a = canonical_bytes(&c, &[], &[], None, None, None, None, None, None).unwrap();
+        let b = canonical_bytes(&c, &[], &[], None, None, None, None, None, None).unwrap();
         assert_eq!(a, b);
     }
 

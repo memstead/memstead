@@ -436,6 +436,7 @@ fn other_read_tools_emit_no_structured_content_on_success() {
 
 fn search_params_defaults() -> SearchParams {
     SearchParams {
+        include_buried: None,
         query: None,
         direction: None,
         mem: None,
@@ -5498,6 +5499,7 @@ fn entity_with_both_flags_returns_all_sections() {
 fn test_memstead_search_text() {
     let (server, _tmp) = setup_dual_test_engine();
     let result = server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: Some(Query {
             any: vec!["Entity".into(), "A".into()],
             ..Default::default()
@@ -5529,6 +5531,7 @@ fn test_memstead_search_text() {
 fn test_memstead_search_no_text_filters_by_schema() {
     let (server, _tmp) = setup_dual_test_engine();
     let result = server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: None,
         mem: None,
         entity_type: Some("spec".to_string()),
@@ -5559,6 +5562,7 @@ fn test_memstead_search_markdown_shape_in_both_modes() {
     // Text-query mode — at least one hit, markdown surfaces every
     // per-result and per-hit field the tool description promises.
     let search = server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: Some(Query {
             any: vec!["Entity".into(), "A".into()],
             ..Default::default()
@@ -5617,6 +5621,7 @@ fn test_memstead_search_markdown_shape_in_both_modes() {
 
     // Filter-only mode — absorbed-list path.
     let filter_only = server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: None,
         mem: None,
         entity_type: Some("spec".to_string()),
@@ -5653,6 +5658,7 @@ fn test_memstead_search_no_text_pagination() {
 
     // First page: limit=1, offset=0
     let page1 = extract_text(&server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: None,
         mem: None,
         entity_type: Some("spec".to_string()),
@@ -5674,6 +5680,7 @@ fn test_memstead_search_no_text_pagination() {
 
     // Second page: limit=1, offset=1
     let page2 = extract_text(&server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: None,
         mem: None,
         entity_type: Some("spec".to_string()),
@@ -5731,6 +5738,7 @@ fn test_memstead_search_via_unified_engine_path() {
 
     // The handler now reads through the unified engine.
     let result = server.memstead_search(Parameters(SearchParams {
+        include_buried: None,
         query: Some(Query {
             any: vec!["Entity".into(), "A".into()],
             ..Default::default()
@@ -13977,11 +13985,13 @@ mod f1_drift_on_error_paths {
         )
         .expect("sibling delete X commits");
 
-        // A reads the now-deleted X: reloads across the whole window,
-        // returns ENTITY_NOT_FOUND, and the drift must ride both
-        // channels.
-        let r = read_entity(&server, "specs--entity-x");
-        assert_eq!(r.is_error, Some(true), "deleted entity reads as error");
+        // A reads an id that names nothing: reloads across the whole
+        // window, returns ENTITY_NOT_FOUND, and the drift must ride both
+        // channels. (The deleted X itself no longer reads as an error on
+        // a mem with history: it is buried and answers from history,
+        // asserted at the end.)
+        let r = read_entity(&server, "specs--entity-never-was");
+        assert_eq!(r.is_error, Some(true), "an unknown id reads as error");
         let text = extract_text(&r);
         assert!(
             text.contains("ENTITY_NOT_FOUND"),
@@ -14027,6 +14037,20 @@ mod f1_drift_on_error_paths {
         assert!(
             !extract_text(&z).contains("Engine snapshot reloaded"),
             "quiescent follow-on read carries no drift admonition",
+        );
+
+        // The X the sibling deleted answers as buried, from history.
+        let x = read_entity(&server, "specs--entity-x");
+        assert!(
+            !x.is_error.unwrap_or(false),
+            "a buried entity reads: {}",
+            extract_text(&x)
+        );
+        assert_eq!(
+            x.structured_content.as_ref().unwrap()["_buried"]["body"],
+            "read",
+            "{:?}",
+            x.structured_content
         );
     }
 

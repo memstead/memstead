@@ -998,6 +998,107 @@ impl memstead_base::backend::MemBackend for GitTreeBackend {
         )
     }
 
+    fn keeps_history(&self) -> bool {
+        true
+    }
+
+    fn read_burial_documents(
+        &self,
+    ) -> Result<Vec<(String, Vec<u8>)>, memstead_base::backend::BackendError> {
+        use memstead_base::backend::BackendError;
+        // The shards as the branch tip holds them: one subtree lookup
+        // and one blob read per shard that exists, never a walk of the
+        // mem's whole tree.
+        let Some(tip) = self.live_tip()? else {
+            return Ok(Vec::new());
+        };
+        let repo = self.open_repo()?;
+        let commit = repo
+            .find_object(tip)
+            .map_err(|e| BackendError::Other(format!("read tip {tip}: {e}")))?
+            .try_into_commit()
+            .map_err(|e| BackendError::Other(format!("tip {tip} is not a commit: {e}")))?;
+        let tree = commit
+            .tree()
+            .map_err(|e| BackendError::Other(format!("read tree {tip}: {e}")))?;
+        let dir = memstead_base::burial::BURIAL_SHARD_DIR;
+        let Some(entry) = tree
+            .lookup_entry_by_path(dir)
+            .map_err(|e| BackendError::Other(format!("lookup {dir}: {e}")))?
+        else {
+            return Ok(Vec::new());
+        };
+        let Ok(shards) = entry
+            .object()
+            .map_err(|e| BackendError::Other(format!("read {dir}: {e}")))?
+            .try_into_tree()
+        else {
+            // A file where the shard folder belongs: nothing the engine
+            // wrote, so it names no record.
+            return Ok(Vec::new());
+        };
+        let mut documents = Vec::new();
+        for shard in shards.iter() {
+            let shard = shard.map_err(|e| BackendError::Other(format!("walk {dir}: {e}")))?;
+            let name = shard.filename().to_string();
+            if !shard.mode().is_blob() || !name.ends_with(".json") {
+                continue;
+            }
+            let blob = shard
+                .object()
+                .map_err(|e| BackendError::Other(format!("read {dir}/{name}: {e}")))?;
+            documents.push((format!("{dir}/{name}"), blob.data.clone()));
+        }
+        Ok(documents)
+    }
+
+    fn read_entity_at(
+        &self,
+        at: &str,
+        rel_path: &Path,
+    ) -> Result<Option<Vec<u8>>, memstead_base::backend::BackendError> {
+        use memstead_base::backend::BackendError;
+        let key = normalise_rel_path(rel_path)?;
+        // A write id is a full commit id and nothing else: no ref name,
+        // no revision syntax. Anything else names no write of this mem.
+        if at.len() != 40 || !at.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let repo = self.open_repo()?;
+        let Ok(oid) = gix::ObjectId::from_hex(at.as_bytes()) else {
+            return Ok(None);
+        };
+        let Ok(object) = repo.find_object(oid) else {
+            // The commit is gone from the store (a history rewrite
+            // followed by a prune): nothing to read.
+            return Ok(None);
+        };
+        let Ok(commit) = object.try_into_commit() else {
+            return Ok(None);
+        };
+        // Only this mem's own history is read. The branch tip must
+        // descend from (or be) the named write.
+        if self.live_tip()?.is_none()
+            || !crate::ops::transport::is_ancestor_in_gitdir(&self.gitdir, at, &self.ref_name)?
+        {
+            return Ok(None);
+        }
+        let tree = commit
+            .tree()
+            .map_err(|e| BackendError::Other(format!("read tree {at}: {e}")))?;
+        let entry = match tree.lookup_entry_by_path(&key) {
+            Ok(Some(e)) => e,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                return Err(BackendError::Other(format!("lookup {at}:{key}: {e}")));
+            }
+        };
+        let blob = entry
+            .object()
+            .map_err(|e| BackendError::Other(format!("read blob {at}:{key}: {e}")))?;
+        Ok(Some(blob.data.clone()))
+    }
+
     fn write_anchors_sidecar(
         &self,
         bytes: &[u8],

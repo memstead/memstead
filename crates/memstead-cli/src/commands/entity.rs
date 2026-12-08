@@ -115,18 +115,18 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         labelling,
         sidecar_error,
         record_error,
+        buried,
+        buried_targets,
     ) = match engine_handle {
         CliEngine::MemRepo(engine) => {
-            let entity = engine
-                .get_entity(&id)
-                .cloned()
-                .ok_or_else(|| miss(&engine))?;
+            let view = engine.entity_view(&id).ok_or_else(|| miss(&engine))?;
+            let (entity, buried) = (view.entity, view.buried);
             let signals = engine.computed_signals(&entity);
             let labelling = engine.computed_labelling(&entity);
             // Entity grain, not mem grain: a body merged from a fork is a
             // stranger's prose inside a first-party mem.
             let origin = engine.entity_origin_class(&id);
-            let md = render_with_optional_relations(
+            let mut md = render_with_optional_relations(
                 &entity,
                 &id,
                 engine.store(),
@@ -135,6 +135,21 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 labelling.as_ref(),
                 origin,
             );
+            if let Some(buried) = &buried {
+                buried.mark_markdown(&mut md, id.mem());
+            }
+            // The buried entities this one points at, for both channels.
+            let buried_targets = match &buried {
+                Some(_) => Vec::new(),
+                None => engine.buried_targets_of(&entity),
+            };
+            if let Some(notice) = memstead_base::burial::buried_targets_notice(&buried_targets) {
+                if !md.ends_with('\n') {
+                    md.push('\n');
+                }
+                md.push('\n');
+                md.push_str(&notice);
+            }
             let outgoing = engine.store().outgoing(&id).to_vec();
             let incoming = args
                 .include_relations
@@ -146,21 +161,29 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
             let sidecar = engine.anchors_sidecar_error(id.mem());
             let record_err = engine.proposal_record_error(id.mem());
             (
-                entity, md, outgoing, incoming, origin, prov, signals, labelling, sidecar,
+                entity,
+                md,
+                outgoing,
+                incoming,
+                origin,
+                prov,
+                signals,
+                labelling,
+                sidecar,
                 record_err,
+                buried,
+                buried_targets,
             )
         }
         CliEngine::Filesystem(engine) => {
-            let entity = engine
-                .get_entity(&id)
-                .cloned()
-                .ok_or_else(|| miss(&engine))?;
+            let view = engine.entity_view(&id).ok_or_else(|| miss(&engine))?;
+            let (entity, buried) = (view.entity, view.buried);
             let signals = engine.computed_signals(&entity);
             let labelling = engine.computed_labelling(&entity);
             // Entity grain, not mem grain: a body merged from a fork is a
             // stranger's prose inside a first-party mem.
             let origin = engine.entity_origin_class(&id);
-            let md = render_with_optional_relations(
+            let mut md = render_with_optional_relations(
                 &entity,
                 &id,
                 engine.store(),
@@ -169,6 +192,21 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 labelling.as_ref(),
                 origin,
             );
+            if let Some(buried) = &buried {
+                buried.mark_markdown(&mut md, id.mem());
+            }
+            // The buried entities this one points at, for both channels.
+            let buried_targets = match &buried {
+                Some(_) => Vec::new(),
+                None => engine.buried_targets_of(&entity),
+            };
+            if let Some(notice) = memstead_base::burial::buried_targets_notice(&buried_targets) {
+                if !md.ends_with('\n') {
+                    md.push('\n');
+                }
+                md.push('\n');
+                md.push_str(&notice);
+            }
             let outgoing = engine.store().outgoing(&id).to_vec();
             let incoming = args
                 .include_relations
@@ -180,8 +218,18 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
             let sidecar = engine.anchors_sidecar_error(id.mem());
             let record_err = engine.proposal_record_error(id.mem());
             (
-                entity, md, outgoing, incoming, origin, prov, signals, labelling, sidecar,
+                entity,
+                md,
+                outgoing,
+                incoming,
+                origin,
+                prov,
+                signals,
+                labelling,
+                sidecar,
                 record_err,
+                buried,
+                buried_targets,
             )
         }
     };
@@ -232,6 +280,12 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         if let (Some(prov), Some(obj)) = (&provenance, envelope.as_object_mut()) {
             obj.insert("mutation_provenance".into(), prov.clone());
         }
+        // A buried entity says so in one block, present on a buried
+        // read and on no other.
+        if let (Some(buried), Some(obj)) = (&buried, envelope.as_object_mut()) {
+            obj.insert("_buried".into(), buried.to_json());
+        }
+        memstead_base::burial::mark_envelope_targets(&mut envelope, &buried_targets);
         if let (Some(why), Some(obj)) = (&sidecar_error, envelope.as_object_mut()) {
             obj.insert(
                 "anchors_sidecar_error".into(),

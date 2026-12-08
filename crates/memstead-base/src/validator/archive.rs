@@ -97,6 +97,16 @@ pub struct ArchiveEntries {
     /// through the canonical re-pack on success. An engine older than
     /// the member tolerates it as an unrecognised meta member.
     pub proposals_bytes: Option<Vec<u8>>,
+    /// Raw bytes of the optional burial records
+    /// (`.memstead/burials.json`), or `None` when the archive carries
+    /// none (a mem that buried nothing, or an archive sealed by an
+    /// engine before the member existed). Strict like the checks
+    /// member: a recognised member that does not parse, or that names
+    /// an entity the archive carries as live, is a typed validation
+    /// failure; threaded verbatim through the canonical re-pack on
+    /// success. An engine older than the member tolerates it as an
+    /// unrecognised meta member.
+    pub burials_bytes: Option<Vec<u8>>,
 }
 
 /// Walk the archive, enforce archive-level rules, return entries in
@@ -133,6 +143,7 @@ pub fn extract_entries(
     let mut anchors_bytes: Option<Vec<u8>> = None;
     let mut checks_bytes: Option<Vec<u8>> = None;
     let mut proposals_bytes: Option<Vec<u8>> = None;
+    let mut burials_bytes: Option<Vec<u8>> = None;
     let mut seen_paths: Vec<String> = Vec::new();
     let mut uncompressed_total: u64 = 0;
 
@@ -210,6 +221,7 @@ pub fn extract_entries(
         let is_anchors = path_string == ARCHIVE_ANCHORS_PATH;
         let is_checks = path_string == ARCHIVE_CHECKS_PATH;
         let is_proposals = path_string == crate::ops::proposal::PROPOSAL_RECORD_PATH;
+        let is_burials = path_string == crate::burial::BURIAL_SIDECAR_PATH;
         // `.md` files inside the meta dir are NOT entities — without
         // this guard a `.memstead/notes.md` would slip past the
         // whitelist as markdown.
@@ -238,6 +250,7 @@ pub fn extract_entries(
             && !is_anchors
             && !is_checks
             && !is_proposals
+            && !is_burials
             && !path_string.ends_with(".md")
             && !path_string.starts_with(ARCHIVE_SCHEMA_PREFIX);
         if !is_config
@@ -247,6 +260,7 @@ pub fn extract_entries(
             && !is_anchors
             && !is_checks
             && !is_proposals
+            && !is_burials
             && !is_ignored_meta
         {
             return Err(ValidationError::UnknownFile(path_string));
@@ -347,6 +361,18 @@ pub fn extract_entries(
                 }
             })?;
             proposals_bytes = Some(buf);
+        } else if is_burials {
+            // Strict like the checks member: records that do not parse
+            // would read as "nothing was buried", and an edge to a
+            // buried entity would then read as a dangling one. The
+            // roster is checked after the walk, once every entity path
+            // is known.
+            crate::burial::BurialSidecar::from_bytes(&buf).map_err(|e| {
+                ValidationError::InvalidBurialsMember {
+                    reason: e.to_string(),
+                }
+            })?;
+            burials_bytes = Some(buf);
         } else {
             let content = match std::str::from_utf8(&buf) {
                 Ok(s) => s.to_string(),
@@ -396,6 +422,32 @@ pub fn extract_entries(
             .map_err(|reason| ValidationError::InvalidChecksMember { reason })?;
     }
 
+    // The burial records: none may name an entity the archive carries.
+    // A record and a live entity never stand at one id; an archive that
+    // holds both was assembled outside the engine or corrupted.
+    if let Some(bytes) = &burials_bytes {
+        let carried: std::collections::BTreeSet<&str> = markdown_files
+            .iter()
+            .map(|m| m.path.strip_suffix(".md").unwrap_or(&m.path))
+            .collect();
+        let sidecar = crate::burial::BurialSidecar::from_bytes(bytes).map_err(|e| {
+            ValidationError::InvalidBurialsMember {
+                reason: e.to_string(),
+            }
+        })?;
+        if let Some(slug) = sidecar
+            .buried
+            .keys()
+            .find(|slug| carried.contains(slug.as_str()))
+        {
+            return Err(ValidationError::InvalidBurialsMember {
+                reason: format!(
+                    "a burial record names `{slug}`, which the archive carries as a live entity"
+                ),
+            });
+        }
+    }
+
     Ok(ArchiveEntries {
         config_bytes,
         markdown_files,
@@ -404,6 +456,7 @@ pub fn extract_entries(
         anchors_bytes,
         checks_bytes,
         proposals_bytes,
+        burials_bytes,
     })
 }
 
@@ -592,6 +645,7 @@ mod tests {
             None,
             None,
             Some(record),
+            None,
         )
         .unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(repacked)).unwrap();

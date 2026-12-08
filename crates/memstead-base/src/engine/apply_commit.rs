@@ -129,6 +129,11 @@ impl Engine {
         // 4. Mutate the store. Removals first so a rename's
         //    (from, to) pair where `to == from + suffix-rename`
         //    doesn't wipe the just-inserted new entity.
+        // The replayed commit may carry burial records (a delete the
+        // writing engine made): read them as storage holds them now.
+        let burials = crate::burial::read_burials(self.mounts[mount_idx].backend.as_ref(), mem)
+            .map_err(EngineError::Backend)?;
+        self.store.set_burials(mem, burials);
         for path in &to_remove {
             let id = file_path_to_id(path, mem);
             self.store.remove(&id);

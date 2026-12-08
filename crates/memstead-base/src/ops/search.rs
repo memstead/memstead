@@ -154,7 +154,7 @@ pub fn search(
                 }
             }
         }
-        if scored_ids.is_empty() {
+        if scored_ids.is_empty() && !scope.include_buried {
             return SearchResult {
                 total: 0,
                 returned: 0,
@@ -174,6 +174,11 @@ pub fn search(
 
     let mut hits: Vec<SearchHit> = Vec::new();
     for entity in store.all_entities() {
+        // A stub at a buried id stands for an entity that left the
+        // front: it is no hit of the front, under any filter.
+        if entity.stub_kind == Some(crate::entity::StubKind::Buried) {
+            continue;
+        }
         match scope.stub {
             Some(true) if !entity.stub => continue,
             Some(false) if entity.stub => continue,
@@ -277,7 +282,21 @@ pub fn search(
             score_breakdown,
             matched_terms,
             expansion: None,
+            layer: scope.include_buried.then_some("front"),
         });
+    }
+
+    // The buried layer, when asked for: one hit per burial record the
+    // query matches. A graph walk and a metadata or edge filter select
+    // among live entities only, so they reach no record.
+    if scope.include_buried
+        && scope.related_to.is_none()
+        && scope.edge_type.is_none()
+        && scope.filters.is_empty()
+        && scope.range_filters.is_empty()
+        && scope.stub != Some(true)
+    {
+        hits.extend(buried_hits(store, scope, effective_query));
     }
 
     // #54: a `related_to` neighbourhood is ranked by proximity (nearer
@@ -353,6 +372,9 @@ pub fn search(
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                // The front before the buried layer where scores tie
+                // (a listing without a text query scores every hit 0).
+                .then_with(|| (a.layer == Some("buried")).cmp(&(b.layer == Some("buried"))))
                 .then_with(|| a.title.cmp(&b.title))
         });
     }
@@ -448,6 +470,11 @@ pub fn list(
     collect_stub_type_exclusion_warning(scope, &mut warnings);
 
     for entity in store.all_entities() {
+        // A stub at a buried id stands for an entity that left the
+        // front: it is no hit of the front, under any filter.
+        if entity.stub_kind == Some(crate::entity::StubKind::Buried) {
+            continue;
+        }
         match scope.stub {
             Some(true) if !entity.stub => continue,
             Some(false) if entity.stub => continue,
@@ -533,6 +560,7 @@ pub fn list(
             score_breakdown: None,
             matched_terms: None,
             expansion: None,
+            layer: None,
         });
     }
 
@@ -577,8 +605,12 @@ fn compute_facets(hits: &[SearchHit], store: &Store) -> Facets {
     let mut by_confidence: HashMap<String, usize> = HashMap::new();
     let mut subsection_counts: HashMap<Vec<String>, usize> = HashMap::new();
     let mut by_expansion: HashMap<String, usize> = HashMap::new();
+    let mut by_layer: HashMap<String, usize> = HashMap::new();
 
     for hit in hits {
+        if let Some(layer) = hit.layer {
+            *by_layer.entry(layer.into()).or_insert(0) += 1;
+        }
         // Stubs carry `entity_type: ""` by construction (store_builder::make_stub).
         // Skip them here so the facet doesn't expose a meaningless empty-string
         // bucket — an `entity_type` is semantically undefined for a stub.
@@ -642,7 +674,122 @@ fn compute_facets(hits: &[SearchHit], store: &Store) -> Facets {
         by_confidence,
         by_subsection,
         by_expansion,
+        by_layer,
     }
+}
+
+// ---------------------------------------------------------------------------
+// The buried layer
+// ---------------------------------------------------------------------------
+
+/// Fold text for a match against a burial record: NFC, lowercased,
+/// whitespace runs to one space. The record holds a title, a type and
+/// one line of summary, so a plain containment test is the whole
+/// matcher; there is no index over what was buried.
+fn fold_for_record_match(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    text.nfc()
+        .collect::<String>()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One hit per burial record `query` matches, across the mems in scope.
+///
+/// A record is matched on its title, its type and its one-line summary;
+/// the body it points at is not read, so a term that occurs only in the
+/// body finds nothing. `any` terms OR (a record matching more of them
+/// scores higher), `not` terms exclude, `phrase` must occur, and
+/// `field: "title"` narrows all three to the title; any other field
+/// names a section, which a record does not carry. An empty query lists
+/// every record in scope. Scores are term counts, far below an index
+/// score, so buried hits sort after the front's.
+fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec<SearchHit> {
+    let mems: Vec<&str> = match scope.mem.as_deref() {
+        Some(mem) => vec![mem],
+        None => {
+            let mut all: Vec<&str> = store.mems_with_burials().collect();
+            all.sort_unstable();
+            all
+        }
+    };
+    let mut hits = Vec::new();
+    for mem in mems {
+        for (slug, record) in store.burials_of(mem) {
+            if let Some(type_name) = scope.entity_type.as_deref()
+                && record.entity_type != type_name
+            {
+                continue;
+            }
+            let entity_id = EntityId::new(mem, slug);
+            // A live entity at the id means the record is on its way
+            // out (a restore in flight): the front's hit stands.
+            if store.get(&entity_id).is_some_and(|e| !e.stub) {
+                continue;
+            }
+            let mut score = 0.0f32;
+            if let Some(q) = query {
+                let haystack = match q.field.as_deref() {
+                    None => fold_for_record_match(&format!(
+                        "{} {} {}",
+                        record.title, record.entity_type, record.summary
+                    )),
+                    Some("title") => fold_for_record_match(&record.title),
+                    Some(_) => continue,
+                };
+                if q.not
+                    .iter()
+                    .any(|term| haystack.contains(&fold_for_record_match(term)))
+                {
+                    continue;
+                }
+                if let Some(phrase) = &q.phrase
+                    && !haystack.contains(&fold_for_record_match(phrase))
+                {
+                    continue;
+                }
+                let matched = q
+                    .any
+                    .iter()
+                    .filter(|term| haystack.contains(&fold_for_record_match(term)))
+                    .count();
+                if !q.any.is_empty() && matched == 0 {
+                    continue;
+                }
+                score = matched as f32;
+            }
+            hits.push(SearchHit {
+                id: entity_id,
+                title: record.title.clone(),
+                mem: mem.to_string(),
+                entity_type: record.entity_type.clone(),
+                stub: false,
+                last_modified: None,
+                score,
+                tokens: 0,
+                snippet: (!record.summary.is_empty()).then(|| record.summary.clone()),
+                summary: Some(SummaryPair {
+                    heading: "Buried".to_string(),
+                    value: if record.summary.is_empty() {
+                        format!("left the front on {}", record.buried_at)
+                    } else {
+                        format!(
+                            "{} (left the front on {})",
+                            record.summary, record.buried_at
+                        )
+                    },
+                }),
+                sections: HashMap::new(),
+                score_breakdown: None,
+                matched_terms: None,
+                expansion: None,
+                layer: Some("buried"),
+            });
+        }
+    }
+    hits
 }
 
 // ---------------------------------------------------------------------------
@@ -719,6 +866,11 @@ fn expand_hits(
         let Some(entity) = store.get(&id) else {
             continue;
         };
+        // A stub at a buried id stands for an entity that left the
+        // front: it is no hit of the front, under any filter.
+        if entity.stub_kind == Some(crate::entity::StubKind::Buried) {
+            continue;
+        }
         match scope.stub {
             Some(true) if !entity.stub => continue,
             Some(false) if entity.stub => continue,
@@ -792,6 +944,7 @@ fn expand_hits(
                 depth,
                 via_direction,
             }),
+            layer: scope.include_buried.then_some("front"),
         });
     }
 }

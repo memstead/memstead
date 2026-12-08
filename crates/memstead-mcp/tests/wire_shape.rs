@@ -918,7 +918,7 @@ fn full_memstead_update_succeeds_and_rotates_hash() {
 /// Full pin: the ENTITY_NOT_FOUND message text uses
 /// capital "Entity" (the mapper's spelling, recorded above).
 #[test]
-fn full_memstead_delete_succeeds_and_entity_becomes_unreadable() {
+fn full_memstead_delete_buries_and_the_entity_reads_back_as_buried() {
     let tmp = TempDir::new().unwrap();
     seed_full_workspace(tmp.path(), &[("demo", "default@1.0.0")]);
 
@@ -930,12 +930,44 @@ fn full_memstead_delete_succeeds_and_entity_becomes_unreadable() {
         json!({ "id": id, "expected_hash": hash }),
     );
     let _ = assert_success_envelope(&del);
+    assert_eq!(
+        del["structuredContent"]["buried"],
+        json!(true),
+        "a mem with history buries: {del}"
+    );
 
+    // The id still answers: the last body from history, marked buried
+    // on both channels. A live read carries no such block.
     let read = harness.call_tool("memstead_entity", json!({ "id": id }));
+    let _ = assert_success_envelope(&read);
+    let body = &read["structuredContent"];
+    assert_eq!(body["_buried"]["body"], json!("read"), "{read}");
+    assert_eq!(body["title"], json!("Doomed"), "{read}");
+    assert!(
+        body["sections"].as_object().is_some_and(|s| !s.is_empty()),
+        "the last body is served: {read}"
+    );
+    let text = read["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("_buried: ") && text.contains("**BURIED**"),
+        "the text channel says so before and after the body: {text}"
+    );
+
+    // It is no live entity: a write refuses by name, and an id that
+    // never existed is still not found.
+    let update = harness.call_tool(
+        "memstead_update",
+        json!({ "id": id, "expected_hash": hash, "sections": { "purpose": "x" } }),
+    );
+    let refused = update["structuredContent"]["code"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(refused, "ENTITY_BURIED", "{update}");
+    let missing = harness.call_tool("memstead_entity", json!({ "id": "demo--never-was" }));
     assert_error_envelope(
-        &read,
+        &missing,
         "ENTITY_NOT_FOUND",
-        &format!("entity not found: {id}"),
+        "entity not found: demo--never-was",
     );
 }
 

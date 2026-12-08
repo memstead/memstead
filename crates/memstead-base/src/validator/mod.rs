@@ -154,6 +154,12 @@ pub struct ValidatedMem {
     /// threaded verbatim through the canonical re-pack so
     /// publish/normalize does not strip the dispositions.
     pub proposals_bytes: Option<Vec<u8>>,
+    /// Raw bytes of the archive's burial records
+    /// (`.memstead/burials.json`), or `None` when the archive carries
+    /// none. Validated at extract time (it parses, and names no entity
+    /// the archive carries) and threaded verbatim through the canonical
+    /// re-pack so publish/normalize does not strip the records.
+    pub burials_bytes: Option<Vec<u8>>,
 }
 
 /// Every reason the validator can reject an archive. Each variant
@@ -200,6 +206,8 @@ pub enum ValidationError {
     InvalidChecksMember { reason: String },
     #[error("invalid proposal record (.memstead/proposals.json): {reason}")]
     InvalidProposalsMember { reason: String },
+    #[error("invalid burial records (.memstead/burials.json): {reason}")]
+    InvalidBurialsMember { reason: String },
     #[error("invalid config: {reason}")]
     InvalidConfig { reason: String },
     #[error("invalid name: {reason}")]
@@ -386,6 +394,7 @@ pub fn make_archive_self_contained(bytes: &[u8]) -> Result<SelfContainedArchive,
         lenient.anchors_bytes.as_deref(),
         lenient.checks_bytes.as_deref(),
         lenient.proposals_bytes.as_deref(),
+        lenient.burials_bytes.as_deref(),
     )?;
     // The strict pass is the proof: what comes out is exactly what
     // `install` accepts, or this returns the typed refusal.
@@ -547,6 +556,7 @@ fn validate_impl(
         entries.anchors_bytes.as_deref(),
         entries.checks_bytes.as_deref(),
         entries.proposals_bytes.as_deref(),
+        entries.burials_bytes.as_deref(),
     )?;
 
     Ok(ValidatedMem {
@@ -562,6 +572,7 @@ fn validate_impl(
         anchors_bytes: entries.anchors_bytes,
         checks_bytes: entries.checks_bytes,
         proposals_bytes: entries.proposals_bytes,
+        burials_bytes: entries.burials_bytes,
     })
 }
 

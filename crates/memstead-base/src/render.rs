@@ -186,6 +186,9 @@ pub fn render_entity_markdown_with_signals(
                     lines.push(format!("_stub_readonly_referrers: [{}]", refs.join(", ")));
                 }
             }
+            crate::entity::StubKind::Buried => {
+                lines.push("_stub_kind: buried".to_string());
+            }
         }
     }
     // Signal headline — name, value, level per declared signal, in
@@ -518,8 +521,14 @@ pub fn render_search_markdown(
 
     for hit in &result.hits {
         let origin = origin_of(&hit.id);
+        // The layer rides the heading exactly when the search asked for
+        // the buried layer, as it rides the structured hit.
+        let layer = match hit.layer {
+            Some(layer) => format!(", _layer: {layer}"),
+            None => String::new(),
+        };
         lines.push(format!(
-            "### {} — {} (_score: {:.1}, _tokens: {}, _origin: {})",
+            "### {} — {} (_score: {:.1}, _tokens: {}, _origin: {}{layer})",
             hit.id,
             hit.title,
             hit.score,
@@ -568,6 +577,7 @@ fn render_facets_block(facets: &Facets) -> Option<String> {
         ("by_status", &facets.by_status),
         ("by_confidence", &facets.by_confidence),
         ("by_expansion", &facets.by_expansion),
+        ("by_layer", &facets.by_layer),
     ]
     .into_iter()
     .filter_map(|(name, bucket)| format_facet_bucket(bucket).map(|s| (name, s)))

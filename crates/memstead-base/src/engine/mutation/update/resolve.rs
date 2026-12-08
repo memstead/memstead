@@ -63,6 +63,11 @@ impl Engine {
         // `UnknownType { name: "" }` cascade. Mirrors the
         // `StubCannotRelate` guard on `memstead_relate`.
         if entity.stub {
+            // A stub at a buried id is no forward reference awaiting its
+            // target: the entity existed and left the front.
+            if let Some(refusal) = self.buried_refusal(id) {
+                return Err(refusal);
+            }
             return Err(EngineError::StubNotUpdatable { id: id.to_string() });
         }
 

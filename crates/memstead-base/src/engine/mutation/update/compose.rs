@@ -545,7 +545,9 @@ impl Engine {
         let auto_stubbed: Vec<EntityId> = synthesised_relations
             .iter()
             .filter_map(|rel| {
-                if !self.store.contains(&rel.target) {
+                // A buried target is reported as buried below, never as
+                // a stub awaiting its entity.
+                if !self.store.contains(&rel.target) && !self.store.is_buried(&rel.target) {
                     Some(rel.target.clone())
                 } else {
                     None
@@ -558,6 +560,19 @@ impl Engine {
                 stubs: auto_stubbed,
             });
         }
+        // Every edge this update ADDS (declared or body-linked) that
+        // points at a buried entity says so; an edge the entity already
+        // had is not announced again.
+        warnings.extend(
+            self.buried_edge_warnings(
+                id,
+                next.relationships
+                    .iter()
+                    .map(|r| &r.target)
+                    .filter(|target| !before.relationships.iter().any(|b| &b.target == *target)),
+                args.dry_run,
+            ),
+        );
         // Surface a dropped self-referential body link (the alias
         // pass omitted the vacuous self-edge).
         if self_link_ignored {

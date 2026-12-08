@@ -87,6 +87,14 @@ pub struct SearchScope {
     /// `SEARCH_RESULTS_TRUNCATED` warning; `total` still reflects the full
     /// match count so the agent can page with `offset`.
     pub token_budget: Option<usize>,
+    /// Include the buried layer: entities that left the front of their
+    /// mem, matched on what their burial record keeps (title, type and
+    /// the one-line summary, never the body). Off by default: a search
+    /// sees the front. With it every hit names its layer and the facets
+    /// count by layer. Buried hits are not reached by a graph walk
+    /// (`related_to`, `expand_via`) and not selected by a metadata or
+    /// edge filter, since a record carries neither edges nor metadata.
+    pub include_buried: bool,
 }
 
 /// Per-hit score components surfaced so agents can understand ranking.
@@ -156,6 +164,12 @@ pub struct Facets {
     /// `"primary"` / `"expanded"` — counts of primary vs. graph-expanded
     /// hits. Always present; `expanded` is `0` when no expansion ran.
     pub by_expansion: HashMap<String, usize>,
+    /// `"front"` / `"buried"`: hits by the layer of the mem they are
+    /// from. Present exactly when the search asked for the buried layer
+    /// (`include_buried`); a search of the front alone carries no such
+    /// facet, since every hit is from the front.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub by_layer: HashMap<String, usize>,
 }
 
 /// A search result hit.
@@ -212,6 +226,12 @@ pub struct SearchHit {
     /// back to the default-schema lookup.
     #[serde(skip)]
     pub summary: Option<SummaryPair>,
+    /// The layer of the mem the hit is from: `"front"` for an entity
+    /// the mem holds, `"buried"` for one read off a burial record
+    /// ([`crate::burial`]). On the wire exactly when the search asked
+    /// for the buried layer, and then on every hit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<&'static str>,
 }
 
 /// Lead-section `(heading, value)` for a search/list hit, resolved

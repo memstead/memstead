@@ -580,3 +580,261 @@ fn host_fingerprint() -> Host {
         cpu,
     }
 }
+
+// ---------------------------------------------------------------------
+// `xtask buried-load`: what the buried layer costs the front
+// ---------------------------------------------------------------------
+
+/// `xtask buried-load` arguments.
+#[derive(clap::Args, Debug)]
+pub struct BuriedLoadArgs {
+    /// Live entities in both workspaces.
+    #[arg(long, default_value_t = 2000)]
+    pub live: usize,
+
+    /// Entities created and then deleted (buried) in the measured
+    /// workspace. The baseline workspace never holds them.
+    #[arg(long, default_value_t = 20000)]
+    pub buried: usize,
+
+    /// Timed cold boots per workspace (the median is compared).
+    #[arg(long, default_value_t = 7)]
+    pub iterations: usize,
+
+    /// The most the measured workspace's median cold boot may cost,
+    /// as a multiple of the baseline's. Above it the command fails.
+    #[arg(long, default_value_t = 2.0)]
+    pub max_ratio: f64,
+
+    /// Where to write the machine-readable result.
+    #[arg(long, default_value = "target/buried-load.json")]
+    pub output: PathBuf,
+
+    /// Path to a pre-built release `memstead` binary.
+    #[arg(long)]
+    pub memstead: Option<PathBuf>,
+
+    /// Path to a pre-built release `memstead-mcp` binary.
+    #[arg(long)]
+    pub memstead_mcp: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct BuriedLoadResult {
+    format: &'static str,
+    host: Host,
+    live: usize,
+    buried: usize,
+    iterations: usize,
+    /// Cold boot (`memstead list --limit 1`) of the workspace that
+    /// never buried anything, per run and as a median, in milliseconds.
+    baseline_boot_ms: OpStats,
+    /// The same on the workspace with the buried layer.
+    buried_boot_ms: OpStats,
+    ratio: f64,
+    max_ratio: f64,
+    /// The default search returned the same hits on both workspaces.
+    default_search_identical: bool,
+    /// Cold `memstead search --include-buried` on the measured
+    /// workspace, for the record: what asking for the layer costs.
+    include_buried_search_ms: OpStats,
+    /// Burial documents on the measured mem's branch and their total
+    /// size, read through the product (`git` is never called here): the
+    /// count of buried hits a search over the layer reports.
+    buried_hits_reported: u64,
+    bury_seconds: f64,
+}
+
+/// Generate two workspaces through the product surface, one with
+/// `live` entities and one with the same `live` entities plus `buried`
+/// more that were created and then deleted, and compare what a cold
+/// boot costs on each: the measure `sizing-curve` calls boot. Fails
+/// when the buried layer costs the front more than `max_ratio` times
+/// the baseline, or when a default search answers differently.
+///
+/// The fixture is generated at run time and lives in temp directories
+/// that are deleted afterwards. Burying goes through one `memstead-mcp`
+/// server (a read for the hash, then `memstead_delete`), which is the
+/// only practical way to make twenty thousand real burials; nothing
+/// here writes a burial record by hand.
+pub fn run_buried_load(args: BuriedLoadArgs) -> Result<()> {
+    if args.live == 0 || args.iterations == 0 {
+        bail!("need at least one live entity and one iteration");
+    }
+    let (binary, mcp_binary) = match (args.memstead, args.memstead_mcp) {
+        (Some(cli), Some(mcp)) => (cli, mcp),
+        (cli, mcp) => {
+            let (built_cli, built_mcp) = build_release_binaries()?;
+            (cli.unwrap_or(built_cli), mcp.unwrap_or(built_mcp))
+        }
+    };
+
+    eprintln!("── baseline: {} live entities…", args.live);
+    let baseline = tempfile::TempDir::new().context("create baseline workspace")?;
+    generate_workspace(&binary, baseline.path(), args.live)?;
+
+    eprintln!(
+        "── measured: {} live entities, {} to bury…",
+        args.live, args.buried
+    );
+    let measured = tempfile::TempDir::new().context("create measured workspace")?;
+    generate_workspace(&binary, measured.path(), args.live)?;
+    // The entities to bury: no edges and no links, so nothing cites
+    // them and a delete is not refused for a referrer.
+    let past: Vec<Value> = (1..=args.buried)
+        .map(|i| {
+            json!({
+                "title": format!("Past {i}"),
+                "entity_type": "spec",
+                "sections": {
+                    "identity": format!(
+                        "Former subject number {i}, created to be buried: it stands \
+                         for an entry a mem once held at its front and let go."
+                    ),
+                    "purpose": format!("Measurement mass for the buried layer, entry {i}."),
+                },
+                "metadata": { "level": "M0" },
+            })
+        })
+        .collect();
+    // In slices, so one commit does not carry twenty thousand files.
+    for (n, slice) in past.chunks(2000).enumerate() {
+        let path = measured.path().join(format!("past-{n}.json"));
+        std::fs::write(&path, serde_json::to_string(&json!({ "creates": slice }))?)?;
+        run_ok(
+            &binary,
+            measured.path(),
+            &["batch-create", "--from", path.to_str().unwrap()],
+        )?;
+        std::fs::remove_file(&path).ok();
+    }
+    let bury_start = Instant::now();
+    {
+        let mut session = McpSession::start(&mcp_binary, measured.path())?;
+        for i in 1..=args.buried {
+            let id = format!("bench--past-{i}");
+            let read = session.call_tool("memstead_entity", json!({ "id": id }))?;
+            let hash = read["structuredContent"]["_hash"]
+                .as_str()
+                .context("entity read carries _hash")?
+                .to_string();
+            let deleted = session.call_tool(
+                "memstead_delete",
+                json!({ "id": id, "expected_hash": hash, "note": "left the front" }),
+            )?;
+            if deleted["structuredContent"]["buried"] != json!(true) {
+                bail!("delete of {id} did not bury: {deleted}");
+            }
+            if i % 2000 == 0 {
+                eprintln!("   buried {i}/{}", args.buried);
+            }
+        }
+    }
+    let bury_seconds = bury_start.elapsed().as_secs_f64();
+
+    let boot = |ws: &Path| -> Result<Vec<u128>> {
+        // One untimed run first: the first process after generation
+        // pays filesystem cache effects that belong to neither side.
+        timed(&binary, ws, &["list", "--limit", "1"])?;
+        (0..args.iterations)
+            .map(|_| timed(&binary, ws, &["list", "--limit", "1"]))
+            .collect()
+    };
+    eprintln!("── measuring cold boot, {} runs each…", args.iterations);
+    let baseline_boot = OpStats::from_runs(boot(baseline.path())?);
+    let buried_boot = OpStats::from_runs(boot(measured.path())?);
+    let ratio = buried_boot.median_ms as f64 / (baseline_boot.median_ms.max(1)) as f64;
+
+    let search_ids = |ws: &Path, extra: &[&str]| -> Result<(Vec<String>, Value)> {
+        let mut argv = vec!["search", "synthetic", "--limit", "200", "--json"];
+        argv.extend_from_slice(extra);
+        let out = Command::new(&binary)
+            .args(&argv)
+            .current_dir(ws)
+            .env("MEMSTEAD_OPERATOR_MODE", "1")
+            .output()
+            .context("spawn memstead search")?;
+        if !out.status.success() {
+            bail!(
+                "memstead {argv:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let body: Value = serde_json::from_slice(&out.stdout).context("search --json parses")?;
+        let ids = body["hits"]
+            .as_array()
+            .context("search carries hits")?
+            .iter()
+            .filter_map(|h| h["id"].as_str().map(String::from))
+            .collect();
+        Ok((ids, body))
+    };
+    let (baseline_hits, _) = search_ids(baseline.path(), &[])?;
+    let (measured_hits, _) = search_ids(measured.path(), &[])?;
+    let default_search_identical = baseline_hits == measured_hits && !baseline_hits.is_empty();
+
+    let include_buried: Vec<u128> = (0..args.iterations.min(3))
+        .map(|_| {
+            timed(
+                &binary,
+                measured.path(),
+                &["search", "former", "--include-buried", "--limit", "5"],
+            )
+        })
+        .collect::<Result<_>>()?;
+    let (_, layered) = {
+        let mut argv = vec!["search", "--include-buried", "--limit", "1", "--json"];
+        argv.push("--quiet");
+        let out = Command::new(&binary)
+            .args(&argv)
+            .current_dir(measured.path())
+            .env("MEMSTEAD_OPERATOR_MODE", "1")
+            .output()
+            .context("spawn memstead search --include-buried")?;
+        let body: Value =
+            serde_json::from_slice(&out.stdout).context("search --include-buried parses")?;
+        ((), body)
+    };
+    let buried_hits_reported = layered["facets"]["by_layer"]["buried"]
+        .as_u64()
+        .unwrap_or(0);
+
+    let result = BuriedLoadResult {
+        format: "buried-load/v1",
+        host: host_fingerprint(),
+        live: args.live,
+        buried: args.buried,
+        iterations: args.iterations,
+        baseline_boot_ms: baseline_boot,
+        buried_boot_ms: buried_boot,
+        ratio,
+        max_ratio: args.max_ratio,
+        default_search_identical,
+        include_buried_search_ms: OpStats::from_runs(include_buried),
+        buried_hits_reported,
+        bury_seconds,
+    };
+    if let Some(parent) = args.output.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    std::fs::write(&args.output, serde_json::to_string_pretty(&result)?)?;
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    if result.buried_hits_reported != args.buried as u64 {
+        bail!(
+            "the buried layer holds {} records, expected {}",
+            result.buried_hits_reported,
+            args.buried
+        );
+    }
+    if !result.default_search_identical {
+        bail!("a default search answered differently with a buried layer present");
+    }
+    if result.ratio > args.max_ratio {
+        bail!(
+            "cold boot with the buried layer cost {:.2}x the baseline (limit {:.2}x)",
+            result.ratio,
+            args.max_ratio
+        );
+    }
+    Ok(())
+}

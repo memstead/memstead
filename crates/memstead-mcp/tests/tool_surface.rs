@@ -1018,6 +1018,8 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "_tokens",
             "_total_chunks",
             "_stub_kind",
+            // Present on the read of a buried entity, and on no other.
+            "_buried",
             "relationships",
             // Hash-after-relate clarification — memstead_entity's docstring
             // names the relate response's `content_hash` field and points
@@ -1399,6 +1401,18 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "memstead_update",
             // Residual-stub demotion path (only-ReadOnly referrers).
             "RESIDUAL_STUB_FOR_READONLY_REFERRERS",
+            // Burial: what a delete leaves on a mem with history, the
+            // response flag that says so, and the codes its other tools
+            // answer with on a buried id.
+            "buried",
+            "_buried",
+            "include_buried",
+            "EDGE_TARGET_BURIED",
+            "BURIED_ID_ADOPTED",
+            "ENTITY_BURIED",
+            "memstead_create",
+            "memstead_entity",
+            "memstead_search",
             // A step after the landed commit failed: success, not a retry.
             "WRITE_FOLLOW_UP_FAILED",
             // memstead_entity frontmatter field referenced to describe the stub-
@@ -3044,12 +3058,16 @@ fn server_info_version_equals_full_build_version() {
 /// Raised consciously on 2026-09-02 (12.5kB → 12.8kB) for the
 /// `MEM_ROSTER_CHANGED` membership marker, the sibling of
 /// `MEM_RELOADED`: a protocol every consumer must know, not decoration.
+/// Raised consciously on 2026-12-08 (12.8kB → 13.1kB) for burial: what
+/// a delete leaves on a mem with history, and how the entity is read,
+/// found and brought back. It changes what the word delete means, so
+/// every consumer has to meet it before its first delete.
 #[test]
 fn instruction_length_stays_within_budget() {
     let full_len = memstead_mcp::server::SERVER_INSTRUCTIONS.len();
     assert!(
-        full_len <= 12_800,
-        "full instructions grew past the 12.8kB tripwire ({full_len} bytes) — trim \
+        full_len <= 13_100,
+        "full instructions grew past the 13.1kB tripwire ({full_len} bytes) — trim \
          (the error-code list is the sanctioned cut) or consciously raise the budget"
     );
 }

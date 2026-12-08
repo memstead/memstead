@@ -56,8 +56,10 @@ impl McpServer {
         // response's `structured_content` below (and the markdown
         // `MEM_RELOADED` warning still rides the text channel).
         let (engine, mem_changed_notices) = engine.finish();
-        let entity = match engine.get_entity(&id) {
-            Some(e) => e.clone(),
+        // A buried id answers from the mem's history: the view carries
+        // the last body and the burial record beside it.
+        let (entity, buried) = match engine.entity_view(&id) {
+            Some(view) => (view.entity, view.buried),
             // Drift must survive the error path too: a sibling that
             // deleted X advanced this engine's head during the reload
             // above, so a bare `not_found_error` would consume the
@@ -127,6 +129,21 @@ impl McpServer {
         if let Some(ref s) = schema_anchor {
             inject_md_mem_schema(&mut md, s);
         }
+        if let Some(buried) = &buried {
+            buried.mark_markdown(&mut md, id.mem());
+        }
+        // The buried entities this one points at, for both channels.
+        let buried_targets = match &buried {
+            Some(_) => Vec::new(),
+            None => engine.buried_targets_of(&entity),
+        };
+        if let Some(notice) = memstead_base::burial::buried_targets_notice(&buried_targets) {
+            if !md.ends_with('\n') {
+                md.push('\n');
+            }
+            md.push('\n');
+            md.push_str(&notice);
+        }
 
         let mut extra_fm: Vec<(&str, &str)> = vec![("_hash", &entity.content_hash)];
         if let Some(ref s) = schema_anchor {
@@ -175,7 +192,13 @@ impl McpServer {
             computed_signals.as_deref(),
             computed_labelling.as_ref(),
         );
+        memstead_base::burial::mark_envelope_targets(&mut structured, &buried_targets);
         if let Some(obj) = structured.as_object_mut() {
+            // A buried entity says so in one block, present on a buried
+            // read and on no other.
+            if let Some(buried) = &buried {
+                obj.insert("_buried".into(), buried.to_json());
+            }
             // Authoring provenance carried in the installed archive. Emitted
             // only when the mem ships a provenance payload; `history`
             // makes the "full commit history not shipped" decision
@@ -356,6 +379,7 @@ impl McpServer {
             direction: p.direction.unwrap_or_default(),
             stub: p.stub,
             token_budget: p.token_budget,
+            include_buried: p.include_buried.unwrap_or(false),
         };
         let offset = scope.offset.unwrap_or(0);
 

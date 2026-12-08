@@ -753,7 +753,7 @@ pub fn health_open_questions_axis(
             engine
                 .store()
                 .all_entities()
-                .filter(|e| e.stub && e.id.mem() == mem)
+                .filter(|e| e.is_open_stub() && e.id.mem() == mem)
                 .map(|e| serde_json::json!({ "kind": "stub", "id": e.id.to_string() }))
                 .collect(),
         );
@@ -1553,7 +1553,12 @@ pub fn collect_dangling_links(store: &Store, mem_filter: Option<&str>) -> Vec<Da
             .collect();
         for (section_key, section_body) in &entity.sections {
             for target_id in extract_inline_links_lenient(section_body, &entity.mem) {
-                let target_missing = store.get(&target_id).map(|e| e.stub).unwrap_or(true);
+                // A link to a buried entity has a target: it left the
+                // front and reads from history, so it is not missing.
+                let target_missing = store
+                    .get(&target_id)
+                    .map(|e| e.is_open_stub())
+                    .unwrap_or(true);
                 let alias_orphan = !target_missing && !explicit_targets.contains(&target_id);
                 // The one place the three conditions are distinguished, so the
                 // one place the discriminator is set. Consumers read `kind`;

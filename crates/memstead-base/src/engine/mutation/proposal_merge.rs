@@ -965,9 +965,60 @@ impl Engine {
         let mut landed_any = false;
         let mut created_ids: HashSet<EntityId> = HashSet::new();
         let mut deleted_ids: Vec<(EntityId, Vec<EntityId>)> = Vec::new();
+        let mut buried_records: Vec<(EntityId, crate::burial::BurialRecord)> = Vec::new();
         for (i, proposer) in distinct_proposers.iter().enumerate() {
             let group: Vec<&Adopted> = adopted.iter().filter(|a| &a.proposer == proposer).collect();
             let last_group = i + 1 == distinct_proposers.len();
+            // A deletion a merge lands buries as a delete does: where
+            // the target's storage keeps history, each deleted entity
+            // leaves a record naming the tip before this group's commit,
+            // the write that last held its body.
+            // A rename the merge lands removes the old id's file too, and
+            // is no burial: the entity lives on under its new id.
+            let renamed_away: HashSet<String> = adopted
+                .iter()
+                .filter_map(|a| a.renamed_from.clone())
+                .collect();
+            let group_burials: Vec<(EntityId, crate::burial::BurialRecord)> =
+                if self.mounts[target_mount].backend.keeps_history() {
+                    let buried_at = self.now_iso();
+                    group
+                        .iter()
+                        .flat_map(|a| a.landings.iter())
+                        .filter_map(|l| match l {
+                            Landing::Delete { id, file_path, .. }
+                                if !renamed_away.contains(id.as_ref()) =>
+                            {
+                                let entity = self.store.get(id).filter(|e| !e.stub)?;
+                                Some((
+                                    id.clone(),
+                                    crate::burial::BurialRecord {
+                                        title: entity.title.clone(),
+                                        entity_type: entity.entity_type.clone(),
+                                        summary: entity
+                                            .sections
+                                            .values()
+                                            .map(|text| crate::burial::one_line_summary(text))
+                                            .find(|line| !line.is_empty())
+                                            .unwrap_or_default(),
+                                        file_path: file_path.clone(),
+                                        last_write: parent.clone(),
+                                        buried_at: buried_at.clone(),
+                                        note: note
+                                            .map(str::trim)
+                                            .filter(|n| !n.is_empty())
+                                            .map(String::from),
+                                        identity: Some(proposer.clone()),
+                                        successors: Vec::new(),
+                                    },
+                                ))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
             let staged: Result<(Vec<String>, Vec<String>), EngineError> = (|| {
                 let backend = self.mounts[target_mount].backend.as_ref();
                 let mut ids: Vec<String> = Vec::new();
@@ -991,6 +1042,18 @@ impl Engine {
                             Landing::Delete { id, file_path, .. } => {
                                 backend.delete_entity(Path::new(file_path))?;
                                 stage_anchors_removal(backend, id)?;
+                                if let Some((_, burial)) =
+                                    group_burials.iter().find(|(buried, _)| buried == id)
+                                {
+                                    super::stage_burial_sidecar(
+                                        backend,
+                                        &target,
+                                        id.path(),
+                                        |shard| {
+                                            shard.set(id.path(), burial.clone());
+                                        },
+                                    )?;
+                                }
                             }
                         }
                         ids.push(l.id().to_string());
@@ -1097,6 +1160,7 @@ impl Engine {
                 };
             landed_any = true;
             self.record_self_write(target_mount, &sha);
+            buried_records.extend(group_burials);
             for a in &group {
                 for l in &a.landings {
                     match l {
@@ -1202,6 +1266,9 @@ impl Engine {
                     ),
                 );
             }
+        }
+        for (id, burial) in buried_records {
+            self.store.bury(&id, burial);
         }
         let mut out_of_batch: Vec<(EntityId, crate::entity::StubKind)> = Vec::new();
         for a in &adopted {

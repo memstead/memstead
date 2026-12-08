@@ -241,6 +241,7 @@ impl CliError {
             | StubCannotRelate { .. }
             | StubNotUpdatable { .. }
             | StubNotRenamable { .. }
+            | EntityBuried { .. }
             | AlreadyExists { .. }
             | UnknownType { .. }
             | Validation { .. }

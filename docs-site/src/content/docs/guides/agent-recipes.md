@@ -434,6 +434,16 @@ In a `strict`-mode schema only declared relationship types are legal. Guess wron
 
 Two notes on edges: each `results[]` entry's `_hash` is that source entity's new lock token (relating rewrote its Relationships section) — with a longer `relations` list the whole batch lands all-or-nothing in one commit per touched mem, and one failing entry refuses everything (larger lists report every failure under `BATCH_REFUSED`). And `REFERENCES` is `manual_authoring: forbidden` — it's emitted automatically from `[[wiki-links]]` in section bodies; write the link, not the edge.
 
+## Deleting: buried on a mem with history, final on a folder mem
+
+`memstead_delete` takes the entity's `_hash` as `expected_hash`, like an update. What it leaves depends on the storage, and the response's `buried` says which.
+
+On a mem-repo workspace the delete **buries**. The entity leaves the front with its edges, and a record keeps its id addressable: `memstead_entity` on the id returns the last body from history with a `_buried` block, `memstead_search` finds it with `include_buried: true` (matched on title, type and one line of summary; each hit then carries `layer`), and a `memstead_create` under the same title brings it back and answers with the warning `BURIED_ID_ADOPTED`. Until then the id takes no update, rename, retype or outgoing edge: `ENTITY_BURIED`. An edge you add *to* a buried entity lands and warns `EDGE_TARGET_BURIED`.
+
+On a folder workspace (the one `memstead quickstart` creates) a delete is **final**: no history stands behind the files, so nothing can be read back.
+
+Either way a delete refuses with `HAS_INCOMING_REFS` while another entity in a writable mem still points at the target, and names the referrers. The [Glossary](../../glossary/#burial) defines the terms.
+
 ## Where the reference takes over
 
 Parameter schemas, every error code with its recovery payload, token-budget and chunking behaviour, warnings contracts: [MCP tools](../../reference/mcp/) and the [Error Code Index](../../reference/errors/). For the concepts behind the vocabulary — mem, schema, entity, mount — the [Glossary](../../glossary/) is normative.

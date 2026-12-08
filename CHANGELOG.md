@@ -7,7 +7,59 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- **A delete on a mem with history buries, and the entity stays
+  readable, findable and restorable.** On a git-branch mem every
+  delete (`memstead delete`, `memstead_delete`, a deletion a proposal
+  merge lands) writes a burial record in the same commit, under
+  `.memstead/burials/` on the mem's branch: title, type, one line of
+  summary, the write that last held the body, the note. The id stays
+  addressable:
+  - `memstead entity <id>` and `memstead_entity` return the last body
+    from history and say that the entity is buried (`_buried` on the
+    envelope, `_buried:` in the text frontmatter and a closing notice).
+    A relationship whose target is buried carries `target_buried: true`.
+  - `memstead search --include-buried` and `memstead_search` with
+    `include_buried: true` also match the burial records, on title,
+    type and summary, never on the body. Every hit then carries `layer`
+    (`front` or `buried`) and the facets count `by_layer`. Without the
+    opt-in a search answers as before and never returns a buried
+    entity, under any filter.
+  - The entity's history reads on, the burial being one touch.
+  - A create under the same title lands on the buried id through the
+    ordinary write gate, removes the record in the same commit and
+    answers with the warning `BURIED_ID_ADOPTED`. The history then
+    covers both lives.
+  - A buried entity takes no update, rename, retype, outgoing edge or
+    second delete: the new refusal `ENTITY_BURIED`, which names the
+    restore. An edge added from a live entity to a buried one lands
+    with the new warning `EDGE_TARGET_BURIED`, resolves, and is no
+    dangling link and no stub in health (`_stub_kind: buried`).
+  - A buried entity is in no count, distribution or community, and
+    loading a mem reads no buried body.
+  - A `.mem` archive seals the records as `.memstead/burials.json`,
+    without bodies. On an installed mem a buried id answers with the
+    record and `body: not_carried`. An archive whose records name an
+    entity it also carries is refused.
+  The delete responses carry `buried: true|false`, and the CLI says in
+  words which it was.
+
 ### Changed
+
+- **A delete on a folder or in-memory mem says that it is final.** The
+  behaviour is unchanged: such a mem holds one state, no burial record
+  is written and the id names nothing afterwards. New is that the
+  delete response carries `buried: false`, the CLI output says the
+  delete was final, and the workspace-shape disclosure of `quickstart`,
+  `init` and `mem-repo init` names the difference.
+- **A read of a deleted entity on a git-branch mem no longer refuses
+  `ENTITY_NOT_FOUND`.** It answers with the buried entity (see Added).
+  An id that never existed still refuses `ENTITY_NOT_FOUND`. A caller
+  that used the refusal to confirm a delete reads the delete response's
+  `buried`, or the `_buried` block, instead.
+- **The MCP server instructions grew past 12.8 kB** (now within
+  13.1 kB) to say what a delete leaves.
 
 - **The `llms-txt` export names each entity's own address.** The type
   line of every entity in the document (`memstead export --format

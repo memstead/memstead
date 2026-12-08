@@ -164,6 +164,9 @@ impl Engine {
         // incoming references and lets the agent re-issue the relate
         // against a real entity.
         if entity.stub {
+            if let Some(refusal) = self.buried_refusal(&args.source) {
+                return Err(refusal);
+            }
             return Err(EngineError::StubCannotRelate {
                 id: args.source.to_string(),
             });

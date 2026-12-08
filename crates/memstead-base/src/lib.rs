@@ -19,6 +19,7 @@ pub mod binding;
 pub mod binding_intent;
 pub mod binding_run;
 pub mod build_info;
+pub mod burial;
 pub mod check;
 pub mod check_path;
 pub mod chunking;
@@ -71,9 +72,9 @@ pub use backend::{BackendError, MemBackend};
 pub use engine::callers::{CallerKey, MAX_TRACKED_CALLERS};
 pub use engine::drift::{EngineHandle, OperationScope};
 pub use engine::{
-    BackendFactory, BootError, CreateEntityArgs, CreateEntityOutcome, DeleteEntityArgs,
+    BackendFactory, BootError, BuriedView, CreateEntityArgs, CreateEntityOutcome, DeleteEntityArgs,
     DeleteEntityOutcome, DeleteReferrers, DisjointMerge, Engine, EngineError, EntityHistoryReport,
-    EntityTouch, ExpectedHash, FromArchiveBytesError, GitBranchBranchResetFn,
+    EntityTouch, EntityView, ExpectedHash, FromArchiveBytesError, GitBranchBranchResetFn,
     GitBranchChangesSinceFn, GitBranchCreateBranchAtFn, GitBranchDiffFn, GitBranchExportFn,
     GitBranchExportToBytesFn, GitBranchFetchFn, GitBranchLsRemoteFn, GitBranchMergeDisjointFn,
     GitBranchOps, GitBranchPullFn, GitBranchPushFn, GitBranchPushRefFn, GitBranchReadConfigAtRefFn,

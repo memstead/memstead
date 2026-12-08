@@ -600,6 +600,10 @@ impl McpServer {
                     "id": outcome.id.to_string(),
                     "relations_removed": outcome.relations_removed,
                     "write_id": outcome.write_id,
+                    // Buried (readable from history, restorable by a
+                    // create onto the id) or gone: `false` on a mem
+                    // whose storage keeps no history, and for a stub.
+                    "buried": outcome.buried,
                 });
                 // Full skip-serialises empty `orphan_stubs_removed`;
                 // mirror by only adding the field when populated.

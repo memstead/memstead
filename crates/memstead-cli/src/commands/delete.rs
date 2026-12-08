@@ -100,6 +100,13 @@ fn run_mem_repo(
             "# Deleted `{}`\n\n- Relations removed: {}",
             result.id, result.relations_removed,
         );
+        if let Some(line) = memstead_base::burial::delete_standing_line(
+            result.id.as_ref(),
+            result.buried,
+            !result.write_id.is_empty(),
+        ) {
+            body.push_str(&format!("\n{line}"));
+        }
         // The same warnings line the filesystem branch and the sibling
         // verbs render: a `SHORT_ID_RESOLVED` or `NOTE_MISSING` hint
         // must not be visible only under `--json`.
@@ -164,6 +171,9 @@ fn run_filesystem(
             // Backend write identity — response-shape parity with the
             // MCP server.
             "write_id": outcome.write_id,
+            // Whether the entity is buried (readable from history) or
+            // gone: `false` on a folder mem, whose delete is final.
+            "buried": outcome.buried,
             // Engine-emitted warnings (e.g. `NOTE_MISSING` under
             // `[mutations].require_notes`).
             "warnings": outcome.warnings,
@@ -173,6 +183,13 @@ fn run_filesystem(
             "# Deleted `{}`\n\n- Relations removed: {}",
             outcome.id, relations_removed,
         );
+        if let Some(line) = memstead_base::burial::delete_standing_line(
+            outcome.id.as_ref(),
+            outcome.buried,
+            !outcome.write_id.is_empty(),
+        ) {
+            body.push_str(&format!("\n{line}"));
+        }
         if !outcome.warnings.is_empty() {
             let parts: Vec<String> = outcome.warnings.iter().map(|w| w.to_string()).collect();
             body.push_str(&format!("\n- Warnings: {}", parts.join("; ")));

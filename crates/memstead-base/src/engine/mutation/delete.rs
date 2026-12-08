@@ -136,6 +136,14 @@ impl Engine {
             .store
             .get(id)
             .ok_or_else(|| self.not_found(id.as_ref()))?;
+        // A stub at a buried id marks where an entity was: there is
+        // nothing left at the front to delete, and dropping the stub
+        // would cut the edges that still point at the buried entity.
+        if entity.stub
+            && let Some(refusal) = self.buried_refusal(id)
+        {
+            return Err(refusal);
+        }
 
         // A stub has no content to protect: it deletes with no hash, and a
         // non-empty one refuses with `details.is_stub` (the corrective
@@ -187,6 +195,37 @@ impl Engine {
         let backend = self.mounts[mount_idx].backend.as_ref();
         let record = self.provenance_record(ProvenanceKind::Delete, id, actor, client, note);
         let mut warnings: Vec<WarningHint> = Vec::new();
+        // Where the storage keeps history, a delete buries: the body
+        // stays in the write before this one, and the record staged
+        // below is its address ([`crate::burial`]). Where it keeps none
+        // (a folder, an in-memory store) the delete is final and no
+        // record is written, so nothing claims a body that cannot be
+        // read. A stub has no body either way.
+        let burial = if !entity_is_stub && backend.keeps_history() {
+            backend
+                .current_head()?
+                .map(|last_write| crate::burial::BurialRecord {
+                    title: entity.title.clone(),
+                    entity_type: entity.entity_type.clone(),
+                    summary: entity
+                        .sections
+                        .values()
+                        .map(|text| crate::burial::one_line_summary(text))
+                        .find(|line| !line.is_empty())
+                        .unwrap_or_default(),
+                    file_path: file_path.clone(),
+                    last_write,
+                    buried_at: self.now_iso(),
+                    note: note
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(String::from),
+                    identity: self.current_identity().map(String::from),
+                    successors: Vec::new(),
+                })
+        } else {
+            None
+        };
         let write_id = if entity_is_stub {
             // No file, so no commit: the record of the drop is the
             // whole write and is appended on its own.
@@ -198,6 +237,14 @@ impl Engine {
             // delete so no orphaned anchor for a deleted entity survives.
             // A no-op when the entity had no anchors (byte-identical).
             super::stage_anchors_removal(backend, id)?;
+            // The burial record rides the same commit as the removal:
+            // no state exists in which the file is gone and its address
+            // is not written.
+            if let Some(burial) = &burial {
+                super::stage_burial_sidecar(backend, &mem, id.path(), |shard| {
+                    shard.set(id.path(), burial.clone());
+                })?;
+            }
             let commit_subject = format!("memstead: delete {id}");
             let ctx = self.commit_context(
                 Some("delete_entity"),
@@ -257,6 +304,14 @@ impl Engine {
             gc_orphan_stubs(&mut self.store)
         };
 
+        // The record enters the view as it entered storage. On the
+        // demote path the stub left at the id reads as buried: its
+        // target can be read from history.
+        let buried = burial.is_some();
+        if let Some(burial) = burial {
+            self.store.bury(id, burial);
+        }
+
         self.invalidate_communities();
         // Incremental: the deleted id is removed from
         // its index whether it left the store or demoted to a Residual
@@ -281,6 +336,7 @@ impl Engine {
             relations_removed,
             write_id,
             orphan_stubs_removed,
+            buried,
             warnings,
         })
     }
@@ -365,6 +421,82 @@ mod tests {
         // deleted entity.
         assert!(engine.entity_anchors(&seeded.id).is_empty());
         assert!(engine.anchors_referencing_artifact("src/lib.rs").is_empty());
+    }
+
+    /// A mem without history: the delete is final. No burial record is
+    /// written, the outcome says so, and the id names nothing
+    /// afterwards. Checked on both backends that keep one state.
+    #[test]
+    fn a_delete_on_a_mem_without_history_is_final() {
+        let tmp = TempDir::new().unwrap();
+        let folder = Engine::from_mounts(vec![(
+            folder_mount("specs", tmp.path().to_path_buf()),
+            Box::new(FilesystemBackend::new(tmp.path().to_path_buf())) as Box<dyn MemBackend>,
+        )])
+        .unwrap();
+        let in_memory = Engine::from_mounts(vec![(
+            in_memory_mount("specs"),
+            Box::new(crate::storage::InMemoryBackend::new()) as Box<dyn MemBackend>,
+        )])
+        .unwrap();
+        for mut engine in [folder, in_memory] {
+            let (actor, client) = cli_actor();
+            let made = engine
+                .create_entity(
+                    empty_create_args("specs", "Doomed"),
+                    actor,
+                    Some(&client),
+                    None,
+                )
+                .unwrap();
+            let outcome = engine
+                .delete_entity(
+                    DeleteEntityArgs {
+                        id: made.id.clone(),
+                        expected_hash: crate::ExpectedHash::Current(made.content_hash.clone()),
+                    },
+                    actor,
+                    Some(&client),
+                    Some("gone"),
+                )
+                .unwrap();
+            assert!(!outcome.buried, "one state, nothing behind it: not buried");
+            assert!(!outcome.write_id.is_empty(), "the delete landed");
+            assert!(engine.burial(&made.id).is_none(), "no record is written");
+            assert!(
+                engine.entity_view(&made.id).is_none(),
+                "the id names nothing"
+            );
+            assert_eq!(
+                engine.not_found(made.id.as_ref()).code(),
+                "ENTITY_NOT_FOUND"
+            );
+            assert!(
+                engine
+                    .mounts
+                    .iter()
+                    .all(|m| m.backend.read_burial_documents().unwrap().is_empty()),
+                "storage holds no burial document"
+            );
+            // The same title can be created again as a new entity, with
+            // no adoption announced.
+            let again = engine
+                .create_entity(
+                    empty_create_args("specs", "Doomed"),
+                    actor,
+                    Some(&client),
+                    None,
+                )
+                .unwrap();
+            assert!(
+                again
+                    .warnings
+                    .iter()
+                    .all(|w| w.code() != "BURIED_ID_ADOPTED"),
+                "{:?}",
+                again.warnings
+            );
+        }
     }
 
     /// The engine's own delete path

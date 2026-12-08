@@ -56,6 +56,12 @@ enum Command {
     /// at every size point. On-demand only — never part of the default
     /// test suite. Results feed `docs/sizing-curve.md`.
     SizingCurve(sizing::SizingArgs),
+    /// What the buried layer costs the front: generate two workspaces
+    /// through the product surface, one of them with a large buried
+    /// layer, and compare cold boot and a default search. On-demand
+    /// only, never part of the default test suite; fails when the
+    /// front pays more than the stated multiple.
+    BuriedLoad(sizing::BuriedLoadArgs),
 }
 
 #[derive(clap::Args, Debug)]
@@ -238,6 +244,7 @@ fn main() -> Result<()> {
         Command::Eval(args) => run_eval(args),
         Command::Release(args) => release::run(args),
         Command::SizingCurve(args) => sizing::run(args),
+        Command::BuriedLoad(args) => sizing::run_buried_load(args),
     }
 }
 

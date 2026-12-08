@@ -74,6 +74,7 @@ pub use outcomes::{
     RenameEntityOutcome, RetypeEdge, RetypeEdgeDirection, RetypeEntityArgs, RetypeEntityOutcome,
     RetypeProblem, SetSchemaOutcome, SetSchemaResult, UpdateEntityArgs, UpdateEntityOutcome,
 };
+pub use query::{BuriedView, EntityView};
 pub use review::{ReviewMarkStatus, SetReviewMarkOutcome};
 
 pub use boot::{SchemaResolver, load_workspace_schemas, resolve_builtin_schema_pin_pub};

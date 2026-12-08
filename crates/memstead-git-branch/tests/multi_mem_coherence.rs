@@ -616,9 +616,10 @@ fn a_reference_added_while_a_delete_is_held_at_its_commit_is_not_left_dangling()
             let (real, from) = links_to_alpha(&ws);
             assert!(!real, "{context}: the delete landed");
             // The second write came after the delete and was computed
-            // against it: its engine knew the target as missing when it
-            // acknowledged the reference, and a body link says so in
-            // its warning. A refused write left nothing.
+            // against it: its engine knew the target as gone from the
+            // front when it acknowledged the reference, and a body link
+            // says so in its warning: missing on a mem without history,
+            // buried on one with. A refused write left nothing.
             let (added, target_real) = &window.second;
             match added {
                 Ok(warnings) => {
@@ -629,9 +630,8 @@ fn a_reference_added_while_a_delete_is_held_at_its_commit_is_not_left_dangling()
                     );
                     if matches!(link, Link::BodyLink) {
                         assert!(
-                            warnings
-                                .iter()
-                                .any(|w| w == "INLINE_WIKI_LINK_AUTO_STUBBED"),
+                            warnings.iter().any(|w| w == "INLINE_WIKI_LINK_AUTO_STUBBED"
+                                || w == "EDGE_TARGET_BURIED"),
                             "{context}: {warnings:?}"
                         );
                     }

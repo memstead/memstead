@@ -568,6 +568,13 @@ impl Engine {
             .map(|n| crate::entity::store_builder::last_segment_suffix(n).to_string())
             .collect();
 
+        // The burial records as storage holds them now: another process
+        // may have buried or restored since this view was built. Read on
+        // this side of the fence, since a view without them would call a
+        // buried entity unknown.
+        let burials = crate::burial::read_burials(self.mounts[mount_idx].backend.as_ref(), mem)
+            .map_err(|e| EngineError::Mem(format!("reload of mem `{mem}` is incomplete: {e}")))?;
+
         // Failure fence above; below this point the store is mutated.
         let prior_targets = self.targets_of_mem(mem);
         self.store.remove_entities_by_mem(mem);
@@ -576,6 +583,7 @@ impl Engine {
             warnings_sink.push(w);
         }
         let fallback = engine_fallback_type();
+        self.store.set_burials(mem, burials);
         push_entities_into_store(
             &mut self.store,
             load_result.entities,

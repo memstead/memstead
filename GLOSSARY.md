@@ -365,6 +365,35 @@ Two distinctions worth preserving:
 
 ---
 
+## Burial
+
+### Definition
+
+> What a delete does on a mem whose storage keeps history: the entity leaves the front of the mem, and a record written in the same commit keeps it addressable by the id it had.
+
+A mem has a **front** and a **depth**. The front is what the branch tip holds: the entities every read, search, count and community works on. The depth is what the mem's history holds. A delete moves an entity from the one to the other. It destroys nothing, and it leaves an address.
+
+**The burial record.** One row per buried entity, engine-owned, kept under `.memstead/burials/` on the mem's branch and outside every entity's content hash: the title and type the entity had, one line of its lead section, the path it lived at, the write that last held its body, when it was buried, the caller's note and identity, and the entities named as carrying its substance on. A record never holds a body.
+
+**What a buried entity still is.**
+
+- **Readable.** A read of the id (`memstead entity`, `memstead_entity`) returns the last body from history and says that it is buried, with the record beside it. Loading a mem reads no buried body.
+- **Findable.** A search sees the front by default. With the buried layer included (`--include-buried`, `include_buried: true`) it also matches the records, on title, type and the one-line summary, and every hit names its layer. The body is not searched.
+- **An edge target.** An edge from a live entity to a buried one resolves, is reported as pointing at a buried entity and is no dangling link. Adding one answers with the warning `EDGE_TARGET_BURIED`.
+- **Restorable.** A create under the same title lands on the buried id, goes through the write gate like any create, removes the record in the same commit and answers with `BURIED_ID_ADOPTED`. The entity's history then covers both lives and the burial between them. The engine writes no old bytes back on its own.
+
+**What it is not.** A buried entity is no live entity: it takes no update, rename, retype or outgoing edge and no second delete (`ENTITY_BURIED`), it is in no count, distribution or community, and the edges it held left the live graph with it (they stay in its recorded body).
+
+**Where there is no depth.** A folder mem and an in-memory mem hold one state and nothing behind it. A delete there is final, writes no record and says so. A sealed archive carries the records without bodies: an installed mem resolves an edge to a buried entity and says that the body is not carried.
+
+### Rationale
+
+- **Buried ≠ deleted.** On a mem with history the bytes of a deleted entity were always still in the store. What was missing was a way to them through the engine, so removal was treated as a loss to be prevented. With an address it is a move between two layers.
+- **Buried ≠ archived mem.** An archive is a whole mem sealed for distribution. A burial concerns one entity inside a live mem and stays within it.
+- **A record, not a tombstone flag.** The record is data beside the entities, not a field on them: a buried entity has no file at the front to carry a flag.
+
+---
+
 ## Subject
 
 ### Definition

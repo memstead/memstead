@@ -187,7 +187,7 @@ pub fn compose_health(
     let stub_count = engine
         .store()
         .all_entities()
-        .filter(|e| e.stub && in_mem(e))
+        .filter(|e| e.is_open_stub() && in_mem(e))
         .count();
     let total_count = real_count + stub_count;
 

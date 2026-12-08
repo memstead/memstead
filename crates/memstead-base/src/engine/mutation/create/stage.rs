@@ -22,6 +22,20 @@ impl Engine {
         //    message; the canonical form is harmless there.
         let backend = self.mounts[prepared.mount_idx].backend.as_ref();
         backend.write_entity(Path::new(&prepared.file_path), prepared.markdown.as_bytes())?;
+        // A create onto a buried id brings the entity back to the front:
+        // its burial record leaves in the SAME commit that writes the
+        // file, so no state holds both. Staged here, the one place every
+        // creating path passes (single, batch, proposal merge).
+        if self.store.is_buried(&prepared.id) {
+            super::super::stage_burial_sidecar(
+                backend,
+                &prepared.mem,
+                prepared.id.path(),
+                |shard| {
+                    shard.remove(prepared.id.path());
+                },
+            )?;
+        }
         // Stage the anchors sidecar into the SAME pending buffer so it
         // rides the entity's commit atomically. Only when the create
         // carried anchors — an anchorless create writes no sidecar and is

@@ -807,6 +807,65 @@ pub(crate) fn stage_derivation_sidecar(
     Ok(())
 }
 
+impl super::Engine {
+    /// One `EDGE_TARGET_BURIED` warning per distinct target in `targets`
+    /// that names a buried entity (a record stands at the id and no
+    /// live entity does). What a write that adds edges reports in
+    /// place of an auto-stub notice: the target is no forward reference
+    /// awaiting creation, it existed and left the front.
+    pub(crate) fn buried_edge_warnings<'a>(
+        &self,
+        from: &EntityId,
+        targets: impl IntoIterator<Item = &'a EntityId>,
+        pending: bool,
+    ) -> Vec<crate::ops::WarningHint> {
+        let mut seen: std::collections::HashSet<&EntityId> = std::collections::HashSet::new();
+        targets
+            .into_iter()
+            .filter(|target| seen.insert(*target))
+            .filter(|target| !self.store.get(target).is_some_and(|e| !e.stub))
+            .filter_map(|target| {
+                self.store
+                    .burial(target)
+                    .map(|record| crate::ops::WarningHint::EdgeTargetBuried {
+                        from: from.clone(),
+                        target: target.clone(),
+                        buried_at: record.buried_at.clone(),
+                        pending,
+                    })
+            })
+            .collect()
+    }
+}
+
+/// Stage a change to `slug`'s burial record ([`crate::burial`]) so it
+/// rides the SAME commit as the delete or the restore that caused it.
+/// Only the one shard that holds the slug is read and written back,
+/// through the backend's entity-path read and write under `.memstead/`,
+/// exactly as the derivations sidecar travels: pending writes win on
+/// the read, so two stages in one transaction compose, also on one
+/// shard. A mutation that leaves the shard unchanged writes nothing.
+pub(crate) fn stage_burial_sidecar(
+    backend: &dyn crate::backend::MemBackend,
+    mem: &str,
+    slug: &str,
+    mutate: impl FnOnce(&mut crate::burial::BurialSidecar),
+) -> Result<bool, EngineError> {
+    // A shard that does not parse is never written over: the write
+    // would replace every record it holds with the one this call adds.
+    let before = crate::burial::read_shard(backend, mem, slug)?;
+    let mut after = before.clone();
+    mutate(&mut after);
+    if after == before {
+        return Ok(false);
+    }
+    backend.write_entity(
+        std::path::Path::new(&crate::burial::shard_path(slug)),
+        &after.to_bytes(),
+    )?;
+    Ok(true)
+}
+
 /// True when `schema` declares `rel_type` as a derivation
 /// (`derivation: true` on the relationship definition) — the
 /// predicate every write path shares, so baseline recording cannot

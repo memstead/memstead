@@ -18,6 +18,9 @@ impl Engine {
             .ok_or_else(|| self.not_found(id.as_ref()))?
             .clone();
         if entity.stub {
+            if let Some(refusal) = self.buried_refusal(id) {
+                return Err(refusal);
+            }
             return Err(EngineError::StubNotUpdatable { id: id.to_string() });
         }
         args.expected_hash.check(id, &entity, true, !args.dry_run)?;

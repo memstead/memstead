@@ -145,6 +145,17 @@ impl MemBackend for Tapped {
         self.on("read_proposal_record")?;
         self.inner.read_proposal_record()
     }
+    fn read_burial_documents(&self) -> Result<Vec<(String, Vec<u8>)>, BackendError> {
+        self.on("read_burial_documents")?;
+        self.inner.read_burial_documents()
+    }
+    fn keeps_history(&self) -> bool {
+        self.inner.keeps_history()
+    }
+    fn read_entity_at(&self, at: &str, rel_path: &Path) -> Result<Option<Vec<u8>>, BackendError> {
+        self.on("read_entity_at")?;
+        self.inner.read_entity_at(at, rel_path)
+    }
     fn write_mem_config(&self, bytes: &[u8], ctx: &CommitContext<'_>) -> Result<(), BackendError> {
         self.on("write_mem_config")?;
         self.inner.write_mem_config(bytes, ctx)

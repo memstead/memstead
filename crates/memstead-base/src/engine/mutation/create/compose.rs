@@ -155,7 +155,9 @@ impl Engine {
         let auto_stubbed: Vec<EntityId> = synthesised_relations
             .iter()
             .filter_map(|rel| {
-                if !self.store.contains(&rel.target) {
+                // A buried target is reported as buried below, never as
+                // a stub awaiting its entity.
+                if !self.store.contains(&rel.target) && !self.store.is_buried(&rel.target) {
                     Some(rel.target.clone())
                 } else {
                     None
@@ -166,6 +168,22 @@ impl Engine {
             warnings.push(WarningHint::InlineWikiLinkAutoStubbed {
                 from: id.clone(),
                 stubs: auto_stubbed,
+            });
+        }
+        // Every edge this create carries (declared and body-linked) that
+        // points at a buried entity says so.
+        warnings.extend(self.buried_edge_warnings(
+            &id,
+            entity_for_render.relationships.iter().map(|r| &r.target),
+            args.dry_run,
+        ));
+        // A create onto a buried id brings the entity back to the front.
+        if let Some(record) = self.store.burial(&id) {
+            warnings.push(WarningHint::BuriedIdAdopted {
+                id: id.clone(),
+                buried_at: record.buried_at.clone(),
+                note: record.note.clone(),
+                pending: args.dry_run,
             });
         }
 

@@ -60,6 +60,12 @@ pub struct Store {
     out_edges: HashMap<EntityId, Vec<Edge>>,
     in_edges: HashMap<EntityId, Vec<InEdge>>,
     generation: u64,
+    /// The burial records of each mem, as its sidecar holds them
+    /// ([`crate::burial`]). Kept with the graph for two reasons: a stub
+    /// that stands at a buried id is tagged by [`Self::upsert`] itself,
+    /// so no stub-creating path can forget it, and a batch rollback that
+    /// restores a store snapshot restores the records with it.
+    burials: HashMap<String, std::sync::Arc<crate::burial::BurialSidecar>>,
 }
 
 impl Store {
@@ -69,7 +75,89 @@ impl Store {
             out_edges: HashMap::new(),
             in_edges: HashMap::new(),
             generation: 0,
+            burials: HashMap::new(),
         }
+    }
+
+    /// The burial record at `id`, if the entity is buried.
+    pub fn burial(&self, id: &EntityId) -> Option<&crate::burial::BurialRecord> {
+        self.burials.get(id.mem())?.get(id.path())
+    }
+
+    /// Whether `id` names a buried entity.
+    pub fn is_buried(&self, id: &EntityId) -> bool {
+        self.burial(id).is_some()
+    }
+
+    /// Every burial record of `mem`, by the entity's slug (the part of
+    /// its id after the mem), in slug order.
+    pub fn burials_of(
+        &self,
+        mem: &str,
+    ) -> impl Iterator<Item = (&String, &crate::burial::BurialRecord)> {
+        self.burials
+            .get(mem)
+            .into_iter()
+            .flat_map(|sidecar| sidecar.buried.iter())
+    }
+
+    /// The mems that hold at least one burial record.
+    pub fn mems_with_burials(&self) -> impl Iterator<Item = &str> {
+        self.burials
+            .iter()
+            .filter(|(_, sidecar)| !sidecar.is_empty())
+            .map(|(mem, _)| mem.as_str())
+    }
+
+    /// Replace `mem`'s burial records with what its sidecar holds now
+    /// (a load, a reload, a replayed commit), and bring the stubs of
+    /// that mem level with it: a stub at a buried id reads
+    /// [`crate::entity::StubKind::Buried`], and one whose record is gone
+    /// falls back to the load-time kind.
+    pub fn set_burials(&mut self, mem: &str, sidecar: crate::burial::BurialSidecar) {
+        self.generation += 1;
+        if sidecar.is_empty() {
+            self.burials.remove(mem);
+        } else {
+            self.burials
+                .insert(mem.to_string(), std::sync::Arc::new(sidecar));
+        }
+        let buried = self.burials.get(mem).cloned();
+        for entity in self.nodes.values_mut() {
+            if !entity.stub || entity.mem != mem {
+                continue;
+            }
+            let is_buried = buried
+                .as_ref()
+                .is_some_and(|sidecar| sidecar.get(entity.id.path()).is_some());
+            match (&entity.stub_kind, is_buried) {
+                (Some(crate::entity::StubKind::Buried), false) => {
+                    entity.stub_kind = Some(crate::entity::StubKind::LoadTime);
+                }
+                (kind, true) if *kind != Some(crate::entity::StubKind::Buried) => {
+                    entity.stub_kind = Some(crate::entity::StubKind::Buried);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Add one burial record (a delete that just landed).
+    pub fn bury(&mut self, id: &EntityId, record: crate::burial::BurialRecord) {
+        self.generation += 1;
+        let sidecar = self.burials.entry(id.mem().to_string()).or_default();
+        std::sync::Arc::make_mut(sidecar).set(id.path(), record);
+        if let Some(entity) = self.nodes.get_mut(id)
+            && entity.stub
+        {
+            entity.stub_kind = Some(crate::entity::StubKind::Buried);
+        }
+    }
+
+    /// Forget `mem`'s burial records (the mem left the roster).
+    pub fn clear_burials(&mut self, mem: &str) {
+        self.generation += 1;
+        self.burials.remove(mem);
     }
 
     /// The store's current generation. Bumped by every mutating
@@ -81,6 +169,29 @@ impl Store {
     /// Insert or update a node. If the node already exists, replace it.
     pub fn upsert(&mut self, id: EntityId, entity: Entity) {
         self.generation += 1;
+        // A stub that stands at a buried id is a pointer into the buried
+        // layer, whichever path made it. Tagged here, the one door every
+        // stub passes, so the tag is a property of the store and not of
+        // the callers' diligence.
+        let mut entity = entity;
+        if self.is_buried(&id) {
+            if entity.stub {
+                entity.stub_kind = Some(crate::entity::StubKind::Buried);
+            } else {
+                // A live entity and a burial record never stand at one
+                // id: the entity that enters the front here ends the
+                // burial, whichever path brought it (a create onto the
+                // id, a batch, a merge).
+                let sidecar = self
+                    .burials
+                    .get_mut(id.mem())
+                    .expect("is_buried found the mem's records");
+                std::sync::Arc::make_mut(sidecar).remove(id.path());
+                if sidecar.is_empty() {
+                    self.burials.remove(id.mem());
+                }
+            }
+        }
         if !self.out_edges.contains_key(&id) {
             self.out_edges.insert(id.clone(), Vec::new());
         }
@@ -304,6 +415,7 @@ impl Store {
         self.nodes.clear();
         self.out_edges.clear();
         self.in_edges.clear();
+        self.burials.clear();
     }
 }
 

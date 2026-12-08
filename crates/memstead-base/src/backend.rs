@@ -505,6 +505,46 @@ pub trait MemBackend: Send + Sync {
         Err(BackendError::Sealed)
     }
 
+    /// Every burial-record document the storage holds for this mem
+    /// ([`crate::burial`]), each with the mem-relative path it was read
+    /// from: the shards under [`crate::burial::BURIAL_SHARD_DIR`] on a
+    /// backend that keeps history, the one sealed member on an archive.
+    /// What a load reads to know which ids are buried.
+    ///
+    /// The default is empty: a backend without history writes no record
+    /// (its delete is final), so it has none to read. Committed state
+    /// only; a write in flight reads its own shard through
+    /// [`Self::read_entity`].
+    fn read_burial_documents(&self) -> Result<Vec<(String, Vec<u8>)>, BackendError> {
+        Ok(Vec::new())
+    }
+
+    /// Whether this storage keeps the states a mem went through, so
+    /// that what a delete removes from the tip can still be read
+    /// ([`Self::read_entity_at`]). `true` only where history is part of
+    /// the storage: the git-branch backend. A folder, an in-memory
+    /// store and a sealed archive hold one state and nothing behind it;
+    /// a delete there is final, and the engine writes no burial record
+    /// ([`crate::burial`]).
+    fn keeps_history(&self) -> bool {
+        false
+    }
+
+    /// The bytes `rel_path` held as of the write `at` (a write id this
+    /// backend minted: the branch tip a burial record names), or
+    /// `Ok(None)` when the storage keeps no history, `at` is not a write
+    /// of THIS mem's history, or that state holds no file at the path.
+    ///
+    /// The second case is a boundary, not a convenience: a record is
+    /// data that travels with the mem (a pull, a merge), so the write it
+    /// names is checked against the mem's own history before anything
+    /// is read. A record cannot be aimed at another mem's commits in the
+    /// same store.
+    fn read_entity_at(&self, at: &str, rel_path: &Path) -> Result<Option<Vec<u8>>, BackendError> {
+        let _ = (at, rel_path);
+        Ok(None)
+    }
+
     /// Drop every backend-side artifact for this mem — the
     /// symmetric counterpart to the writes performed by
     /// `memstead_mem_create` (entity-seed commit on the per-mem

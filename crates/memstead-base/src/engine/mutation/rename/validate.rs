@@ -35,6 +35,9 @@ impl Engine {
         // `memstead_create` (stub adoption). This guard realises the
         // `STUB_NOT_RENAMABLE` code the description list advertises.
         if entity.stub {
+            if let Some(refusal) = self.buried_refusal(id) {
+                return Err(refusal);
+            }
             return Err(EngineError::StubNotRenamable { id: id.to_string() });
         }
 

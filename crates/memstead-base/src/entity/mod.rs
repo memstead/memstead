@@ -193,6 +193,17 @@ pub struct Entity {
     pub raw_section_headings: Vec<String>,
 }
 
+impl Entity {
+    /// A stub that stands for an unresolved reference: a forward
+    /// reference, a load-time or residual stub. `false` for a real
+    /// entity and for a stub at a buried id ([`StubKind::Buried`]),
+    /// whose target existed, left the front and reads from history.
+    /// What every reader that reports stubs as open work asks.
+    pub fn is_open_stub(&self) -> bool {
+        self.stub && self.stub_kind != Some(StubKind::Buried)
+    }
+}
+
 /// Typed provenance for stub entities. Set at stub creation and lives
 /// for the engine instance's
 /// lifetime. Boot reconstructs stubs via the parser and always tags
@@ -225,6 +236,13 @@ pub enum StubKind {
         since_commit: String,
         readonly_referrers: Vec<EntityId>,
     },
+    /// Stands at the id of a buried entity: the mem's burial sidecar
+    /// holds a record for it ([`crate::burial`]). Unlike the other
+    /// kinds this one is state, not annotation: the store derives it
+    /// from the records at every load and at every stub it takes in, so
+    /// it survives a reload. Such a stub is no open reference. Its
+    /// target existed, left the front and can be read from history.
+    Buried,
 }
 
 /// A single H3–H6 heading span recorded under one H2 section. Byte offsets

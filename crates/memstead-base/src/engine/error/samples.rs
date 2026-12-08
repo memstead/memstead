@@ -87,6 +87,7 @@ variant_tags!(
         StubCannotRelate,
         StubNotUpdatable,
         StubNotRenamable,
+        EntityBuried,
         InvalidEntityId,
         EntityIdTooLong,
         InvalidWikiLinkTarget,
@@ -827,6 +828,14 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
         (
             "StubNotRenamable".into(),
             EngineError::StubNotRenamable { id: id() },
+        ),
+        (
+            "EntityBuried".into(),
+            EngineError::EntityBuried {
+                id: id(),
+                buried_at: s("2026-01-01T00:00:00Z"),
+                note: Some(s("left the front")),
+            },
         ),
         (
             "InvalidEntityId".into(),

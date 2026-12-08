@@ -381,9 +381,11 @@ fn assert_the_link_waited_and_knows(verb: &str, held: &Held) {
         .iter()
         .find(|line| line.starts_with("link "))
         .expect("the second process reports its link");
+    // Missing where the target was renamed away or its mem keeps no
+    // history, buried where a delete on a mem with history took it.
     assert!(
-        link.contains("INLINE_WIKI_LINK_AUTO_STUBBED"),
-        "the link's writer was not told its target is missing: {context}"
+        link.contains("INLINE_WIKI_LINK_AUTO_STUBBED") || link.contains("EDGE_TARGET_BURIED"),
+        "the link's writer was not told its target left the front: {context}"
     );
 }
 

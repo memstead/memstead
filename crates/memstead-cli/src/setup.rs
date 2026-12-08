@@ -224,8 +224,10 @@ fn mem_repo_init_hint() -> String {
 /// in the same breath that `memstead install` does NOT refuse (it stopped
 /// being shape-gated on 2026-08-27, and since 0.18.1 a folder workspace
 /// resolves an installed mem's sealed schema from the archive itself).
-const FILESYSTEM_CANNOT: &str = "**It cannot run the atomic `batch-*` commands or `recover`.** \
-     Those are mem-repo-only and refuse here with `UNSUPPORTED_WORKSPACE_SHAPE`. \
+const FILESYSTEM_CANNOT: &str = "**It cannot run the atomic `batch-*` commands or `recover`, \
+     and a delete here is final.** Those commands are mem-repo-only and refuse here with \
+     `UNSUPPORTED_WORKSPACE_SHAPE`. A folder mem keeps no history, so a deleted entity cannot be \
+     read or brought back through the engine; on a mem-repo it is buried and stays readable. \
      `memstead install <scope>/<name>` works on either shape.";
 
 impl WorkspaceShape {
@@ -319,7 +321,9 @@ pub fn shape_disclosure_in(shape: WorkspaceShape, mem_folder: Option<&str>) -> S
         WorkspaceShape::MemRepo => ShapeDisclosure {
             shape,
             summary: "Many mems on git branches, full history — every subcommand works here, \
-                      including the atomic `batch-*` commands and `recover`."
+                      including the atomic `batch-*` commands and `recover`. A deleted entity \
+                      is buried: it stays readable from history and a create under the same \
+                      title brings it back."
                 .to_string(),
             cannot: "**It costs a git repository.** The mems live in `mem-repo/.git/` and \
                      every mutation is a commit — not a folder of files you can hand-edit.",

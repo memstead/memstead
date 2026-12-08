@@ -84,6 +84,10 @@ pub struct SearchParams {
     )]
     pub stub: Option<bool>,
     #[schemars(
+        description = "Include the buried layer: entities that left the front of their mem (deleted on a mem with history), matched on their burial record's title, type and one-line summary, never on the body. Default false: a search sees the front. With it every hit carries `layer` (`front` | `buried`) and `facets.by_layer` counts both; read a buried hit with memstead_entity. Buried hits are not reached by `related_to` / `expand_via` and not selected by `filters`, `range_filters` or `edge_type`."
+    )]
+    pub include_buried: Option<bool>,
+    #[schemars(
         description = "Token budget bounding the returned hit payload (default: 12000). A page whose hits exceed it is greedily trimmed to the highest-ranked hits that fit (at least one always returns) and a `SEARCH_RESULTS_TRUNCATED` warning carries `kept`/`budget`; `_total` still reflects the full match count, so page the remainder with `offset` or narrow the query. Raise it to pull more hits in one call when the agent can afford the tokens. Independent of `limit`, which caps the count before the budget trims by size."
     )]
     pub token_budget: Option<usize>,
