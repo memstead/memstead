@@ -87,6 +87,9 @@ pub fn push_entities_into_store(
         // removes edges that the post-parse pass no longer emits.
         store.remove_edges_from(&entity_id);
 
+        // A real entity parsed from its stored bytes: whatever burial
+        // record the view still holds at this id is over.
+        store.end_burial(&entity_id);
         store.upsert(entity_id.clone(), parse_result.entity);
 
         let relationships: Vec<_> = store

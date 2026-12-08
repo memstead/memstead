@@ -305,9 +305,13 @@ impl Engine {
         if dry_run {
             self.store = store_snapshot;
             self.discard_all_pending();
+            let notices: Vec<WarningHint> = prepared
+                .iter()
+                .flat_map(|p| super::super::burial_notices(&p.warnings, true))
+                .collect();
             return Ok(batch_receipt(
                 created_actions(prepared),
-                Vec::new(),
+                notices,
                 Vec::new(),
                 String::new(),
             ));
@@ -329,6 +333,13 @@ impl Engine {
         }
         let mut mount_commits: Vec<(usize, String)> = Vec::with_capacity(distinct_mounts.len());
         let mut batch_warnings: Vec<WarningHint> = drift_warnings;
+        // An edge to a buried entity and a create onto a buried id say
+        // so, per entry, as the single-entry call does.
+        batch_warnings.extend(
+            prepared
+                .iter()
+                .flat_map(|p| super::super::burial_notices(&p.warnings, false)),
+        );
         for &m in &distinct_mounts {
             let entity_ids: Vec<String> = prepared
                 .iter()

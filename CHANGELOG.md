@@ -17,9 +17,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   summary, the write that last held the body, the note. The id stays
   addressable:
   - `memstead entity <id>` and `memstead_entity` return the last body
-    from history and say that the entity is buried (`_buried` on the
-    envelope, `_buried:` in the text frontmatter and a closing notice).
-    A relationship whose target is buried carries `target_buried: true`.
+    from history and say that the entity is buried: `_buried` on the
+    envelope, and in the text `_buried:`, `_buried_body:` and
+    `_buried_last_write:` (the write that last held the body) in the
+    frontmatter plus a closing notice. A relationship whose target is
+    buried carries `target_buried: true`, also in `memstead relations`.
+    A bare slug that only a buried entity carries resolves to it.
   - `memstead search --include-buried` and `memstead_search` with
     `include_buried: true` also match the burial records, on title,
     type and summary, never on the body. Every hit then carries `layer`
@@ -32,10 +35,17 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     answers with the warning `BURIED_ID_ADOPTED`. The history then
     covers both lives.
   - A buried entity takes no update, rename, retype, outgoing edge or
-    second delete: the new refusal `ENTITY_BURIED`, which names the
-    restore. An edge added from a live entity to a buried one lands
-    with the new warning `EDGE_TARGET_BURIED`, resolves, and is no
-    dangling link and no stub in health (`_stub_kind: buried`).
+    second delete, and no other entity can be renamed onto its id: the
+    new refusal `ENTITY_BURIED`, which names the restore. An edge added
+    from a live entity to a buried one lands with the new warning
+    `EDGE_TARGET_BURIED`, resolves, and is no dangling link and no stub
+    in health or `status` (`_stub_kind: buried`). `batch-create`,
+    `batch-update`, `batch-relate` and a `memstead_relate` list carry
+    both notices per entry, rehearsed and real.
+  - A graph walk (`related_to`, `expand_via`) does not pass through a
+    buried entity: entities that cite the same buried one are not
+    neighbours for that. A walk that starts at a buried id still finds
+    what cites it.
   - A buried entity is in no count, distribution or community, and
     loading a mem reads no buried body.
   - A `.mem` archive seals the records as `.memstead/burials.json`,

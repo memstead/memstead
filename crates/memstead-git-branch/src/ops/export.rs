@@ -371,6 +371,14 @@ pub fn export_mem_from_branch_to_bytes(
                 })?;
             sealed.absorb(shard);
         }
+        // A record whose slug the branch carries as a live entity is
+        // not sealed: the live entity is the truth at that id (the
+        // engine keeps the two apart; a branch written outside it may
+        // not), and an archive holding both would refuse at ingress.
+        sealed.buried.retain(|slug, _| {
+            let path = format!("{slug}.md");
+            !blobs.iter().any(|b| b.path == path)
+        });
         (!sealed.is_empty()).then(|| sealed.to_bytes())
     };
     // A hierarchical mem publishes under its leaf, so every link that

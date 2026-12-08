@@ -246,7 +246,7 @@ pub fn buried_targets_notice(targets: &[String]) -> Option<String> {
     }
     Some(format!(
         "> **Buried targets**: {} left the front of the mem. The edge resolves; the entity read \
-         returns each one's last body from history.\n",
+         of each id says what the mem still keeps of it.\n",
         targets
             .iter()
             .map(|t| format!("`{t}`"))

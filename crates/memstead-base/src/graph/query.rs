@@ -61,7 +61,7 @@ pub fn reachable_distances(
     queue.push_back((from.clone(), 0));
 
     while let Some((id, depth)) = queue.pop_front() {
-        if depth >= max_depth {
+        if depth >= max_depth || is_buried_waypoint(store, &id, from) {
             continue;
         }
         if direction.follows_out() {
@@ -82,6 +82,20 @@ pub fn reachable_distances(
         }
     }
     dist
+}
+
+/// Whether a walk stops at `id` instead of going on through it: `id` is
+/// the stub of a buried entity and not the walk's own starting point.
+/// A buried entity is no part of the front, so it joins no two live
+/// entities: several entities that cite the same buried one are not
+/// neighbours of each other for that. A walk that STARTS at a buried id
+/// still takes its first hop, which is how "what cites this buried
+/// entity" is asked.
+fn is_buried_waypoint(store: &Store, id: &EntityId, start: &EntityId) -> bool {
+    id != start
+        && store
+            .get(id)
+            .is_some_and(|e| e.stub_kind == Some(crate::entity::StubKind::Buried))
 }
 
 /// One entity reached by [`reachable_via`]: the edge label it was first
@@ -126,7 +140,7 @@ pub fn reachable_via(
     queue.push_back((from.clone(), 0));
 
     while let Some((id, depth)) = queue.pop_front() {
-        if depth >= max_depth {
+        if depth >= max_depth || is_buried_waypoint(store, &id, from) {
             continue;
         }
         if direction.follows_out() {

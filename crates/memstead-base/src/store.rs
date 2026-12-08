@@ -154,6 +154,30 @@ impl Store {
         }
     }
 
+    /// Drop the burial record at `id`: an entity read from storage (or
+    /// just written to it) stands at the id, and a live entity and a
+    /// burial record never stand at one id. Called where a real entity
+    /// enters the view from its stored bytes
+    /// ([`crate::entity::store_builder::push_entities_into_store`]),
+    /// and deliberately NOT by [`Self::upsert`]: a write in flight
+    /// places skeletons and staged states in the store before its
+    /// commit, and the record has to stand until then, since the commit
+    /// is what removes it from storage. Returns whether a record went.
+    pub fn end_burial(&mut self, id: &EntityId) -> bool {
+        let Some(sidecar) = self.burials.get_mut(id.mem()) else {
+            return false;
+        };
+        if sidecar.get(id.path()).is_none() {
+            return false;
+        }
+        self.generation += 1;
+        std::sync::Arc::make_mut(sidecar).remove(id.path());
+        if sidecar.is_empty() {
+            self.burials.remove(id.mem());
+        }
+        true
+    }
+
     /// Forget `mem`'s burial records (the mem left the roster).
     pub fn clear_burials(&mut self, mem: &str) {
         self.generation += 1;
@@ -174,23 +198,8 @@ impl Store {
         // stub passes, so the tag is a property of the store and not of
         // the callers' diligence.
         let mut entity = entity;
-        if self.is_buried(&id) {
-            if entity.stub {
-                entity.stub_kind = Some(crate::entity::StubKind::Buried);
-            } else {
-                // A live entity and a burial record never stand at one
-                // id: the entity that enters the front here ends the
-                // burial, whichever path brought it (a create onto the
-                // id, a batch, a merge).
-                let sidecar = self
-                    .burials
-                    .get_mut(id.mem())
-                    .expect("is_buried found the mem's records");
-                std::sync::Arc::make_mut(sidecar).remove(id.path());
-                if sidecar.is_empty() {
-                    self.burials.remove(id.mem());
-                }
-            }
+        if entity.stub && self.is_buried(&id) {
+            entity.stub_kind = Some(crate::entity::StubKind::Buried);
         }
         if !self.out_edges.contains_key(&id) {
             self.out_edges.insert(id.clone(), Vec::new());

@@ -35,9 +35,10 @@ impl BuriedView {
     /// before the first sentence of content, and the notice at the end.
     pub fn mark_markdown(&self, md: &mut String, mem: &str) {
         let line = format!(
-            "_buried: {}\n_buried_body: {}\n",
+            "_buried: {}\n_buried_body: {}\n_buried_last_write: {}\n",
             self.record.buried_at,
-            self.body.as_wire()
+            self.body.as_wire(),
+            self.record.last_write
         );
         let at = md
             .find("\n_hash: ")
@@ -58,7 +59,8 @@ impl BuriedView {
     pub fn notice(&self, mem: &str) -> String {
         let what = match self.body {
             BuriedBody::Read => {
-                "What is shown is its last body, read from the mem's history, not a live entity."
+                "What is shown is its last body, read from the mem's history at the write named \
+                 in `_buried_last_write`, not a live entity."
             }
             BuriedBody::NotCarried => {
                 "This storage carries the record and no history behind it, so the body is not \

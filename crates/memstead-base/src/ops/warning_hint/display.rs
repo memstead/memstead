@@ -540,8 +540,8 @@ impl fmt::Display for WarningHint {
             } => write!(
                 f,
                 "'{from}' {} an edge to '{target}', which is buried: it left the front of its \
-                 mem on {buried_at}. The edge resolves and the entity read returns the target's \
-                 last body from history; it is in no default search and no count.",
+                 mem on {buried_at}. The edge resolves and the entity read of the target says \
+                 what the mem still keeps of it; it is in no default search and no count.",
                 if *pending { "would add" } else { "now has" }
             ),
             WarningHint::BuriedIdAdopted {

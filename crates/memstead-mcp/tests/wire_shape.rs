@@ -971,6 +971,49 @@ fn full_memstead_delete_buries_and_the_entity_reads_back_as_buried() {
     );
 }
 
+/// A relate list that adds two edges to a buried entity says so twice,
+/// real and rehearsed, and calls neither target an auto-stub: the list
+/// route carries the engine's notice as the single-relation route does.
+/// The first grade of the burial plan landed such a list without a word.
+#[test]
+fn full_memstead_relate_list_to_a_buried_entity_warns_per_entry() {
+    let tmp = TempDir::new().unwrap();
+    seed_full_workspace(tmp.path(), &[("demo", "default@1.0.0")]);
+
+    let mut harness = WireHarness::start(tmp.path());
+    let (gone, hash) = create_and_get_id_hash(&mut harness, "Gone");
+    let (one, _) = create_and_get_id_hash(&mut harness, "One");
+    let (two, _) = create_and_get_id_hash(&mut harness, "Two");
+    let del = harness.call_tool(
+        "memstead_delete",
+        json!({ "id": gone, "expected_hash": hash }),
+    );
+    let _ = assert_success_envelope(&del);
+
+    let list = json!([
+        { "from": one, "to": gone, "rel_type": "USES" },
+        { "from": two, "to": gone, "rel_type": "USES" },
+    ]);
+    for dry_run in [true, false] {
+        let result = harness.call_tool(
+            "memstead_relate",
+            json!({ "relations": list, "dry_run": dry_run }),
+        );
+        let _ = assert_success_envelope(&result);
+        let codes: Vec<&str> = result["structuredContent"]["warnings"]
+            .as_array()
+            .expect("warnings is an array")
+            .iter()
+            .filter_map(|w| w["code"].as_str())
+            .collect();
+        assert_eq!(
+            codes,
+            ["EDGE_TARGET_BURIED", "EDGE_TARGET_BURIED"],
+            "dry_run={dry_run}: {result}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // `memstead_relate` success pins
 // ---------------------------------------------------------------------------

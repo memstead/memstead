@@ -164,6 +164,15 @@ impl Engine {
             .all_entities()
             .find(|e| e.mem == mem_name && e.id.0 == entity_id)
             .map(|e| e.content_hash.clone())
+            // A buried entity has no content at the front: its records
+            // are read against no hash, so a check made on its last
+            // body reads stale, which is the truth about a body that
+            // is no longer there.
+            .or_else(|| {
+                self.store
+                    .is_buried(&crate::EntityId(entity_id.to_string()))
+                    .then(String::new)
+            })
             .ok_or_else(|| self.not_found(entity_id))?;
         if self.check_home(mem_name) == super::checks_home::CheckHome::File
             && self.workspace_root().is_none()
@@ -575,6 +584,15 @@ impl Engine {
             .all_entities()
             .find(|e| e.mem == mem_name && e.id.0 == entity_id)
             .map(|e| e.content_hash.clone())
+            // A buried entity has no content at the front: its records
+            // are read against no hash, so a check made on its last
+            // body reads stale, which is the truth about a body that
+            // is no longer there.
+            .or_else(|| {
+                self.store
+                    .is_buried(&crate::EntityId(entity_id.to_string()))
+                    .then(String::new)
+            })
             .ok_or_else(|| self.not_found(entity_id))?;
         let latest =
             self.latest_check_record(mem_name, entity_id, CheckKind::Verification.as_str());
@@ -598,6 +616,15 @@ impl Engine {
             .all_entities()
             .find(|e| e.mem == mem_name && e.id.0 == entity_id)
             .map(|e| e.content_hash.clone())
+            // A buried entity has no content at the front: its records
+            // are read against no hash, so a check made on its last
+            // body reads stale, which is the truth about a body that
+            // is no longer there.
+            .or_else(|| {
+                self.store
+                    .is_buried(&crate::EntityId(entity_id.to_string()))
+                    .then(String::new)
+            })
             .ok_or_else(|| self.not_found(entity_id))?;
         let latest = self.latest_check_record(mem_name, entity_id, CheckKind::Conformance.as_str());
         Ok((

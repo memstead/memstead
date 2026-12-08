@@ -745,9 +745,16 @@ pub fn run_buried_load(args: BuriedLoadArgs) -> Result<()> {
     let buried_boot = OpStats::from_runs(boot(measured.path())?);
     let ratio = buried_boot.median_ms as f64 / (baseline_boot.median_ms.max(1)) as f64;
 
-    let search_ids = |ws: &Path, extra: &[&str]| -> Result<(Vec<String>, Value)> {
-        let mut argv = vec!["search", "synthetic", "--limit", "200", "--json"];
-        argv.extend_from_slice(extra);
+    // The default search, compared answer for answer. The terms are
+    // ones the buried entities carry too ("subject" stands in every
+    // buried summary, "measurement" in every buried body), and the
+    // query-less listing is compared as well: a search that let the
+    // buried layer in would change totals, hits or facets here. A term
+    // only the live corpus carries could not notice it.
+    let search_answer = |ws: &Path, query: &[&str]| -> Result<Value> {
+        let mut argv = vec!["search"];
+        argv.extend_from_slice(query);
+        argv.extend_from_slice(&["--limit", "200", "--json", "--quiet"]);
         let out = Command::new(&binary)
             .args(&argv)
             .current_dir(ws)
@@ -760,18 +767,32 @@ pub fn run_buried_load(args: BuriedLoadArgs) -> Result<()> {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
-        let body: Value = serde_json::from_slice(&out.stdout).context("search --json parses")?;
-        let ids = body["hits"]
-            .as_array()
-            .context("search carries hits")?
-            .iter()
-            .filter_map(|h| h["id"].as_str().map(String::from))
-            .collect();
-        Ok((ids, body))
+        let mut body: Value =
+            serde_json::from_slice(&out.stdout).context("search --json parses")?;
+        // The two workspaces were written at different moments: the
+        // timestamps differ by construction and are no part of the
+        // comparison.
+        for hit in body["hits"].as_array_mut().into_iter().flatten() {
+            if let Some(obj) = hit.as_object_mut() {
+                obj.remove("last_modified");
+            }
+        }
+        Ok(body)
     };
-    let (baseline_hits, _) = search_ids(baseline.path(), &[])?;
-    let (measured_hits, _) = search_ids(measured.path(), &[])?;
-    let default_search_identical = baseline_hits == measured_hits && !baseline_hits.is_empty();
+    let mut default_search_identical = true;
+    for query in [&["subject"][..], &["measurement"][..], &[][..]] {
+        let on_baseline = search_answer(baseline.path(), query)?;
+        let on_measured = search_answer(measured.path(), query)?;
+        let names_a_layer = on_measured["hits"]
+            .as_array()
+            .is_some_and(|hits| hits.iter().any(|h| h.get("layer").is_some()))
+            || on_measured["facets"].get("by_layer").is_some();
+        let empty = on_baseline["hits"].as_array().is_none_or(|h| h.is_empty());
+        if on_baseline != on_measured || names_a_layer || empty {
+            eprintln!("default search {query:?} differs between the workspaces");
+            default_search_identical = false;
+        }
+    }
 
     let include_buried: Vec<u128> = (0..args.iterations.min(3))
         .map(|_| {

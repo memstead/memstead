@@ -178,7 +178,12 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 let quarantined = quarantine_roster(&engine);
                 (
                     status,
-                    store.len(),
+                    // A stub at a buried id is no node of the front:
+                    // its entity left it and is in no count.
+                    store
+                        .all_entities()
+                        .filter(|e| !e.stub || e.is_open_stub())
+                        .count(),
                     store.all_entities().filter(|e| !e.stub).count(),
                     count_by_type(store),
                     projections,
@@ -205,7 +210,12 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 let quarantined = quarantine_roster(&engine);
                 (
                     status,
-                    store.len(),
+                    // A stub at a buried id is no node of the front:
+                    // its entity left it and is in no count.
+                    store
+                        .all_entities()
+                        .filter(|e| !e.stub || e.is_open_stub())
+                        .count(),
                     store.all_entities().filter(|e| !e.stub).count(),
                     count_by_type(store),
                     projections,

@@ -435,6 +435,19 @@ pub fn extract_entries(
                 reason: e.to_string(),
             }
         })?;
+        // A key is the slug of the entity it stands for, in the id
+        // grammar: anything else names no entity an edge could reach.
+        if let Some((slug, reason)) = sidecar.buried.keys().find_map(|slug| {
+            crate::entity::id::validate_id_path_grammar(slug)
+                .err()
+                .map(|reason| (slug, reason))
+        }) {
+            return Err(ValidationError::InvalidBurialsMember {
+                reason: format!(
+                    "a burial record is keyed `{slug}`, which is no entity slug: {reason}"
+                ),
+            });
+        }
         if let Some(slug) = sidecar
             .buried
             .keys()
@@ -651,6 +664,19 @@ mod tests {
             "{err:?}"
         );
         assert!(err.to_string().contains(".memstead/burials.json"), "{err}");
+
+        // A key that is no entity slug names nothing an edge could reach.
+        let bad_key = br#"{"version":1,"buried":{"Not A Slug.md":{"title":"X","entity_type":"spec","file_path":"x.md","last_write":"0000000000000000000000000000000000000000","buried_at":"2026-01-01T00:00:00Z"}}}"#;
+        let keyed_wrong = build_archive(&[
+            (".memstead/config.json", ok_config()),
+            (".memstead/burials.json", bad_key),
+            ("foo.md", b"# Foo\n"),
+        ]);
+        let err = extract_entries(&keyed_wrong, &ValidatorLimits::DEFAULT).unwrap_err();
+        assert!(
+            matches!(&err, ValidationError::InvalidBurialsMember { reason } if reason.contains("no entity slug")),
+            "{err:?}"
+        );
 
         let names_live = br#"{"version":1,"buried":{"foo":{"title":"Foo","entity_type":"spec","file_path":"foo.md","last_write":"0000000000000000000000000000000000000000","buried_at":"2026-01-01T00:00:00Z"}}}"#;
         let both = build_archive(&[

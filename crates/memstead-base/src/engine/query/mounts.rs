@@ -731,6 +731,22 @@ impl Engine {
             .collect();
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         candidates.dedup();
+        // No live carrier: a slug exactly one mem has buried resolves to
+        // that buried entity, so the verb answers about it (a read
+        // returns it, a write refuses `ENTITY_BURIED`) instead of
+        // telling the caller that no mem carries the slug.
+        if candidates.is_empty() {
+            let mut buried: Vec<EntityId> = self
+                .store
+                .mems_with_burials()
+                .map(|mem| EntityId::new(mem, slug))
+                .filter(|candidate| self.store.is_buried(candidate))
+                .collect();
+            buried.sort_by(|a, b| a.0.cmp(&b.0));
+            if buried.len() == 1 {
+                candidates = buried;
+            }
+        }
         if candidates.len() == 1 {
             let resolved = candidates.remove(0);
             let hint = crate::ops::WarningHint::ShortIdResolved {

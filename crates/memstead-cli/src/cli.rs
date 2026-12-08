@@ -250,13 +250,15 @@ pub enum Command {
     /// Add or remove a typed relationship between two entities.
     Relate(commands::relate::Args),
 
-    /// Delete an entity. Use `--dry-run` to preview impact first. On a
-    /// mem-repo workspace a delete buries: the entity leaves the front
-    /// with its edges, a burial record keeps the id addressable,
-    /// `memstead entity <id>` returns its last body from history,
-    /// `memstead search --include-buried` finds it, and a `create`
-    /// under the same title brings it back. On a filesystem-mem a
-    /// delete is final. The output says which.
+    /// Delete an entity. Use `--dry-run` to preview impact first. What
+    /// it leaves depends on the storage of the entity's mem. On a
+    /// git-branch mem (the mems a mem-repo holds) a delete buries: the
+    /// entity leaves the front with its edges, a burial record keeps
+    /// the id addressable, `memstead entity <id>` returns its last body
+    /// from history, `memstead search --include-buried` finds it, and a
+    /// `create` under the same title brings it back. On a folder mem,
+    /// in whichever workspace it is mounted, a delete is final. The
+    /// output says which.
     /// Delete is optimistically locked at the engine, which takes the
     /// entity's current `_hash` on every delete: over MCP the caller
     /// supplies `expected_hash` from a prior read, on the CLI the

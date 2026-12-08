@@ -491,9 +491,12 @@ impl McpServer {
                 let stubbed = engine.store().get(&to).map(|e| e.stub).unwrap_or(false);
                 let would_stub =
                     dry_run && entry.action == "added" && engine.store().get(&to).is_none();
+                // A buried target is no stub awaiting its entity: the
+                // engine's own notice for it rides the receipt below.
                 if !op.remove.unwrap_or(false)
                     && absent_targets.contains(&to.to_string())
                     && (stubbed || would_stub)
+                    && !engine.store().is_buried(&to)
                 {
                     // `pending` only on the rehearsal branch — the
                     // rolled-back stub was never written, so the
@@ -534,6 +537,16 @@ impl McpServer {
             })
             .collect();
 
+        // The notices only the engine can give: an edge added to a
+        // buried entity. After the write its target is a stub like any
+        // other to this handler, so they are taken from the receipt.
+        warnings.extend(
+            result
+                .warnings
+                .iter()
+                .filter(|w| w.code() == "EDGE_TARGET_BURIED")
+                .cloned(),
+        );
         let mut body = serde_json::json!({
             "results": entries,
             "write_id": result.write_id,

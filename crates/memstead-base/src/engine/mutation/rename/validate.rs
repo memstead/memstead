@@ -72,6 +72,14 @@ impl Engine {
         // This is also what a rename that landed in part leaves behind
         // (its peers already point at the new id), so the same call
         // sent again is not refused by its own first half.
+        // The new id is the id of a buried entity: refused. A rename
+        // onto it would put a different entity where the buried one is
+        // addressed, with the burial record still naming the old body.
+        // The buried entity is brought back by a create under its
+        // title, or the rename takes another title.
+        if let Some(refusal) = self.buried_refusal(&new_id) {
+            return Err(refusal);
+        }
         if let Some(existing) = self.store.get(&new_id)
             && !existing.stub
         {

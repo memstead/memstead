@@ -438,9 +438,9 @@ Two notes on edges: each `results[]` entry's `_hash` is that source entity's new
 
 `memstead_delete` takes the entity's `_hash` as `expected_hash`, like an update. What it leaves depends on the storage, and the response's `buried` says which.
 
-On a mem-repo workspace the delete **buries**. The entity leaves the front with its edges, and a record keeps its id addressable: `memstead_entity` on the id returns the last body from history with a `_buried` block, `memstead_search` finds it with `include_buried: true` (matched on title, type and one line of summary; each hit then carries `layer`), and a `memstead_create` under the same title brings it back and answers with the warning `BURIED_ID_ADOPTED`. Until then the id takes no update, rename, retype or outgoing edge: `ENTITY_BURIED`. An edge you add *to* a buried entity lands and warns `EDGE_TARGET_BURIED`.
+On a git-branch mem (the mems a mem-repo holds) the delete **buries**. The entity leaves the front with its edges, and a record keeps its id addressable: `memstead_entity` on the id returns the last body from history with a `_buried` block, `memstead_search` finds it with `include_buried: true` (matched on title, type and one line of summary; each hit then carries `layer`), and a `memstead_create` under the same title brings it back and answers with the warning `BURIED_ID_ADOPTED`. Until then the id takes no update, rename, retype or outgoing edge: `ENTITY_BURIED`. An edge you add *to* a buried entity lands and warns `EDGE_TARGET_BURIED`.
 
-On a folder workspace (the one `memstead quickstart` creates) a delete is **final**: no history stands behind the files, so nothing can be read back.
+On a folder mem (the one `memstead quickstart` creates, and any folder mem mounted beside a mem-repo) a delete is **final**: no history stands behind the files, so nothing can be read back.
 
 Either way a delete refuses with `HAS_INCOMING_REFS` while another entity in a writable mem still points at the target, and names the referrers. The [Glossary](../../glossary/#burial) defines the terms.
 

@@ -882,7 +882,10 @@ impl Engine {
             self.discard_all_pending();
             return Ok(super::batch_receipt(
                 relate_actions(items),
-                Vec::new(),
+                prepared
+                    .iter()
+                    .flat_map(|p| super::burial_notices(&p.warnings, true))
+                    .collect(),
                 orphan_stubs_removed,
                 String::new(),
             ));
@@ -898,6 +901,13 @@ impl Engine {
         let mut mount_commits: Vec<(usize, String)> = Vec::with_capacity(distinct_mounts.len());
         let mut batch_warnings: Vec<WarningHint> = drift_warnings;
         batch_warnings.extend(short_hints);
+        // An edge to a buried entity says so, per entry, as the
+        // single-entry call does.
+        batch_warnings.extend(
+            prepared
+                .iter()
+                .flat_map(|p| super::burial_notices(&p.warnings, false)),
+        );
         for &m in &distinct_mounts {
             // Distinct source ids for this mount (an entity may carry
             // several edge changes in one batch).

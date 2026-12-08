@@ -838,6 +838,52 @@ impl super::Engine {
     }
 }
 
+/// The burial notices among one prepared item's warnings, for a batch
+/// receipt: `EDGE_TARGET_BURIED` and `BURIED_ID_ADOPTED`, with
+/// `pending` set to whether the batch is a rehearsal.
+///
+/// A batch drops its items' other warnings by design (each surface
+/// re-derives the ones it promises from the receipt). These two cannot
+/// be re-derived: after the write the buried target is a stub like any
+/// other to a caller that does not hold the engine, and a restored
+/// entity is simply live. A batch that stayed silent would let an agent
+/// cite or restore a buried entity without ever being told, on exactly
+/// the route a maintenance pass uses.
+pub(crate) fn burial_notices(
+    warnings: &[crate::ops::WarningHint],
+    rehearsal: bool,
+) -> Vec<crate::ops::WarningHint> {
+    use crate::ops::WarningHint;
+    warnings
+        .iter()
+        .filter_map(|w| match w {
+            WarningHint::EdgeTargetBuried {
+                from,
+                target,
+                buried_at,
+                ..
+            } => Some(WarningHint::EdgeTargetBuried {
+                from: from.clone(),
+                target: target.clone(),
+                buried_at: buried_at.clone(),
+                pending: rehearsal,
+            }),
+            WarningHint::BuriedIdAdopted {
+                id,
+                buried_at,
+                note,
+                ..
+            } => Some(WarningHint::BuriedIdAdopted {
+                id: id.clone(),
+                buried_at: buried_at.clone(),
+                note: note.clone(),
+                pending: rehearsal,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Stage a change to `slug`'s burial record ([`crate::burial`]) so it
 /// rides the SAME commit as the delete or the restore that caused it.
 /// Only the one shard that holds the slug is read and written back,
