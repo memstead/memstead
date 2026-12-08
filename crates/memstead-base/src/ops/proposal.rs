@@ -728,7 +728,12 @@ pub struct ProposalMergeOutcome {
     /// re-read of the target from its backend, the validation reading,
     /// the tip read back. Every commit stands whenever an outcome is
     /// returned; a merge that refuses returns an error and lands
-    /// nothing. Empty when everything after the commits went through.
+    /// nothing. Beside those it carries what the merge did to the
+    /// target's buried layer, under the codes a direct write uses: an
+    /// adopted creation that brought a buried entity back
+    /// (`BURIED_ID_ADOPTED`), an adopted body that cites one
+    /// (`EDGE_TARGET_BURIED`). Empty when everything after the commits
+    /// went through and the merge touched nothing buried.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<MergeWarning>,
 }

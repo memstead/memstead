@@ -118,7 +118,50 @@ impl Default for BurialSidecar {
     }
 }
 
+impl BurialRecord {
+    /// The record as a sealed archive carries it: the title, the type
+    /// and when the entity was buried, and nothing else.
+    ///
+    /// An archive leaves its author's hands. The summary is text of the
+    /// body the author removed, the note and the identity are the
+    /// author's own words and name, and the write and the path point
+    /// into a history the archive does not carry. What stays is what a
+    /// reader of the archive already sees from the live entity that
+    /// cites this one: that it existed, under which title and type.
+    pub fn sealed(&self) -> Self {
+        Self {
+            title: self.title.clone(),
+            entity_type: self.entity_type.clone(),
+            summary: String::new(),
+            file_path: String::new(),
+            last_write: String::new(),
+            buried_at: self.buried_at.clone(),
+            note: None,
+            identity: None,
+            successors: Vec::new(),
+        }
+    }
+}
+
 impl BurialSidecar {
+    /// The document a sealed archive carries of these records: one
+    /// reduced record ([`BurialRecord::sealed`]) for each buried entity
+    /// that `is_cited` (a live entity of the mem still points at it),
+    /// and none for the rest. A buried entity nothing cites is no part
+    /// of what the archive publishes: deleting an entity and then
+    /// publishing the mem publishes nothing of it.
+    pub fn sealed_for_archive(&self, is_cited: impl Fn(&str) -> bool) -> Self {
+        Self {
+            version: self.version,
+            buried: self
+                .buried
+                .iter()
+                .filter(|(slug, _)| is_cited(slug))
+                .map(|(slug, record)| (slug.clone(), record.sealed()))
+                .collect(),
+        }
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
         serde_json::from_slice(bytes)
     }
@@ -362,6 +405,34 @@ mod tests {
         assert_eq!(s.version, 1);
         let r = s.get("a").unwrap();
         assert!(r.summary.is_empty() && r.note.is_none() && r.successors.is_empty());
+    }
+
+    #[test]
+    fn the_sealed_form_keeps_title_type_and_date_of_cited_records_only() {
+        let mut s = BurialSidecar::default();
+        let mut cited = record("Cited");
+        cited.note = Some("a private remark".to_string());
+        cited.identity = Some("someone".to_string());
+        cited.successors = vec!["other".to_string()];
+        s.set("cited", cited);
+        s.set("uncited", record("Uncited"));
+        let sealed = s.sealed_for_archive(|slug| slug == "cited");
+        assert_eq!(sealed.buried.len(), 1, "an uncited record is not sealed");
+        let r = sealed.get("cited").unwrap();
+        assert_eq!(
+            (r.title.as_str(), r.entity_type.as_str()),
+            ("Cited", "memo")
+        );
+        assert_eq!(r.buried_at, "2026-01-01T00:00:00Z");
+        assert!(
+            r.summary.is_empty()
+                && r.note.is_none()
+                && r.identity.is_none()
+                && r.last_write.is_empty()
+                && r.file_path.is_empty()
+                && r.successors.is_empty(),
+            "{r:?}"
+        );
     }
 
     #[test]

@@ -467,7 +467,9 @@ fn an_archive_seals_the_records_without_bodies() {
     let (tmp, mut engine) = workspace();
     let a = create(&mut engine, "Alpha", "alpha secretbodyword identity");
     let b = create(&mut engine, "Beta", "beta identity");
-    delete(&mut engine, &a, "left").expect("delete lands");
+    let z = create(&mut engine, "Zed", "zed anothersecretword identity");
+    delete(&mut engine, &a, "a private remark").expect("delete lands");
+    delete(&mut engine, &z, "another private remark").expect("delete lands");
     engine
         .relate(&b, &a, "DEPENDS_ON", false, &CommitContext::internal())
         .expect("beta cites the buried alpha");
@@ -484,10 +486,45 @@ fn an_archive_seals_the_records_without_bodies() {
     )
     .expect("the archive validates");
     let sealed = memstead_base::burial::BurialSidecar::from_bytes(
-        &entries.burials_bytes.expect("the records are sealed"),
+        entries
+            .burials_bytes
+            .as_deref()
+            .expect("the records are sealed"),
     )
     .unwrap();
-    assert!(sealed.get("alpha").is_some(), "keyed by slug");
+    // The cited one is sealed, reduced to what its citation already
+    // shows; the uncited one is no part of the archive.
+    let alpha = sealed
+        .get("alpha")
+        .expect("the cited record is sealed, keyed by slug");
+    assert_eq!(
+        (alpha.title.as_str(), alpha.entity_type.as_str()),
+        ("Alpha", "spec")
+    );
+    assert!(
+        alpha.summary.is_empty()
+            && alpha.note.is_none()
+            && alpha.identity.is_none()
+            && alpha.last_write.is_empty(),
+        "{alpha:?}"
+    );
+    assert!(
+        sealed.get("zed").is_none(),
+        "an uncited buried entity is not sealed"
+    );
+    let archive_text = String::from_utf8_lossy(&bytes);
+    for word in ["secretbodyword", "anothersecretword", "private remark"] {
+        assert!(
+            !entries
+                .markdown_files
+                .iter()
+                .any(|m| m.content.contains(word))
+                && !String::from_utf8_lossy(entries.burials_bytes.as_deref().unwrap())
+                    .contains(word),
+            "`{word}` left with the archive"
+        );
+    }
+    let _ = archive_text;
     assert!(
         entries.markdown_files.iter().all(|m| m.path != "alpha.md"),
         "no body of the buried entity is a member"
@@ -634,6 +671,26 @@ fn the_batch_routes_carry_the_burial_notices() {
     assert_eq!(
         notices(&landed),
         [("edge from specs--epsilon".to_string(), false)],
+        "{:?}",
+        landed.warnings
+    );
+
+    // A second edge to a buried entity the updated entity already
+    // relates to is a new edge, and is announced like the first: Beta
+    // holds DEPENDS_ON to Alpha and now gains a body link.
+    let hash = engine.get_entity(&b).unwrap().content_hash.clone();
+    let mut second_edge = update_args(&b, &hash);
+    second_edge.sections = [("purpose".to_string(), "past: [[alpha]]".to_string())]
+        .into_iter()
+        .collect();
+    let landed = engine
+        .update_entity(second_edge, Actor::Cli, None, Some("cites it too"))
+        .unwrap();
+    assert!(
+        landed
+            .warnings
+            .iter()
+            .any(|w| w.code() == "EDGE_TARGET_BURIED"),
         "{:?}",
         landed.warnings
     );

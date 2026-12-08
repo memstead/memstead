@@ -1297,6 +1297,22 @@ impl Engine {
             .drain(..)
             .map(|h| MergeWarning::from_hint(&h))
             .collect();
+        // What the merge did to the buried layer, said to the merger as
+        // a direct write would say it: an adopted creation that brought
+        // a buried entity back, an adopted body that cites one. The
+        // proposer was told in the fork; the fork's buried layer is not
+        // the target's.
+        warnings.extend(
+            adopted
+                .iter()
+                .flat_map(|a| a.landings.iter())
+                .flat_map(|l| match l {
+                    Landing::Create(p) => super::burial_notices(&p.warnings, false),
+                    Landing::Update(p) => super::burial_notices(&p.warnings, false),
+                    Landing::Delete { .. } => Vec::new(),
+                })
+                .map(|h| MergeWarning::from_hint(&h)),
+        );
         let mut amend_commit: Option<MergeCommit> = None;
         if !amends.is_empty() {
             let staged: Result<(), EngineError> = (|| {

@@ -770,13 +770,33 @@ pub(crate) fn filter_notes_for_entity(
 ) -> Vec<EntityTouch> {
     let mut current = entity_id.to_string();
     let mut out: Vec<EntityTouch> = Vec::new();
-    // Whether the creation at `at` restored a buried entity: the next
-    // older note that names the id as its own subject is its delete.
+    // Whether the creation at `at` restored a buried entity. A create
+    // lands only where no live entity stands, so the next older note
+    // that concerns the id says how it became free: a rename that
+    // moved its holder away (the id was reused: a new story), or a
+    // removal, by a delete or by a proposal merge that landed one (the
+    // entity was buried: the same story goes on). A rename that only
+    // rewrote a link inside the entity says nothing and is passed over.
     let restores_a_burial = |at: usize, id: &str| {
-        notes[at + 1..]
-            .iter()
-            .find(|older| older.entity_id.as_deref() == Some(id))
-            .is_some_and(|older| older.tool_verb.as_deref() == Some("delete"))
+        for older in &notes[at + 1..] {
+            let moved_away = |pair: &str| parse_rename_pair(pair).is_some_and(|(old, _)| old == id);
+            if older.tool_verb.as_deref() == Some("rename") {
+                if older.entity_id.as_deref().is_some_and(moved_away) {
+                    return false;
+                }
+                continue;
+            }
+            if older.merge_renames.iter().any(|pair| moved_away(pair)) {
+                return false;
+            }
+            if older.entity_id.as_deref() == Some(id) {
+                return older.tool_verb.as_deref() == Some("delete");
+            }
+            if older.entity_ids.iter().any(|listed| listed == id) {
+                return true;
+            }
+        }
+        false
     };
     for (at, n) in notes.iter().enumerate() {
         let base = |id_at: &str| EntityTouch {

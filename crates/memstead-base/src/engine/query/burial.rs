@@ -90,10 +90,18 @@ impl BuriedView {
                     .join(", ")
             )
         };
+        // The way back is a create onto the id, where the mem can be
+        // written. An installed archive cannot, so it is not offered.
+        let way_back = match self.body {
+            BuriedBody::NotCarried => "",
+            _ => {
+                " It takes no update, rename, retype or outgoing edge; to bring it back, create \
+                 it again under the same title."
+            }
+        };
         format!(
             "> **BURIED**: this entity left the front of mem `{mem}` on {}.{note}{successors} \
-             {what} It takes no update, rename, retype or outgoing edge; to bring it back, \
-             create it again under the same title.\n",
+             {what}{way_back}\n",
             self.record.buried_at
         )
     }
@@ -167,6 +175,20 @@ impl Engine {
         targets.sort();
         targets.dedup();
         targets
+    }
+
+    /// Whether a delete of `id` would bury it: the entity is a real one
+    /// and its mem's storage keeps history. `false` where the delete
+    /// would be final (a mem that holds one state) and for a stub or an
+    /// id that names nothing. What a delete preview says beside its
+    /// verdict, from the same test the delete itself applies.
+    pub fn delete_would_bury(&self, id: &EntityId) -> bool {
+        self.store.get(id).is_some_and(|e| !e.stub)
+            && self
+                .mounts
+                .iter()
+                .find(|m| m.mount.mem == id.mem())
+                .is_some_and(|m| m.backend.keeps_history())
     }
 
     /// The burial record at `id`, if the entity is buried.

@@ -382,9 +382,9 @@ A mem has a **front** and a **depth**. The front is what the branch tip holds: t
 - **An edge target.** An edge from a live entity to a buried one resolves, is reported as pointing at a buried entity and is no dangling link. Adding one answers with the warning `EDGE_TARGET_BURIED`.
 - **Restorable.** A create under the same title lands on the buried id, goes through the write gate like any create, removes the record in the same commit and answers with `BURIED_ID_ADOPTED`. The entity's history then covers both lives and the burial between them. The engine writes no old bytes back on its own.
 
-**What it is not.** A buried entity is no live entity: it takes no update, rename, retype or outgoing edge and no second delete (`ENTITY_BURIED`), it is in no count, distribution or community, and the edges it held left the live graph with it (they stay in its recorded body).
+**What it is not.** A buried entity is no live entity: it takes no update, rename, retype or outgoing edge and no second delete, and no other entity can be renamed onto its id (`ENTITY_BURIED`), it is in no count, distribution or community, and the edges it held left the live graph with it (they stay in its recorded body).
 
-**Where there is no depth.** A folder mem and an in-memory mem hold one state and nothing behind it. A delete there is final, writes no record and says so. A sealed archive carries the records without bodies: an installed mem resolves an edge to a buried entity and says that the body is not carried.
+**Where there is no depth.** A folder mem and an in-memory mem hold one state and nothing behind it. A delete there is final, writes no record and says so. A sealed archive carries a reduced record (title, type, when it was buried) for each buried entity a live one still cites, and nothing of the others: an installed mem resolves an edge to a buried entity and says that the body is not carried, and deleting an entity before publishing a mem publishes nothing of it beyond what a citation already shows.
 
 ### Rationale
 

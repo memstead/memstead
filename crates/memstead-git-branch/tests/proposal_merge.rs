@@ -827,6 +827,110 @@ fn merge_lands_the_six_shapes_under_two_identities_with_checks_and_the_record() 
         assert_eq!(view.entity.sections["identity"], "gamma stands");
         assert!(engine.burial(&EntityId::new("specs", "delta")).is_none());
     }
+    // A create onto the id the merge buried restores gamma, and its
+    // story covers the first life, the merge that buried it and the
+    // restore. The first grade of the burial plan found the story cut
+    // down to the restoring create on this route: the walk looked for a
+    // delete of its own and took the merge for no burial.
+    let mut engine = engine;
+    create(
+        &mut engine,
+        "specs",
+        "Gamma",
+        sections("gamma returns", "seed"),
+        Vec::new(),
+    );
+    let story = engine
+        .entity_history("specs", "specs--gamma", None, None)
+        .unwrap();
+    let verbs: Vec<&str> = story
+        .touches
+        .iter()
+        .map(|t| t.verb.as_deref().unwrap_or("-"))
+        .collect();
+    assert_eq!(verbs.first(), Some(&"create"), "{verbs:?}");
+    assert_eq!(verbs.last(), Some(&"create"), "{verbs:?}");
+    assert!(
+        verbs.len() >= 3 && verbs.contains(&"proposal-merge"),
+        "{verbs:?}"
+    );
+    assert!(matches!(
+        story.story_start,
+        memstead_base::StoryStart::Recorded
+    ));
+}
+
+/// A creation a merge lands onto an id the target had buried restores
+/// the entity as a direct create does: the burial record leaves storage
+/// in the merge's commit, and the merger is told. The second grade of
+/// the burial plan found the record still standing after such a merge,
+/// so the buried entity came back the moment the restored one was
+/// renamed away.
+#[test]
+fn a_merged_creation_onto_a_buried_id_restores_it_and_says_so() {
+    let (tmp, mut engine) = staged();
+    // The target buries Nu after the fork was cut; the fork proposes a
+    // Nu of its own.
+    create(
+        &mut engine,
+        "specs",
+        "Nu",
+        sections("nu stood here", "seed"),
+        Vec::new(),
+    );
+    delete(&mut engine, ("specs", "nu"));
+    let nu = EntityId::new("specs", "nu");
+    assert!(engine.burial(&nu).is_some());
+    engine.set_identity(Some(PROPOSER.to_string()));
+    create(
+        &mut engine,
+        "specs-fork",
+        "Nu",
+        sections("nu as proposed", "seed"),
+        Vec::new(),
+    );
+    engine.set_identity(Some(MERGER.to_string()));
+    let mut file = filled(&mut engine);
+    file.dispositions.get_mut("nu").unwrap().disposition = "adopt".to_string();
+    let outcome = engine
+        .proposal_merge("specs-fork", &file, Actor::Cli, None, None)
+        .expect("the merge lands");
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .any(|w| w.code == "BURIED_ID_ADOPTED"),
+        "{:?}",
+        outcome.warnings
+    );
+    assert!(engine.burial(&nu).is_none());
+    assert_eq!(
+        engine.get_entity(&nu).unwrap().sections["identity"],
+        "nu as proposed"
+    );
+
+    // Vacate the id: no record may come back, in this engine or from
+    // storage.
+    let hash = engine.get_entity(&nu).unwrap().content_hash.clone();
+    engine
+        .rename_entity(
+            RenameEntityArgs {
+                id: nu.clone(),
+                expected_hash: memstead_base::ExpectedHash::Current(hash),
+                new_title: "Nu moved".to_string(),
+            },
+            Actor::Cli,
+            None,
+            None,
+        )
+        .expect("rename lands");
+    for engine in [&engine, &engine_from_workspace_root(tmp.path()).unwrap()] {
+        assert!(engine.burial(&nu).is_none(), "no record came back");
+        assert!(
+            engine.entity_view(&nu).is_none(),
+            "the old id names nothing"
+        );
+    }
 }
 
 /// Two proposer identities on one fork: one commit per identity, in

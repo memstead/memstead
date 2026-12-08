@@ -68,6 +68,7 @@ fn run_mem_repo(
             &entity.file_path,
             &referrers,
             outgoing,
+            engine.delete_would_bury(&id),
         );
     }
 
@@ -144,6 +145,7 @@ fn run_filesystem(
             &entity.file_path,
             &referrers,
             outgoing,
+            engine.delete_would_bury(&id),
         );
     }
 
@@ -216,6 +218,7 @@ fn print_dry_run(
     file_path: &str,
     referrers: &memstead_base::DeleteReferrers,
     outgoing: usize,
+    would_bury: bool,
 ) -> anyhow::Result<()> {
     let blocking = &referrers.write_referrers;
     let readonly = &referrers.readonly_referrers;
@@ -252,6 +255,9 @@ fn print_dry_run(
             "would_refuse": would_refuse,
             "refusal_code": if would_refuse { Some("HAS_INCOMING_REFS") } else { None },
             "blocking_referrers": blocking.len(),
+            // What the delete would leave, by the storage of the mem:
+            // buried (readable from history, restorable) or final.
+            "would_bury": would_bury,
             "dry_run": true,
         }))?;
     } else {
@@ -276,6 +282,14 @@ fn print_dry_run(
             format!("- Relations in: {incoming}"),
             format!("- Relations out: {outgoing}"),
             format!("- Verdict: {verdict}"),
+            if would_bury {
+                "- Leaves: a burial record. The entity stays readable from the mem's history \
+                 and a create under the same title brings it back"
+                    .to_string()
+            } else {
+                "- Leaves: nothing. This mem's storage keeps no history, so the delete is final"
+                    .to_string()
+            },
         ];
         if !blocking.is_empty() {
             lines.push(String::new());

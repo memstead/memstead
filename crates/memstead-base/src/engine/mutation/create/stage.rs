@@ -26,7 +26,11 @@ impl Engine {
         // its burial record leaves in the SAME commit that writes the
         // file, so no state holds both. Staged here, the one place every
         // creating path passes (single, batch, proposal merge).
-        if self.store.is_buried(&prepared.id) {
+        // Decided on storage, not on the view: a write in flight may
+        // already have placed the entity in the view (a batch's
+        // placeholder, a merge's rehearsal of its result), and the
+        // record has to leave storage all the same.
+        if backend.keeps_history() {
             super::super::stage_burial_sidecar(
                 backend,
                 &prepared.mem,

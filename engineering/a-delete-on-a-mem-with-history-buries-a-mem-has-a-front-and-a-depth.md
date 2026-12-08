@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-08T21:52:55Z
-last_modified: 2026-12-08T21:52:55Z
+last_modified: 2026-12-08T22:30:49Z
 status: accepted
 decided_on: 2026-12-08
 deciders: operator; session memstead-9f
@@ -42,3 +42,7 @@ Removal was treated as a loss to prevent or repair, by the engine and by every a
 - A full-text index over history: rejected for now. Its cost grows with everything ever written; title, type and one line of summary on the record answer whether there was something on a subject, and the read fetches the rest.
 - Reading an unreadable burial document as empty: rejected. It would turn every buried entity into one that never existed and every edge to it into a dangling one, without a word.
 - Burial records on a folder mem: rejected. A record there would claim a body that cannot be read.
+
+## Notes
+
+2026-12-08 amendment: the consequence above on archives is narrower than first written. An archive seals a reduced record (title, type, when it was buried) and only for a buried entity that a live entity of the mem still cites; the summary, the note, the identity and every uncited record stay behind. Reason: the full record carried a line of the removed body and the caller's note out with a published archive, so deleting an entity and then publishing the mem still published part of it. Also settled the same day, by independent grades of the build: a rename onto the id of a buried entity is refused; the routes that write several entries in one call and a proposal merge carry the burial notices and restore as the single verbs do; a graph walk does not pass through a buried entity.

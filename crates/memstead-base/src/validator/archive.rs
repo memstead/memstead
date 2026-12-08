@@ -426,9 +426,19 @@ pub fn extract_entries(
     // A record and a live entity never stand at one id; an archive that
     // holds both was assembled outside the engine or corrupted.
     if let Some(bytes) = &burials_bytes {
-        let carried: std::collections::BTreeSet<&str> = markdown_files
+        // Compared in the form the engine gives every id (NFC): a
+        // member name and a key that differ only in how an accent is
+        // composed are one id once loaded.
+        use unicode_normalization::UnicodeNormalization;
+        let carried: std::collections::BTreeSet<String> = markdown_files
             .iter()
-            .map(|m| m.path.strip_suffix(".md").unwrap_or(&m.path))
+            .map(|m| {
+                m.path
+                    .strip_suffix(".md")
+                    .unwrap_or(&m.path)
+                    .nfc()
+                    .collect::<String>()
+            })
             .collect();
         let sidecar = crate::burial::BurialSidecar::from_bytes(bytes).map_err(|e| {
             ValidationError::InvalidBurialsMember {
@@ -445,6 +455,18 @@ pub fn extract_entries(
             return Err(ValidationError::InvalidBurialsMember {
                 reason: format!(
                     "a burial record is keyed `{slug}`, which is no entity slug: {reason}"
+                ),
+            });
+        }
+        if let Some(slug) = sidecar
+            .buried
+            .keys()
+            .find(|slug| slug.nfc().collect::<String>() != **slug)
+        {
+            return Err(ValidationError::InvalidBurialsMember {
+                reason: format!(
+                    "a burial record is keyed `{slug}`, which is not in normal form (NFC): \
+                     the engine addresses every entity by its NFC id"
                 ),
             });
         }
@@ -677,6 +699,30 @@ mod tests {
             matches!(&err, ValidationError::InvalidBurialsMember { reason } if reason.contains("no entity slug")),
             "{err:?}"
         );
+
+        // The same id in two spellings is one id: a decomposed key
+        // beside a composed member name (and the reverse) is refused.
+        let nfc = "caf\u{e9}";
+        let nfd = "cafe\u{301}";
+        let record_for = |key: &str| {
+            format!(
+                r#"{{"version":1,"buried":{{"{key}":{{"title":"Cafe","entity_type":"spec","file_path":"","last_write":"","buried_at":"2026-01-01T00:00:00Z"}}}}}}"#
+            )
+        };
+        for (member, key) in [(nfc, nfd), (nfd, nfc)] {
+            let name = format!("{member}.md");
+            let record = record_for(key);
+            let archive = build_archive(&[
+                (".memstead/config.json", ok_config()),
+                (".memstead/burials.json", record.as_bytes()),
+                (name.as_str(), b"# Cafe\n"),
+            ]);
+            let err = extract_entries(&archive, &ValidatorLimits::DEFAULT).unwrap_err();
+            assert!(
+                matches!(err, ValidationError::InvalidBurialsMember { .. }),
+                "member {member:?}, key {key:?}: {err:?}"
+            );
+        }
 
         let names_live = br#"{"version":1,"buried":{"foo":{"title":"Foo","entity_type":"spec","file_path":"foo.md","last_write":"0000000000000000000000000000000000000000","buried_at":"2026-01-01T00:00:00Z"}}}"#;
         let both = build_archive(&[

@@ -561,15 +561,23 @@ impl Engine {
             });
         }
         // Every edge this update ADDS (declared or body-linked) that
-        // points at a buried entity says so; an edge the entity already
-        // had is not announced again.
+        // points at a buried entity says so. An edge is a relation type
+        // and a target: a body link to an entity this one already
+        // relates to under another type is a new edge and is announced,
+        // as a second relate would be. An edge the entity already had
+        // is not announced again.
         warnings.extend(
             self.buried_edge_warnings(
                 id,
                 next.relationships
                     .iter()
-                    .map(|r| &r.target)
-                    .filter(|target| !before.relationships.iter().any(|b| &b.target == *target)),
+                    .filter(|r| {
+                        !before
+                            .relationships
+                            .iter()
+                            .any(|b| b.rel_type == r.rel_type && b.target == r.target)
+                    })
+                    .map(|r| &r.target),
                 args.dry_run,
             ),
         );

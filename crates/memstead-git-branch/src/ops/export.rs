@@ -353,11 +353,11 @@ pub fn export_mem_from_branch_to_bytes(
         .iter()
         .find(|b| b.path == memstead_base::ops::proposal::PROPOSAL_RECORD_PATH)
         .map(|b| b.bytes.clone());
-    // The burial records ride the branch tree the same way. Sealed
-    // without bodies (a record holds none, and an archive carries no
-    // history), they keep an installed mem's edges to buried entities
-    // resolving. Keyed by slug, so a mem published under its leaf name
-    // needs no re-keying. An empty document is not sealed.
+    // The burial records ride the branch tree the same way. What the
+    // archive seals of them keeps an installed mem's edges to buried
+    // entities resolving, and no more than that (see below). Keyed by
+    // slug, so a mem published under its leaf name needs no re-keying.
+    // An empty document is not sealed.
     let burials_bytes: Option<Vec<u8>> = {
         let shard_prefix = format!("{}/", memstead_base::burial::BURIAL_SHARD_DIR);
         let mut sealed = memstead_base::burial::BurialSidecar::default();
@@ -379,6 +379,26 @@ pub fn export_mem_from_branch_to_bytes(
             let path = format!("{slug}.md");
             !blobs.iter().any(|b| b.path == path)
         });
+        // The archive carries a reduced record, and only for a buried
+        // entity a live one still cites: what makes that edge resolve
+        // on an installed mem. The rest of a record (the summary line,
+        // the note, who buried it, where its body lies in a history the
+        // archive does not carry) and every uncited record stay behind.
+        let cited: std::collections::HashSet<String> = if sealed.is_empty() {
+            Default::default()
+        } else {
+            blobs
+                .iter()
+                .filter(|b| b.path.ends_with(".md") && !b.path.starts_with(".memstead/"))
+                .filter_map(|b| std::str::from_utf8(&b.bytes).ok())
+                .flat_map(|text| {
+                    memstead_base::entity::parser::extract_inline_links_lenient(text, mem_name)
+                })
+                .filter(|id| id.mem() == mem_name)
+                .map(|id| id.path().to_string())
+                .collect()
+        };
+        let sealed = sealed.sealed_for_archive(|slug| cited.contains(slug));
         (!sealed.is_empty()).then(|| sealed.to_bytes())
     };
     // A hierarchical mem publishes under its leaf, so every link that

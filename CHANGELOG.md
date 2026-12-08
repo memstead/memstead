@@ -48,10 +48,20 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     what cites it.
   - A buried entity is in no count, distribution or community, and
     loading a mem reads no buried body.
-  - A `.mem` archive seals the records as `.memstead/burials.json`,
-    without bodies. On an installed mem a buried id answers with the
-    record and `body: not_carried`. An archive whose records name an
-    entity it also carries is refused.
+  - A `.mem` archive seals, as `.memstead/burials.json`, a reduced
+    record (title, type, when it was buried) for each buried entity a
+    live one still cites, and nothing of the others: no summary, no
+    note, no identity, no body. Deleting an entity and then publishing
+    the mem publishes nothing of it beyond what a citation already
+    shows. On an installed mem such an id answers with the record and
+    `body: not_carried`, and the edge to it resolves. An archive whose
+    records name an entity it also carries, or are keyed by something
+    that is no entity slug in normal form, is refused.
+  - A proposal merge buries what it deletes and restores what it
+    creates onto a buried id, as the direct verbs do, and its receipt's
+    `warnings` carry `BURIED_ID_ADOPTED` and `EDGE_TARGET_BURIED`.
+  - `memstead delete --dry-run` says what the delete would leave
+    (`would_bury` in JSON, a `Leaves:` line in text).
   The delete responses carry `buried: true|false`, and the CLI says in
   words which it was.
 
