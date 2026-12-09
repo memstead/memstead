@@ -5776,3 +5776,606 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         std::fs::write(path, format!("{lines}\n")).unwrap();
     }
 }
+
+/// The kinds a bound has and the routes that write entity content: the
+/// two closed lists of the refusal at a limit.
+const LIMIT_KINDS: [&str; 6] = [
+    "entity_count",
+    "total_tokens",
+    "entity_tokens",
+    "section_tokens",
+    "section_share",
+    "edge_count",
+];
+const LIMIT_ROUTES: [&str; 10] = [
+    "create",
+    "update",
+    "relate",
+    "retype",
+    "batch-create",
+    "batch-update",
+    "batch-relate",
+    "create-onto-a-buried-id",
+    "proposal-merge",
+    "conflict-resolution",
+];
+
+/// Whether a route can grow a kind. A count grows where an entity
+/// arrives on the front or changes type. A token total grows on every
+/// route, since even an edge adds a line to its source. An entity's own
+/// size grows where its content or its edges are written; a retype
+/// writes neither. A section and its share grow where section content
+/// is written. An edge count grows where an edge is written.
+fn route_can_grow(kind: &str, route: &str) -> bool {
+    let arrives = matches!(
+        route,
+        "create"
+            | "batch-create"
+            | "create-onto-a-buried-id"
+            | "proposal-merge"
+            | "conflict-resolution"
+    );
+    let writes_sections = arrives || matches!(route, "update" | "batch-update");
+    let writes_edges = writes_sections || matches!(route, "relate" | "batch-relate");
+    match kind {
+        "entity_count" => arrives || route == "retype",
+        "total_tokens" => true,
+        "entity_tokens" | "edge_count" => writes_edges,
+        _ => writes_sections,
+    }
+}
+
+/// The routes that exist over MCP as well: the three write tools, the
+/// list form of the relate tool, and the retype tool.
+fn route_is_on_the_wire(route: &str) -> bool {
+    matches!(
+        route,
+        "create" | "update" | "relate" | "retype" | "batch-relate"
+    )
+}
+
+/// The matrix of the refusal at a limit, generated from the two closed
+/// lists: one row per kind and route that can grow it, with the surfaces
+/// the route exists on.
+fn limit_matrix() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut rows = Vec::new();
+    for kind in LIMIT_KINDS {
+        for route in LIMIT_ROUTES {
+            if route_can_grow(kind, route) {
+                rows.push((
+                    kind,
+                    route,
+                    if route_is_on_the_wire(route) {
+                        "CLI, MCP"
+                    } else {
+                        "CLI"
+                    },
+                ));
+            }
+        }
+    }
+    rows
+}
+
+/// Every cell of the matrix: on a mem that stands exactly at the limit
+/// of one kind, the route's growing write is refused with
+/// `BOUND_EXCEEDED` for that kind and lands nothing, through the CLI and
+/// through MCP where the route exists on both. The matrix goes to
+/// stdout, and to the file `MEMSTEAD_LIMIT_MATRIX` names when it is set.
+#[test]
+fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let matrix = limit_matrix();
+    assert_eq!(matrix.len(), 48, "the matrix as the two lists give it");
+
+    let sentence = "A plain sentence of the fixture that says one thing and nothing else at all.";
+    let big = format!("{sentence} {sentence} {sentence} {sentence}");
+    let mut covered: Vec<String> = Vec::new();
+
+    for kind in LIMIT_KINDS {
+        for folder in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let ws = if folder {
+                tmp.path().join("kept")
+            } else {
+                tmp.path().to_path_buf()
+            };
+            let call = |args: &[&str]| -> (bool, String) {
+                let out = Command::new(&cli)
+                    .current_dir(&ws)
+                    .args(args)
+                    .arg("--quiet")
+                    .output()
+                    .unwrap();
+                (
+                    out.status.success(),
+                    String::from_utf8_lossy(&out.stdout).to_string()
+                        + &String::from_utf8_lossy(&out.stderr),
+                )
+            };
+            let run = |args: &[&str]| -> String {
+                let (landed, text) = call(args);
+                assert!(landed, "memstead {}: {text}", args.join(" "));
+                text
+            };
+            let reply = |args: &[&str]| -> (bool, Value) {
+                let mut all = args.to_vec();
+                all.push("--json");
+                let (landed, text) = call(&all);
+                let start = text
+                    .find('{')
+                    .unwrap_or_else(|| panic!("no JSON from memstead {}: {text}", args.join(" ")));
+                let value = serde_json::Deserializer::from_str(&text[start..])
+                    .into_iter::<Value>()
+                    .next()
+                    .unwrap()
+                    .unwrap_or_else(|e| panic!("{e}: {text}"));
+                (landed, value)
+            };
+
+            // ---- The workspace and the two-type package ----
+            if folder {
+                let out = Command::new(&cli)
+                    .args(["quickstart", "--agent", "claude-code"])
+                    .arg(&ws)
+                    .arg("--quiet")
+                    .output()
+                    .unwrap();
+                assert!(out.status.success());
+                run(&["delete", "kept--welcome-to-memstead", "--note", "clear"]);
+            } else {
+                run(&["mem-repo", "init", "."]);
+                run(&["workspace", "allow-create", "--schema", "*", "*"]);
+            }
+            run(&["schema", "new", "widgets"]);
+            let note = ws.join("widgets/types/note.yaml");
+            let base = std::fs::read_to_string(&note).unwrap();
+            let manifest_path = ws.join("widgets/schema.yaml");
+            let manifest = std::fs::read_to_string(&manifest_path)
+                .unwrap()
+                .replace("types:\n  - note\n", "types:\n  - note\n  - task\n");
+            let about = match kind {
+                "section_tokens" => "    section: summary\n",
+                "section_share" => "    section: summary\n    min_entity_tokens: 30\n",
+                "edge_count" => "    relationships: [RELATES_TO]\n    direction: out\n",
+                _ => "",
+            };
+            // The package at `version`, with `steps` under the kind's bound.
+            let package = |version: &str, steps: &str| {
+                std::fs::write(
+                    &note,
+                    format!(
+                        "{base}burial:\n  cited: allow\nbounds:\n  - kind: {kind}\n{about}{steps}"
+                    ),
+                )
+                .unwrap();
+                std::fs::write(
+                    ws.join("widgets/types/task.yaml"),
+                    format!(
+                        "{}burial:\n  cited: allow\n",
+                        base.replace("name: note", "name: task")
+                    ),
+                )
+                .unwrap();
+                std::fs::write(
+                    &manifest_path,
+                    manifest.replace("version: 0.1.0", &format!("version: {version}")),
+                )
+                .unwrap();
+                run(&["schema", "install", "widgets"]);
+            };
+            // First with one low step and no limit, so that every value
+            // is served and the fixture can be built.
+            let low = if kind == "section_share" { "0.01" } else { "1" };
+            package(
+                "0.1.0",
+                &format!("    thresholds:\n      - {{ at_least: {low}, level: notice }}\n"),
+            );
+            if folder {
+                run(&["mem", "set-schema", "kept", "widgets@0.1.0"]);
+            } else {
+                run(&["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+            }
+
+            // ---- The fixture: X is the largest note, with one edge out ----
+            let create = |kind: &str, title: &str, sections: &[(&str, &str)], to: &[&str]| {
+                let mut args: Vec<String> = [
+                    "create", "--mem", "kept", "--type", kind, "--title", title, "--note", "seed",
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+                for (key, value) in sections {
+                    args.extend(["--section".to_string(), format!("{key}={value}")]);
+                }
+                for target in to {
+                    args.extend(["--relation".to_string(), format!("RELATES_TO:{target}")]);
+                }
+                args
+            };
+            let land = |args: Vec<String>| {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                run(&args);
+            };
+            land(create("note", "Y", &[("summary", "One line.")], &[]));
+            land(create("note", "Z", &[("summary", "One line.")], &[]));
+            land(create(
+                "note",
+                "X",
+                &[("summary", sentence), ("details", sentence)],
+                &["kept--y"],
+            ));
+            land(create("task", "T", &[("summary", "One line.")], &[]));
+            if !folder {
+                // A buried note, and a fork in which a proposer wrote
+                // before the limit was declared.
+                land(create("note", "Gone", &[("summary", "One line.")], &[]));
+                run(&["delete", "kept--gone", "--note", "bury"]);
+                run(&["mem", "fork", "kept", "kept-fork", "--operator-mode"]);
+                let mut eta = create(
+                    "note",
+                    "Eta",
+                    &[("summary", &big)],
+                    &["kept-fork--x", "kept-fork--y"],
+                );
+                eta[2] = "kept-fork".to_string();
+                eta.extend(["--identity", "proposer-p1", "--role", "author"].map(String::from));
+                land(eta);
+            }
+
+            // ---- The limit: exactly where the kind stands ----
+            let axis: Value = reply(&["health", "--include", "bounds", "--mem", "kept"]).1;
+            let standing = axis["bounds"]["bounds"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{axis}"))
+                .iter()
+                .filter(|b| b["kind"] == json!(kind) && b["scope"]["mem"] == json!("kept"))
+                .map(|b| b["value"].as_f64().unwrap())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                standing > 0.0,
+                "{kind}: the fixture stands at a value: {axis}"
+            );
+            // A share is served to four places: the limit lies one step
+            // of that above, so the fixture stands within it.
+            let limit = if kind == "section_share" {
+                format!("{:.4}", standing + 0.0001)
+            } else {
+                format!("{standing}")
+            };
+            package("0.2.0", &format!("    limit: {limit}\n"));
+            run(&["mem", "set-schema", "kept", "widgets@0.2.0"]);
+            if !folder {
+                run(&["mem", "set-schema", "kept-fork", "widgets@0.2.0"]);
+            }
+
+            // What a refused cell leaves as it was.
+            let state = || -> String {
+                let roster = reply(&["list", "--mem", "kept"]).1;
+                let mut rows: Vec<String> = roster["hits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|h| format!("{} {} {}", h["id"], h["entity_type"], h["last_modified"]))
+                    .collect();
+                rows.sort();
+                let tip = if folder {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(
+                        &Command::new("git")
+                            .arg("--git-dir")
+                            .arg(ws.join("mem-repo/.git"))
+                            .args(["rev-parse", "refs/heads/kept"])
+                            .output()
+                            .unwrap()
+                            .stdout,
+                    )
+                    .to_string()
+                };
+                format!("{tip}{}", rows.join("\n"))
+            };
+            let before = state();
+            let mut cell = |route: &str, surface: &str, landed: bool, body: &Value| {
+                assert!(
+                    route_can_grow(kind, route),
+                    "{kind} x {route} is not in the matrix and was run"
+                );
+                assert!(!landed, "{kind} x {route} over {surface} landed: {body}");
+                assert_eq!(
+                    body["code"],
+                    json!("BOUND_EXCEEDED"),
+                    "{kind} x {route} over {surface}: {body}"
+                );
+                let d = &body["details"];
+                assert_eq!(
+                    d["kind"],
+                    json!(kind),
+                    "{kind} x {route} over {surface}: {body}"
+                );
+                assert_eq!(d["scope"]["mem"], json!("kept"), "{body}");
+                assert_eq!(d["scope"]["type"], json!("note"), "{body}");
+                for key in ["limit", "value_after", "exits"] {
+                    assert!(!d[key].is_null(), "{kind} x {route}: `{key}`: {body}");
+                }
+                assert!(
+                    d.as_object().unwrap().contains_key("value_before"),
+                    "{body}"
+                );
+                assert!(
+                    d["value_after"].as_f64().unwrap() > d["limit"].as_f64().unwrap(),
+                    "{body}"
+                );
+                if matches!(kind, "section_tokens" | "section_share") {
+                    assert_eq!(d["scope"]["section"], json!("summary"), "{body}");
+                }
+                if kind == "edge_count" {
+                    assert_eq!(d["scope"]["direction"], json!("out"), "{body}");
+                    assert_eq!(d["scope"]["relationships"], json!(["RELATES_TO"]), "{body}");
+                }
+                if !matches!(kind, "entity_count" | "total_tokens") {
+                    assert!(
+                        d["scope"]["entity"].is_string(),
+                        "the entity is named: {body}"
+                    );
+                }
+                assert_eq!(
+                    before,
+                    state(),
+                    "{kind} x {route} over {surface} landed nothing"
+                );
+                covered.push(format!("{kind} x {route} over {surface}"));
+            };
+            let file = |name: &str, body: Value| -> String {
+                let path = ws.join(name);
+                std::fs::write(&path, body.to_string()).unwrap();
+                path.to_str().unwrap().to_string()
+            };
+
+            if folder {
+                // ---- The one route of a folder mem: a conflict resolved ----
+                if route_can_grow(kind, "conflict-resolution") {
+                    std::fs::write(
+                        ws.join("torn.md"),
+                        format!(
+                            "---\ntype: note\n---\n# Torn\n\n## Summary\n\n<<<<<<< HEAD\n{big}\n=======\n\
+                             {big} And the other side.\n>>>>>>> feature\n\n## Relationships\n\n\
+                             - **RELATES_TO**: [[kept--x]]\n- **RELATES_TO**: [[kept--y]]\n"
+                        ),
+                    )
+                    .unwrap();
+                    let (landed, body) = reply(&[
+                        "conflicts",
+                        "resolve",
+                        "kept--torn",
+                        "--side",
+                        "ours",
+                        "--note",
+                        "pick",
+                    ]);
+                    cell("conflict-resolution", "CLI", landed, &body);
+                }
+                continue;
+            }
+
+            // ---- The routes of a mem with history, over the CLI ----
+            let fresh =
+                |title: &str| create("note", title, &[("summary", &big)], &["kept--x", "kept--y"]);
+            let try_args = |args: Vec<String>| -> (bool, Value) {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                reply(&args)
+            };
+            if route_can_grow(kind, "create") {
+                let (landed, body) = try_args(fresh("Fresh"));
+                cell("create", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "create-onto-a-buried-id") {
+                let (landed, body) = try_args(fresh("Gone"));
+                cell("create-onto-a-buried-id", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "update") {
+                let more = format!("summary= {big}");
+                let (landed, body) = reply(&[
+                    "update",
+                    "kept--x",
+                    "--append",
+                    &more,
+                    "--declare-relations",
+                    "RELATES_TO:kept--z",
+                    "--auto-hash",
+                    "--note",
+                    "grow",
+                ]);
+                cell("update", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "relate") {
+                let (landed, body) = reply(&[
+                    "relate",
+                    "kept--x",
+                    "RELATES_TO",
+                    "kept--z",
+                    "--note",
+                    "cite",
+                ]);
+                cell("relate", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "retype") {
+                let (landed, body) = reply(&[
+                    "retype",
+                    "kept--t",
+                    "--type",
+                    "note",
+                    "--auto-hash",
+                    "--note",
+                    "move",
+                ]);
+                cell("retype", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "batch-create") {
+                let creates = file(
+                    "creates.json",
+                    json!({ "creates": [{
+                        "mem": "kept", "title": "Fresh", "entity_type": "note",
+                        "sections": { "summary": big },
+                        "relations": [
+                            { "target": "kept--x", "rel_type": "RELATES_TO" },
+                            { "target": "kept--y", "rel_type": "RELATES_TO" },
+                        ],
+                        "note": "seed",
+                    }]}),
+                );
+                let (landed, body) = reply(&["batch-create", "--from", &creates]);
+                cell("batch-create", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "batch-update") {
+                let updates = file(
+                    "updates.json",
+                    json!({ "updates": [{
+                        "id": "kept--x", "auto_hash": true,
+                        "append_sections": { "summary": format!(" {big}") },
+                        "declare_relations": [{ "target": "kept--z", "rel_type": "RELATES_TO" }],
+                        "note": "grow",
+                    }]}),
+                );
+                let (landed, body) = reply(&["batch-update", "--from", &updates]);
+                cell("batch-update", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "batch-relate") {
+                let relates = file(
+                    "relates.json",
+                    json!({ "relates": [
+                        { "from": "kept--x", "rel_type": "RELATES_TO", "to": "kept--z", "note": "cite" },
+                    ]}),
+                );
+                let (landed, body) = reply(&["batch-relate", "--from", &relates]);
+                cell("batch-relate", "CLI", landed, &body);
+            }
+            if route_can_grow(kind, "proposal-merge") {
+                let path = ws.join("brief.json");
+                run(&[
+                    "proposal",
+                    "brief",
+                    "kept-fork",
+                    "--out",
+                    path.to_str().unwrap(),
+                ]);
+                let mut brief: Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                brief["description"] = json!("One entity more.");
+                brief["dispositions"]["eta"]["disposition"] = json!("adopt");
+                brief["dispositions"]["eta"]["reason"] = json!("adopted as proposed");
+                std::fs::write(&path, brief.to_string()).unwrap();
+                let (landed, body) = reply(&[
+                    "proposal",
+                    "merge",
+                    "kept-fork",
+                    "--dispositions",
+                    path.to_str().unwrap(),
+                    "--identity",
+                    "owner-o1",
+                ]);
+                cell("proposal-merge", "CLI", landed, &body);
+            }
+
+            // ---- The same routes over MCP, where they exist there ----
+            let mut server = WireHarness::start(&ws);
+            let mut wire = |route: &str, tool: &str, args: Value| {
+                if !route_can_grow(kind, route) {
+                    return;
+                }
+                for dry_run in [false, true] {
+                    let mut args = args.clone();
+                    if dry_run {
+                        args["dry_run"] = json!(true);
+                    }
+                    let result = server.call_tool(tool, args);
+                    let landed = result["isError"] != json!(true);
+                    cell(
+                        route,
+                        if dry_run { "MCP (dry_run)" } else { "MCP" },
+                        landed,
+                        &result["structuredContent"],
+                    );
+                }
+            };
+            let hash_of = |id: &str| -> String {
+                reply(&["entity", id]).1["_hash"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            };
+            wire(
+                "create",
+                "memstead_create",
+                json!({
+                    "mem": "kept", "title": "Fresh", "entity_type": "note",
+                    "sections": { "summary": big },
+                    "relations": [
+                        { "target": "kept--x", "rel_type": "RELATES_TO" },
+                        { "target": "kept--y", "rel_type": "RELATES_TO" },
+                    ],
+                    "note": "seed",
+                }),
+            );
+            wire(
+                "update",
+                "memstead_update",
+                json!({
+                    "id": "kept--x", "expected_hash": hash_of("kept--x"),
+                    "append_sections": { "summary": format!(" {big}") },
+                    "declare_relations": [{ "target": "kept--z", "rel_type": "RELATES_TO" }],
+                    "note": "grow",
+                }),
+            );
+            wire(
+                "relate",
+                "memstead_relate",
+                json!({ "relations": [
+                    { "from": "kept--x", "to": "kept--z", "rel_type": "RELATES_TO" },
+                ], "note": "cite" }),
+            );
+            wire(
+                "batch-relate",
+                "memstead_relate",
+                json!({ "relations": [
+                    { "from": "kept--x", "to": "kept--z", "rel_type": "RELATES_TO" },
+                    { "from": "kept--x", "to": "kept--t", "rel_type": "RELATES_TO" },
+                ], "note": "cite" }),
+            );
+            wire(
+                "retype",
+                "memstead_retype",
+                json!({
+                    "id": "kept--t", "target_type": "note",
+                    "expected_hash": hash_of("kept--t"), "note": "move",
+                }),
+            );
+        }
+    }
+
+    // Every row of the matrix was run on every surface it names.
+    let mut lines = vec!["kind | route | surfaces".to_string()];
+    for (kind, route, surfaces) in &matrix {
+        let ran = |surface: &str| covered.contains(&format!("{kind} x {route} over {surface}"));
+        assert!(ran("CLI"), "{kind} x {route} was not run over the CLI");
+        if *surfaces == "CLI, MCP" {
+            assert!(
+                ran("MCP") && ran("MCP (dry_run)"),
+                "{kind} x {route} was not run over MCP"
+            );
+        }
+        lines.push(format!("{kind} | {route} | {surfaces}"));
+    }
+    let text = lines.join("\n");
+    println!("{text}");
+    if let Ok(path) = std::env::var("MEMSTEAD_LIMIT_MATRIX") {
+        std::fs::write(path, format!("{text}\n")).unwrap();
+    }
+}
