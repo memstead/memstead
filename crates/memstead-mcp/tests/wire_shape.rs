@@ -5311,6 +5311,131 @@ fn generated_batch(
     json!({ "creates": creates }).to_string()
 }
 
+/// One CLI call in `ws` that must land: its stdout and stderr.
+fn cli_lands(cli: &Path, ws: &Path, args: &[&str]) -> String {
+    let out = Command::new(cli)
+        .current_dir(ws)
+        .args(args)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "memstead {}: {text}", args.join(" "));
+    text
+}
+
+/// The package of the run at real size, scaffolded into `ws/widgets`
+/// and installed: `note` with a check gated burial policy, a section
+/// limit and an edge-count limit, `task` with an entity-size limit and
+/// `log`, both free to be buried while cited, and a count bound on the
+/// mem at `count` (notice, warn, limit).
+fn generated_package(cli: &Path, ws: &Path, count: (u64, u64, u64)) {
+    let (notice, warn, limit) = count;
+    cli_lands(cli, ws, &["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let base = std::fs::read_to_string(&note).unwrap();
+    std::fs::write(
+        &note,
+        format!(
+            "{base}burial:\n  cited: check\n  check_kind: x-burial\nbounds:\n  - kind: section_tokens\n    section: summary\n    limit: 60\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    thresholds:\n      - {{ at_least: 2, level: notice }}\n      - {{ at_least: 3, level: warn }}\n    limit: 4\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("widgets/types/task.yaml"),
+        format!(
+            "{}burial:\n  cited: allow\nbounds:\n  - kind: entity_tokens\n    thresholds:\n      - {{ at_least: 40, level: notice }}\n      - {{ at_least: 55, level: warn }}\n    limit: 70\n",
+            base.replace("name: note", "name: task")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("widgets/types/log.yaml"),
+        format!(
+            "{}burial:\n  cited: allow\n",
+            base.replace("name: note", "name: log")
+        ),
+    )
+    .unwrap();
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        format!(
+            "{}bounds:\n  - kind: entity_count\n    thresholds:\n      - {{ at_least: {notice}, level: notice }}\n      - {{ at_least: {warn}, level: warn }}\n    limit: {limit}\n",
+            text.replace("types:\n  - note\n", "types:\n  - note\n  - task\n  - log\n")
+        ),
+    )
+    .unwrap();
+    cli_lands(cli, ws, &["schema", "install", "widgets"]);
+}
+
+/// Land one batch-create payload under the identity `author-a1`.
+fn land_generated(cli: &Path, ws: &Path, body: String) {
+    let path = ws.join("generated.json");
+    std::fs::write(&path, body).unwrap();
+    cli_lands(
+        cli,
+        ws,
+        &[
+            "batch-create",
+            "--from",
+            path.to_str().unwrap(),
+            "--identity",
+            "author-a1",
+            "--role",
+            "author",
+        ],
+    );
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// The generated mem of the run at real size, in the empty folder
+/// `ws`: a mem-repo, the package with its count bound at 3010, 3020
+/// and 3030, and the mem `big` of 2,000 notes, 700 tasks and 300 logs.
+/// Every tenth note points at the next one, and each task and each log
+/// points at the note of its number.
+fn generated_mem(cli: &Path, ws: &Path) {
+    let note_id = |n: usize| format!("big--note-{n:04}");
+    cli_lands(cli, ws, &["mem-repo", "init", "."]);
+    cli_lands(
+        cli,
+        ws,
+        &["workspace", "allow-create", "--schema", "*", "*"],
+    );
+    generated_package(cli, ws, (3010, 3020, 3030));
+    cli_lands(
+        cli,
+        ws,
+        &["mem", "init", "big", "--schema", "widgets@0.1.0"],
+    );
+    for part in 0..4 {
+        land_generated(
+            cli,
+            ws,
+            generated_batch("note", part * 500 + 1, 500, |n| {
+                (n % 10 == 0 && n < 2000).then(|| note_id(n + 1))
+            }),
+        );
+    }
+    land_generated(
+        cli,
+        ws,
+        generated_batch("task", 1, 500, |n| Some(note_id(n))),
+    );
+    land_generated(
+        cli,
+        ws,
+        generated_batch("task", 501, 200, |n| Some(note_id(n))),
+    );
+    land_generated(
+        cli,
+        ws,
+        generated_batch("log", 1, 300, |n| Some(note_id(n))),
+    );
+}
+
 /// The run at real size: a generated git-branch mem of 3,000 entities
 /// of three types joined by edges, on a schema with a count limit, a
 /// token limit, a section limit, an edge-count limit and a check gated
@@ -5484,49 +5609,9 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         )
     };
 
-    // ---- The schema: three types, the limits, the burial policy ----
-    run(&["mem-repo", "init", "."]);
-    run(&["workspace", "allow-create", "--schema", "*", "*"]);
-    run(&["schema", "new", "widgets"]);
-    let note = ws.join("widgets/types/note.yaml");
-    let base = std::fs::read_to_string(&note).unwrap();
-    std::fs::write(
-        &note,
-        format!(
-            "{base}burial:\n  cited: check\n  check_kind: x-burial\nbounds:\n  - kind: section_tokens\n    section: summary\n    limit: 60\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    thresholds:\n      - {{ at_least: 2, level: notice }}\n      - {{ at_least: 3, level: warn }}\n    limit: 4\n"
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        ws.join("widgets/types/task.yaml"),
-        format!(
-            "{}burial:\n  cited: allow\nbounds:\n  - kind: entity_tokens\n    thresholds:\n      - {{ at_least: 40, level: notice }}\n      - {{ at_least: 55, level: warn }}\n    limit: 70\n",
-            base.replace("name: note", "name: task")
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        ws.join("widgets/types/log.yaml"),
-        format!(
-            "{}burial:\n  cited: allow\n",
-            base.replace("name: note", "name: log")
-        ),
-    )
-    .unwrap();
-    let manifest = ws.join("widgets/schema.yaml");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(
-        &manifest,
-        format!(
-            "{}bounds:\n  - kind: entity_count\n    thresholds:\n      - {{ at_least: 3010, level: notice }}\n      - {{ at_least: 3020, level: warn }}\n    limit: 3030\n",
-            text.replace("types:\n  - note\n", "types:\n  - note\n  - task\n  - log\n")
-        ),
-    )
-    .unwrap();
-    run(&["schema", "install", "widgets"]);
-    run(&["mem", "init", "big", "--schema", "widgets@0.1.0"]);
-
-    // ---- The generated mem: 2,000 notes, 700 tasks, 300 logs ----
+    // ---- The schema (three types, the limits, the burial policy) and
+    // the generated mem: 2,000 notes, 700 tasks, 300 logs ----
+    generated_mem(&cli, ws);
     let note_id = |n: usize| format!("big--note-{n:04}");
     let batch = |name: &str, body: String| {
         let path = ws.join(name);
@@ -5544,27 +5629,6 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         assert!(landed, "{body}");
         body
     };
-    for part in 0..4 {
-        // Every tenth note points at the next one.
-        batch(
-            "notes.json",
-            generated_batch("note", part * 500 + 1, 500, |n| {
-                (n % 10 == 0 && n < 2000).then(|| note_id(n + 1))
-            }),
-        );
-    }
-    batch(
-        "tasks.json",
-        generated_batch("task", 1, 500, |n| Some(note_id(n))),
-    );
-    batch(
-        "tasks.json",
-        generated_batch("task", 501, 200, |n| Some(note_id(n))),
-    );
-    batch(
-        "logs.json",
-        generated_batch("log", 1, 300, |n| Some(note_id(n))),
-    );
     let total = |r: &Value| r["_total"].as_u64().unwrap();
     let count_of =
         |kind: &str| total(&reply(&["list", "--mem", "big", "--type", kind, "--limit", "1"]).1);
@@ -7348,4 +7412,442 @@ fn a_rehearsal_judges_under_a_lazy_second_mount_name_as_the_real_call_does() {
         json!("BOUND_EXCEEDED"),
         "{reply}"
     );
+}
+
+/// Where the mem's own count bound stands on the health axis `bounds`
+/// of mem `big`: its value and step, or `None` below `notice`.
+fn count_bound_standing(cli: &Path, ws: &Path) -> Option<(u64, String)> {
+    let text = cli_lands(
+        cli,
+        ws,
+        &["health", "--mem", "big", "--include", "bounds", "--json"],
+    );
+    let health: Value = serde_json::Deserializer::from_str(&text[text.find('{').unwrap()..])
+        .into_iter::<Value>()
+        .next()
+        .unwrap()
+        .unwrap();
+    health["bounds"]["bounds"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no bounds axis: {health}"))
+        .iter()
+        .find(|b| {
+            b["kind"] == json!("entity_count")
+                && b["scope"]["type"].is_null()
+                && b["scope"]["entity"].is_null()
+        })
+        .map(|b| {
+            (
+                b["value"].as_u64().unwrap(),
+                b["step"].as_str().unwrap().to_string(),
+            )
+        })
+}
+
+/// A hand-written entry of a small fixture: type, title, one sentence.
+type Entry = (&'static str, &'static str, &'static str);
+
+/// The id the engine gives an entry of mem `big` titled `title`.
+fn big_id(title: &str) -> String {
+    format!("big--{}", title.to_lowercase().replace(' ', "-"))
+}
+
+/// One batch-create payload of `entries`, each pointing at `target(i)`
+/// where that names an entity.
+fn entries_batch(entries: &[Entry], target: impl Fn(usize) -> Option<String>) -> String {
+    let creates: Vec<Value> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, (kind, title, sentence))| {
+            let mut entity = json!({
+                "mem": "big",
+                "title": title,
+                "entity_type": kind,
+                "sections": { "summary": sentence },
+                "note": "generated",
+            });
+            if let Some(target) = target(i) {
+                entity["relations"] = json!([{ "target": target, "rel_type": "RELATES_TO" }]);
+            }
+            entity
+        })
+        .collect();
+    json!({ "creates": creates }).to_string()
+}
+
+/// A mem in which room cannot be made from uncited entities alone: 44
+/// entities on the package of the run at real size, with the count
+/// bound at 36, 40 and 46, so it stands at `warn`. Notes, tasks and
+/// logs each form a ring, every member cited by the one before it, and
+/// one log stands outside, cited by nothing. Among the cited ones are
+/// an older task and an older note whose sentence a newer entity
+/// repeats and extends (the note with a confirming `x-burial` check by
+/// an identity that wrote none of it), a second such note without a
+/// check, and three tasks that each state one part of one rule.
+fn dense_mem(cli: &Path, ws: &Path) {
+    const GENERATED: &str = "It holds one plain sentence.";
+    let numbered = |kind: &'static str, count: usize| -> Vec<(String, String)> {
+        (1..=count)
+            .map(|n| {
+                (
+                    format!("{}{} {n:04}", kind[..1].to_uppercase(), &kind[1..]),
+                    format!("Entry {n} of the generated fixture. {GENERATED}"),
+                )
+            })
+            .collect()
+    };
+    let ring = |kind: &'static str, generated: usize, by_hand: &[(&str, &str)]| {
+        let mut members = numbered(kind, generated);
+        members.extend(by_hand.iter().map(|(t, s)| (t.to_string(), s.to_string())));
+        let ids: Vec<String> = members.iter().map(|(title, _)| big_id(title)).collect();
+        let creates: Vec<Value> = members
+            .iter()
+            .enumerate()
+            .map(|(i, (title, sentence))| {
+                json!({
+                    "mem": "big",
+                    "title": title,
+                    "entity_type": kind,
+                    "sections": { "summary": sentence },
+                    "relations": [{ "target": ids[(i + 1) % ids.len()], "rel_type": "RELATES_TO" }],
+                    "note": "generated",
+                })
+            })
+            .collect();
+        creates
+    };
+    cli_lands(cli, ws, &["mem-repo", "init", "."]);
+    cli_lands(
+        cli,
+        ws,
+        &["workspace", "allow-create", "--schema", "*", "*"],
+    );
+    generated_package(cli, ws, (36, 40, 46));
+    cli_lands(
+        cli,
+        ws,
+        &["mem", "init", "big", "--schema", "widgets@0.1.0"],
+    );
+
+    let mut creates = ring(
+        "note",
+        18,
+        &[
+            (
+                "Log format",
+                "A log line starts with the time and the level.",
+            ),
+            ("Port number", "The service listens on port 8080."),
+        ],
+    );
+    creates.extend(ring(
+        "task",
+        8,
+        &[
+            ("Cache rotation", "The build cache is rotated every week."),
+            (
+                "Retry on timeout",
+                "A request that times out is sent again.",
+            ),
+            (
+                "Retry count",
+                "A request is sent again at most three times.",
+            ),
+            (
+                "Retry pause",
+                "Between two sends of a request lies a pause of two seconds.",
+            ),
+        ],
+    ));
+    creates.extend(ring("log", 8, &[]));
+    land_generated(cli, ws, json!({ "creates": creates }).to_string());
+    // The log outside the ring: it points at a note, nothing points at it.
+    land_generated(
+        cli,
+        ws,
+        entries_batch(
+            &[(
+                "log",
+                "Log 0009",
+                "Entry 9 of the generated fixture. It holds one plain sentence.",
+            )],
+            |_| Some(big_id("Note 0001")),
+        ),
+    );
+    // The newer entities, written a moment later: each repeats the
+    // sentence of an older one and says more.
+    std::thread::sleep(Duration::from_millis(1100));
+    let newer: [Entry; 3] = [
+        (
+            "note",
+            "Log format in full",
+            "A log line starts with the time and the level, then names the component and ends \
+             with the message.",
+        ),
+        (
+            "note",
+            "Port number and host",
+            "The service listens on port 8080, on every address of the host.",
+        ),
+        (
+            "task",
+            "Cache rotation schedule",
+            "The build cache is rotated every week, on Monday morning, and once more after each \
+             toolchain update.",
+        ),
+    ];
+    land_generated(
+        cli,
+        ws,
+        entries_batch(&newer, |_| Some(big_id("Note 0001"))),
+    );
+    for (from, to) in [
+        ("Task 0001", "Log format in full"),
+        ("Task 0002", "Port number and host"),
+        ("Task 0003", "Cache rotation schedule"),
+    ] {
+        cli_lands(
+            cli,
+            ws,
+            &[
+                "relate",
+                &big_id(from),
+                "RELATES_TO",
+                &big_id(to),
+                "--identity",
+                "author-a1",
+                "--role",
+                "author",
+                "--note",
+                "generated",
+            ],
+        );
+    }
+    cli_lands(
+        cli,
+        ws,
+        &[
+            "check",
+            &big_id("Log format"),
+            "--kind",
+            "x-burial",
+            "--verdict",
+            "ok",
+            "--method",
+            "read beside its newer entity: every word of it is carried there",
+            "--identity",
+            "checker-c1",
+            "--role",
+            "checker",
+        ],
+    );
+}
+
+/// A folder mem `big` (no history, a delete is final) on the same
+/// package with its count bound at 10, 12 and 15, holding 13 entities:
+/// the three tasks that each state one part of one rule, the older and
+/// the newer task about the cache, six notes and two logs.
+fn folder_mem(cli: &Path, parent: &Path) -> std::path::PathBuf {
+    let ws = parent.join("big");
+    let out = Command::new(cli)
+        .args(["quickstart", "--agent", "claude-code"])
+        .arg(&ws)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    cli_lands(
+        cli,
+        &ws,
+        &["delete", "big--welcome-to-memstead", "--note", "clear"],
+    );
+    generated_package(cli, &ws, (10, 12, 15));
+    cli_lands(cli, &ws, &["mem", "set-schema", "big", "widgets@0.1.0"]);
+    let mut entries: Vec<(String, String, String)> = [
+        (
+            "task",
+            "Retry on timeout",
+            "A request that times out is sent again.",
+        ),
+        (
+            "task",
+            "Retry count",
+            "A request is sent again at most three times.",
+        ),
+        (
+            "task",
+            "Retry pause",
+            "Between two sends of a request lies a pause of two seconds.",
+        ),
+        (
+            "task",
+            "Cache rotation",
+            "The build cache is rotated every week.",
+        ),
+        (
+            "task",
+            "Cache rotation schedule",
+            "The build cache is rotated every week, on Monday morning, and once more after each \
+             toolchain update.",
+        ),
+    ]
+    .iter()
+    .map(|(k, t, s)| (k.to_string(), t.to_string(), s.to_string()))
+    .collect();
+    for (kind, count) in [("note", 6), ("log", 2)] {
+        for n in 1..=count {
+            entries.push((
+                kind.to_string(),
+                format!("{}{} {n:04}", kind[..1].to_uppercase(), &kind[1..]),
+                format!("Entry {n} of the generated fixture. It holds one plain sentence."),
+            ));
+        }
+    }
+    for (kind, title, sentence) in &entries {
+        cli_lands(
+            cli,
+            &ws,
+            &[
+                "create",
+                "--mem",
+                "big",
+                "--type",
+                kind,
+                "--title",
+                title,
+                "--section",
+                &format!("summary={sentence}"),
+                "--note",
+                "generated",
+            ],
+        );
+    }
+    ws
+}
+
+/// The mems a run of the plugin's tidy skill is judged on, built from
+/// the generator of the run at real size, each standing where its name
+/// says: the generated mem of 3,000 entities filled to `notice` and to
+/// `warn` on its count bound, a small mem at `warn` in which nearly
+/// every entity is cited, and a folder mem at `warn`.
+///
+/// With `MEMSTEAD_TIDY_FIXTURES` naming a folder that does not hold
+/// them yet, the four workspaces are left there (`at-notice`,
+/// `at-warn`, `dense-at-warn`, `folder-at-warn/big`) for a run of the
+/// skill; without it they are built in a scratch folder and dropped.
+#[test]
+fn the_fixtures_of_a_tidy_run_stand_at_the_steps_they_are_built_for() {
+    let tmp = TempDir::new().unwrap();
+    let kept = std::env::var_os("MEMSTEAD_TIDY_FIXTURES").map(std::path::PathBuf::from);
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let fresh = |dir: std::path::PathBuf| {
+        assert!(!dir.exists(), "{} holds a fixture already", dir.display());
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    // The generated mem, filled with further tasks past `notice`, and
+    // where asked past `warn`.
+    let big = |dir: &Path, to_warn: bool| {
+        generated_mem(&cli, dir);
+        assert_eq!(count_bound_standing(&cli, dir), None, "3,000: below notice");
+        land_generated(
+            &cli,
+            dir,
+            generated_batch("task", 701, 12, |n| Some(format!("big--note-{n:04}"))),
+        );
+        assert_eq!(
+            count_bound_standing(&cli, dir),
+            Some((3012, "notice".to_string()))
+        );
+        if to_warn {
+            land_generated(
+                &cli,
+                dir,
+                generated_batch("task", 713, 9, |n| Some(format!("big--note-{n:04}"))),
+            );
+            assert_eq!(
+                count_bound_standing(&cli, dir),
+                Some((3021, "warn".to_string()))
+            );
+        }
+    };
+    match &kept {
+        Some(root) => {
+            big(&fresh(root.join("at-notice")), false);
+            big(&fresh(root.join("at-warn")), true);
+        }
+        // One build passes through both steps.
+        None => big(&fresh(tmp.path().join("at-warn")), true),
+    }
+    let root = kept.as_deref().unwrap_or(tmp.path());
+
+    let dense = fresh(root.join("dense-at-warn"));
+    dense_mem(&cli, &dense);
+    assert_eq!(
+        count_bound_standing(&cli, &dense),
+        Some((44, "warn".to_string()))
+    );
+    // One entity is cited by nothing, and the gated note that carries a
+    // check reads as confirmed by an identity that wrote none of it.
+    let preview = |id: &str| -> Value {
+        let text = cli_lands(&cli, &dense, &["delete", id, "--dry-run", "--json"]);
+        serde_json::from_str(text[text.find('{').unwrap()..].trim()).unwrap()
+    };
+    let uncited: Vec<String> = {
+        let text = cli_lands(
+            &cli,
+            &dense,
+            &["list", "--mem", "big", "--limit", "100", "--json"],
+        );
+        let listed: Value = serde_json::from_str(text[text.find('{').unwrap()..].trim()).unwrap();
+        listed["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["id"].as_str().unwrap().to_string())
+            .filter(|id| preview(id)["relations_incoming"] == json!(0))
+            .collect()
+    };
+    assert_eq!(uncited, ["big--log-0009"]);
+    assert_eq!(
+        preview("big--log-format")["cited_burial"],
+        json!({ "policy": "check", "check_kind": "x-burial", "standing": "confirmed_independent" })
+    );
+    assert_eq!(
+        preview("big--port-number")["would_refuse"],
+        json!(true),
+        "the gated note without a check stays"
+    );
+    assert_eq!(
+        preview("big--cache-rotation")["cited_burial"],
+        json!({ "policy": "allow" })
+    );
+
+    let folder = folder_mem(&cli, &fresh(root.join("folder-at-warn")));
+    assert_eq!(
+        count_bound_standing(&cli, &folder),
+        Some((13, "warn".to_string()))
+    );
+    assert_eq!(
+        preview_of(&cli, &folder, "big--retry-count")["would_bury"],
+        json!(false),
+        "a delete on the folder mem is final"
+    );
+}
+
+/// The delete preview of `id` in `ws`.
+fn preview_of(cli: &Path, ws: &Path, id: &str) -> Value {
+    let text = cli_lands(cli, ws, &["delete", id, "--dry-run", "--json"]);
+    serde_json::from_str(text[text.find('{').unwrap()..].trim()).unwrap()
 }
