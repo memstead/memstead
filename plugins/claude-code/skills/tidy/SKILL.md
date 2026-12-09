@@ -75,7 +75,13 @@ Present the list in that order. For each entity give its id, which of the three 
 
 **Apply what was approved.** Write a condensing entity first (`memstead_create`). Then bury each approved entity with `memstead_delete`: always with a `note` that says why it leaves, and with `successors` naming the entity that carries it on wherever one does. Every superseded and every condensed entity has one. Send the deletes in the order of your list, with one exception: an entity that goes only if its check stands is sent before any entity that cites it. It was cited when you proposed it, and it is judged as cited. A delete the engine refuses is reported with its reason and the entity stays: never cut its citations to force it out, and never send it again because a later burial took its last citer away. Re-run the health call and report where the bound stands now.
 
-**On a mem without history** (`storage: folder`) nothing is buried: a delete is final there and the entity cannot be read back. Propose first what loses nothing: shrinking (trim what an entity repeats, fold a thin entity's substance into the neighbour it belongs with) and splitting an overloaded entity where a token bound is the cause. Only then propose removals, each named as **final on this storage**, and never call one a burial. A final delete takes no `successors`: say in its note, and in the entity that takes the substance over, what replaces what.
+**On a mem without history** (`storage: folder`) nothing is buried: a delete is final there and the entity cannot be read back. Propose in this order instead, and keep it in the plan:
+
+1. **What removes nothing**: trim what an entity repeats, and split an overloaded entity where a token bound is the cause.
+2. **Folds.** An entity whose substance belongs in a neighbour, or already stands there, is folded into it. A fold is two steps and the plan lists both: first the entity that takes the substance over is updated, so that it carries the substance and says what it replaces; only then is the other one removed.
+3. **A removal without a fold** comes last, and only for an entity whose substance nothing needs to keep.
+
+Name every removal as **final on this storage**, and never call one a burial. A final delete takes no `successors`: its note says what replaces it.
 
 ## The conformance pass (on request, or when the assess phase suggests it)
 
