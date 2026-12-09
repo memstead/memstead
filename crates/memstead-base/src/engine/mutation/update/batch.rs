@@ -475,22 +475,28 @@ impl Engine {
         self.invalidate_communities();
         self.invalidate_search_indexes();
 
-        let mut written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        let written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        let mut far_ends: Vec<EntityId> = Vec::new();
         for (p, before) in prepared.iter().zip(&edges_before) {
             let after = edges_of(self, &p.id);
-            written.extend(
-                before
-                    .iter()
-                    .filter(|edge| !after.contains(edge))
-                    .chain(after.iter().filter(|edge| !before.contains(edge)))
-                    .map(|(_, other)| other.clone())
-                    .filter(|other| other.mem() == p.id.mem()),
-            );
+            for (_, other) in before
+                .iter()
+                .filter(|edge| !after.contains(edge))
+                .chain(after.iter().filter(|edge| !before.contains(edge)))
+            {
+                if other.mem() == p.id.mem()
+                    && !written.contains(other)
+                    && !far_ends.contains(other)
+                {
+                    far_ends.push(other.clone());
+                }
+            }
         }
         batch_warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
             &written,
+            &far_ends,
         ));
 
         // Single-mem batches name their one commit; multi-mem names

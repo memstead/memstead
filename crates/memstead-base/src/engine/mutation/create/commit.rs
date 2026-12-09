@@ -148,19 +148,14 @@ impl Engine {
         ));
         // How full the mem stands after this write, where its schema
         // declares bounds: the writer learns it before it writes again.
-        // An edge the write adds touches both its ends.
-        let mut touched = vec![id.clone()];
-        touched.extend(
-            self.store
-                .outgoing(&id)
-                .iter()
-                .map(|e| e.target.clone())
-                .filter(|target| target.mem() == id.mem()),
-        );
+        // An edge the write adds touches both its ends, and so does an
+        // edge that counts from now on because its target came to be.
+        let ends = crate::ops::bounds::ends_of_a_new_entity(&self.store, &id);
         warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
-            &touched,
+            &ends[..1],
+            &ends[1..],
         ));
 
         // `require_notes` provenance nudge — single engine-level

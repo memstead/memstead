@@ -442,43 +442,76 @@ pub fn standing_bounds(store: &Store, schema: &Schema, mem: &str) -> Vec<BoundRe
     out
 }
 
+/// What the arrival of an entity touches: the entity, and the other end
+/// of every edge it now has, outgoing and incoming, where that end lies
+/// in its own mem. An entity that comes to stand at an id others already
+/// point at (a stub made real, a buried entity restored) makes their
+/// edges count, so their bounds are touched as its own are.
+pub fn ends_of_a_new_entity(store: &Store, id: &EntityId) -> Vec<EntityId> {
+    let mut out = vec![id.clone()];
+    let here = |other: &EntityId| other.mem() == id.mem() && other != id;
+    for other in store
+        .outgoing(id)
+        .iter()
+        .map(|e| &e.target)
+        .chain(store.incoming(id).iter().map(|e| &e.from))
+    {
+        if here(other) && !out.contains(other) {
+            out.push(other.clone());
+        }
+    }
+    out
+}
+
 /// Whether a schema declares any bound at all. A schema that declares
 /// none changes nothing on any surface.
 pub fn declares_any(schema: &Schema) -> bool {
     !schema.manifest.bounds.is_empty() || schema.types.values().any(|t| !t.bounds.is_empty())
 }
 
-/// The bounds a write touched that stand at notice or above afterwards:
-/// the set bounds of each mem written into (of the mem, and of the
-/// types of the entities written), and the own bounds of each entity
-/// written. One `BOUND_APPROACHING` warning each.
+/// The bounds a write touched that stand at notice or above afterwards,
+/// one `BOUND_APPROACHING` warning each. `written` are the entities the
+/// write wrote: for each, the bounds over its mem and over its type, and
+/// its own. `far_ends` are the entities at the other end of an edge the
+/// write added, removed or made count: their own bounds only, since
+/// nothing of theirs but an edge count can have moved.
 pub fn approaching_warnings(
     store: &Store,
     schemas: &std::collections::HashMap<String, std::sync::Arc<Schema>>,
     written: &[EntityId],
+    far_ends: &[EntityId],
 ) -> Vec<crate::ops::WarningHint> {
-    let mut readings: Vec<BoundReading> = Vec::new();
+    let mut own: Vec<BoundReading> = Vec::new();
     let mut mems: Vec<(String, Vec<String>)> = Vec::new();
-    for id in written {
+    let declaring = |entity: &Entity| {
+        schemas
+            .get(entity.mem.as_str())
+            .filter(|schema| declares_any(schema))
+            .cloned()
+    };
+    for (id, wrote) in written
+        .iter()
+        .map(|id| (id, true))
+        .chain(far_ends.iter().map(|id| (id, false)))
+    {
         let Some(entity) = store.get(id).filter(|e| !e.stub) else {
             continue;
         };
-        let Some(schema) = schemas.get(entity.mem.as_str()) else {
+        let Some(schema) = declaring(entity) else {
             continue;
         };
-        if !declares_any(schema) {
-            continue;
-        }
-        match mems.iter_mut().find(|(m, _)| *m == entity.mem) {
-            Some((_, types)) => {
-                if !types.contains(&entity.entity_type) {
-                    types.push(entity.entity_type.clone());
+        if wrote {
+            match mems.iter_mut().find(|(m, _)| *m == entity.mem) {
+                Some((_, types)) => {
+                    if !types.contains(&entity.entity_type) {
+                        types.push(entity.entity_type.clone());
+                    }
                 }
+                None => mems.push((entity.mem.clone(), vec![entity.entity_type.clone()])),
             }
-            None => mems.push((entity.mem.clone(), vec![entity.entity_type.clone()])),
         }
         if let Some(td) = schema.types.get(entity.entity_type.as_str()) {
-            readings.extend(
+            own.extend(
                 entity_bounds(store, td, entity)
                     .into_iter()
                     .filter(|r| r.step.is_some()),
@@ -498,7 +531,7 @@ pub fn approaching_warnings(
         }));
     }
     set.into_iter()
-        .chain(readings)
+        .chain(own)
         .fold(Vec::<BoundReading>::new(), |mut seen, r| {
             if !seen.contains(&r) {
                 seen.push(r);

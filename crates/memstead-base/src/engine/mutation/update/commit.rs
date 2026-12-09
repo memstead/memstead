@@ -153,23 +153,22 @@ impl Engine {
             .iter()
             .map(|e| (e.rel_type.clone(), e.target.clone()))
             .collect();
-        let mut touched = vec![prepared.id.clone()];
-        touched.extend(
-            edges_before
-                .iter()
-                .filter(|edge| !edges_after.contains(edge))
-                .chain(
-                    edges_after
-                        .iter()
-                        .filter(|edge| !edges_before.contains(edge)),
-                )
-                .map(|(_, other)| other.clone())
-                .filter(|other| other.mem() == prepared.id.mem()),
-        );
+        let far_ends: Vec<EntityId> = edges_before
+            .iter()
+            .filter(|edge| !edges_after.contains(edge))
+            .chain(
+                edges_after
+                    .iter()
+                    .filter(|edge| !edges_before.contains(edge)),
+            )
+            .map(|(_, other)| other.clone())
+            .filter(|other| other.mem() == prepared.id.mem() && *other != prepared.id)
+            .collect();
         warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
-            &touched,
+            std::slice::from_ref(&prepared.id),
+            &far_ends,
         ));
         if let Some(w) = self.note_missing_warning("update_entity", note) {
             warnings.push(w);

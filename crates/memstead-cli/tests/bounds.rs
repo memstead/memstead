@@ -933,3 +933,72 @@ fn a_write_reports_on_the_mem_it_went_into_and_on_no_other_mount() {
         "the write speaks of `twin` alone: {reply}"
     );
 }
+
+/// The arrival of an entity touches every end of its edges: the target
+/// of a body link in a batch, and the entity that already pointed at an
+/// id which only now comes to hold a live entity.
+#[test]
+fn a_new_entity_touches_every_end_of_its_edges() {
+    let root = TempDir::new().unwrap();
+    let ws = scaffold(root.path());
+    append(
+        &ws.join("widgets/types/note.yaml"),
+        "bounds:
+  - kind: edge_count
+    relationships: [REFERENCES]
+    direction: in
+    thresholds:
+      - { at_least: 1, level: notice }
+  - kind: edge_count
+    relationships: [RELATES_TO]
+    direction: out
+    thresholds:
+      - { at_least: 1, level: notice }
+",
+    );
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    let about = |reply: &Value, entity: &str, relationship: &str| -> bool {
+        reply["warnings"].as_array().into_iter().flatten().any(|w| {
+            w["code"] == "BOUND_APPROACHING"
+                && w["details"]["kind"] == "edge_count"
+                && w["details"]["scope"]["entity"] == entity
+                && w["details"]["scope"]["relationships"][0] == relationship
+        })
+    };
+    assert!(approaching(&create(&ws, "A")).is_empty());
+
+    // A batch-created entity cites A by a body link.
+    let creates = ws.join("creates.json");
+    fs::write(
+        &creates,
+        r#"{"creates":[{"mem":"kept","title":"B","entity_type":"note","sections":{"summary":"See [[kept--a]] here."},"note":"seed"}]}"#,
+    )
+    .unwrap();
+    let reply = json(&ws, &["batch-create", "--from", creates.to_str().unwrap()]);
+    assert!(
+        about(&reply, "kept--a", "REFERENCES"),
+        "A's incoming links: {reply}"
+    );
+
+    // A points at an id that holds nothing yet: the edge counts for no
+    // bound, and the relate says nothing of it.
+    let reply = json(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--later",
+            "--note",
+            "cite",
+        ],
+    );
+    assert!(!about(&reply, "kept--a", "RELATES_TO"), "{reply}");
+    // The create that makes the id a live entity makes A's edge count.
+    let reply = create(&ws, "Later");
+    assert!(
+        about(&reply, "kept--a", "RELATES_TO"),
+        "A's outgoing edges: {reply}"
+    );
+}

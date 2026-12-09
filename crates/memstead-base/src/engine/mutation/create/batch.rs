@@ -466,22 +466,23 @@ impl Engine {
         self.invalidate_communities();
         self.invalidate_search_indexes();
 
-        // Each new entity, and the other end of each edge it carries.
-        let written: Vec<EntityId> = prepared
-            .iter()
-            .flat_map(|p| {
-                std::iter::once(p.id.clone()).chain(
-                    p.relation_targets
-                        .iter()
-                        .filter(|target| target.mem() == p.id.mem())
-                        .cloned(),
-                )
-            })
-            .collect();
+        // Each new entity, and the other end of each edge it has once
+        // the store holds the batch: declared, from a body link, or
+        // pointing at it from before.
+        let written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        let mut far_ends: Vec<EntityId> = Vec::new();
+        for id in &written {
+            for end in crate::ops::bounds::ends_of_a_new_entity(&self.store, id) {
+                if !written.contains(&end) && !far_ends.contains(&end) {
+                    far_ends.push(end);
+                }
+            }
+        }
         batch_warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
             &written,
+            &far_ends,
         ));
 
         let write_id = mount_commits

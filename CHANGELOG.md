@@ -30,8 +30,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     after every such write, not only when a step is crossed, and
     nothing is refused on it. A write touches the bounds of the mem and
     of the types it wrote entities of, the own bounds of each entity
-    written, and those of the entity at the other end of each edge it
-    added or removed, where that end lies in the same mem.
+    written, and the own bounds of the entity at the other end of each
+    edge it added, removed or made count (an edge to an id that only
+    now holds a live entity), where that end lies in the same mem.
   - One unit. A bound's token figure for an entity is the figure a read
     of it states in the `_tokens` line of its text; a section's figure
     is that of a read narrowed to the section. Only live entities

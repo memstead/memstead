@@ -533,14 +533,15 @@ impl Engine {
         // in the mem the write went into: an edge into another mem is
         // no edge of any bound, and that mem's view is not this write's
         // to report on.
-        let mut touched = vec![from.clone()];
-        if to.mem() == from.mem() {
-            touched.push(to.clone());
-        }
+        let far_end: Vec<EntityId> = (to.mem() == from.mem() && to != from)
+            .then(|| to.clone())
+            .into_iter()
+            .collect();
         warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
-            &touched,
+            std::slice::from_ref(&from),
+            &far_end,
         ));
 
         // `require_notes` provenance nudge — single engine-level
@@ -1022,17 +1023,23 @@ impl Engine {
         self.invalidate_communities();
         self.invalidate_search_indexes();
 
-        let written: Vec<EntityId> = prepared
-            .iter()
-            .flat_map(|p| {
-                std::iter::once(p.from.clone())
-                    .chain((p.to.mem() == p.from.mem()).then(|| p.to.clone()))
-            })
-            .collect();
+        let mut written: Vec<EntityId> = Vec::new();
+        let mut far_ends: Vec<EntityId> = Vec::new();
+        for p in &prepared {
+            if !written.contains(&p.from) {
+                written.push(p.from.clone());
+            }
+        }
+        for p in &prepared {
+            if p.to.mem() == p.from.mem() && !written.contains(&p.to) && !far_ends.contains(&p.to) {
+                far_ends.push(p.to.clone());
+            }
+        }
         batch_warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
             &written,
+            &far_ends,
         ));
 
         let write_id = mount_commits
