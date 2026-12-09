@@ -205,9 +205,14 @@ impl Engine {
                 .map(|bytes| CheckLedger::parse_lines(&bytes))
                 .unwrap_or_default(),
         };
-        // Rows an earlier engine kept under the mount's name stay the
-        // mem's rows: they are read beside the branch's own.
-        rows.extend(self.rows_under_the_mount_name(gitdir, mem));
+        // Rows an earlier engine kept under a mount's name stay the
+        // mem's rows: they are read beside the branch's own, whichever
+        // of the names this workspace mounts the branch under they were
+        // recorded through. A check made through one mount of a branch
+        // is a check of the entity for every mount of it.
+        for name in self.mount_names_of_the_branch(mem) {
+            rows.extend(self.rows_under_the_mount_name(gitdir, &name));
+        }
         // Every row of a mem's own checks ref speaks of an entity of that
         // mem, whatever name the mem had when the row was recorded: the
         // ref moves with a mem rename and keeps the rows as they were
@@ -282,13 +287,51 @@ impl Engine {
             .unwrap_or_default()
     }
 
+    /// Every name this workspace mounts `mem`'s branch under, `mem`
+    /// itself first: one branch may be mounted more than once. Only
+    /// `mem` for a mem that is no git-branch mem or is not mounted.
+    pub(crate) fn mount_names_of_the_branch(&self, mem: &str) -> Vec<String> {
+        let mut names = vec![mem.to_string()];
+        let Some(MountStorage::GitBranch { gitdir, branch }) = self
+            .mounts
+            .iter()
+            .find(|m| m.mount.mem == mem)
+            .map(|m| &m.mount.storage)
+        else {
+            return names;
+        };
+        for other in &self.mounts {
+            if other.mount.mem != mem
+                && matches!(
+                    &other.mount.storage,
+                    MountStorage::GitBranch { gitdir: g, branch: b } if g == gitdir && b == branch
+                )
+            {
+                names.push(other.mount.mem.clone());
+            }
+        }
+        names
+    }
+
     /// The rows this workspace sees for `mem`: its ledger file beside the
-    /// rows the mem's store holds.
+    /// rows the mem's store holds. Rows the ledger file holds under
+    /// another name this workspace mounts the same branch under are the
+    /// mem's rows too, read under its name.
     pub fn check_ledger_for_mem(&self, mem: &str) -> CheckLedger {
-        let store_rows = self
+        let mut store_rows = self
             .checks_store_gitdir(mem)
             .map(|gitdir| self.store_check_rows(&gitdir, mem).as_ref().clone())
             .unwrap_or_default();
+        if let Some(root) = self.workspace_root() {
+            let file = CheckLedger::for_workspace(root);
+            for other in self.mount_names_of_the_branch(mem).iter().skip(1) {
+                for mut row in file.file_rows_for_mem(other) {
+                    let id = crate::EntityId(std::mem::take(&mut row.entity));
+                    row.entity = crate::EntityId::new(mem, id.path()).0;
+                    store_rows.push(row);
+                }
+            }
+        }
         CheckLedger::composed(self.workspace_root(), store_rows)
     }
 

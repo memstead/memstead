@@ -175,8 +175,10 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     name does not read them.
   - Rows an earlier engine kept under a mount's name, where that name
     differs from the branch's, stay that mem's rows: they are read
-    beside the branch-named ref and united into it when the mem is
-    pushed or renamed. No row is lost, and in a workspace that mounts
+    beside the branch-named ref, through every name the workspace
+    mounts the branch under, and united into it when the mem is
+    pushed or renamed. The same holds for rows the workspace's ledger
+    file keeps under such a name. No row is lost, and in a workspace that mounts
     every mem under its branch's name no ref moves at all.
 - **A running server no longer keeps saying that a link's target is
   missing after the target arrived.** A server reloads one mem at a

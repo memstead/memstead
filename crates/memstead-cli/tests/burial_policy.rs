@@ -1229,6 +1229,147 @@ fn a_check_of_an_entity_committed_by_hand_is_placed_and_unconfirmable() {
     assert!(stderr.contains("`unconfirmable`"), "{stderr}");
 }
 
+/// One branch mounted under two names. An engine before the
+/// branch-named checks ref kept the rows per mount name, so a failed
+/// check made through one mount stands on a ref of its own. It is the
+/// entity's newest check through either mount.
+#[test]
+fn a_check_made_through_another_mount_of_the_branch_is_read_through_each() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "alias",
+            "--branch",
+            "kept",
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    check(&ws, "kept--alpha", "ok", "checker-b");
+    check(&ws, "alias--alpha", "failed", "checker-c");
+
+    // Lay the rows out as the earlier engine left them: the confirming
+    // row on the ref of the mount `kept`, the failed one on a ref named
+    // after the mount `alias`.
+    let repo = ws.join("mem-repo");
+    let both = git_in(&repo, None, &["rev-parse", "refs/memstead/checks/kept"]);
+    let first = git_in(&repo, None, &["rev-parse", "refs/memstead/checks/kept~1"]);
+    let file = git_in(&repo, None, &["ls-tree", "--name-only", &both]);
+    let rows = git_in(&repo, None, &["show", &format!("{both}:{file}")]);
+    let failed: Vec<&str> = rows
+        .lines()
+        .filter(|line| line.contains("checker-c"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{rows}");
+    let line = root.path().join("row");
+    fs::write(&line, format!("{}\n", failed[0])).unwrap();
+    let blob = git_in(&repo, None, &["hash-object", "-w", line.to_str().unwrap()]);
+    let index = root.path().join("index");
+    git_in(
+        &repo,
+        Some(&index),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},{file}"),
+        ],
+    );
+    let tree = git_in(&repo, Some(&index), &["write-tree"]);
+    let commit = git_in(
+        &repo,
+        None,
+        &[
+            "-c",
+            "user.name=earlier",
+            "-c",
+            "user.email=earlier@example.invalid",
+            "commit-tree",
+            &tree,
+            "-m",
+            "rows under the mount's name",
+        ],
+    );
+    git_in(
+        &repo,
+        None,
+        &["update-ref", "refs/memstead/checks/alias", &commit],
+    );
+    git_in(
+        &repo,
+        None,
+        &["update-ref", "refs/memstead/checks/kept", &first],
+    );
+
+    for id in ["kept--alpha", "alias--alpha"] {
+        let preview = json(&ws, &["delete", id, "--dry-run"]);
+        assert_eq!(
+            preview["cited_burial"]["standing"], "check_failed",
+            "{id}: {preview}"
+        );
+        let stderr = refused(&ws, &["delete", id], "HAS_INCOMING_REFS");
+        assert!(stderr.contains("`check_failed`"), "{id}: {stderr}");
+    }
+}
+
+/// The same for a row the workspace's ledger file holds under the other
+/// mount's name, where an earlier engine left it and the mount takes no
+/// checks, so the row never moves into the store.
+#[test]
+fn a_ledger_file_row_under_another_mount_name_of_the_branch_is_read() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    check(&ws, "kept--alpha", "ok", "checker-b");
+    let repo = ws.join("mem-repo");
+    let tip = git_in(&repo, None, &["rev-parse", "refs/memstead/checks/kept"]);
+    let name = git_in(&repo, None, &["ls-tree", "--name-only", &tip]);
+    let stored = git_in(&repo, None, &["show", &format!("{tip}:{name}")]);
+    let mut row: Value = serde_json::from_str(stored.lines().next().unwrap()).unwrap();
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "alias",
+            "--branch",
+            "kept",
+            "--capability",
+            "read-only",
+            "--operator-mode",
+        ],
+    );
+    // A later failed check, as the file of an earlier engine holds it.
+    row["entity"] = "alias--alpha".into();
+    row["verdict"] = "failed".into();
+    row["identity"] = "checker-c".into();
+    row["ts"] = (row["ts"].as_u64().unwrap() + 5).into();
+    let file = ledger_file(&ws);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("{row}\n")).unwrap();
+
+    let preview = json(&ws, &["delete", "kept--alpha", "--dry-run"]);
+    assert_eq!(
+        preview["cited_burial"]["standing"], "check_failed",
+        "{preview}"
+    );
+    refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [
