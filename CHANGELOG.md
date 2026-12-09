@@ -7,6 +7,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-09
+
 ### Added
 
 - **Health reads the shape of a mem.** `memstead health --include
@@ -8790,7 +8792,8 @@ First tagged release, with pre-built binaries for macOS, Linux, and Windows
   store, the folder and git-branch storage backends, the `memstead` CLI, and the
   `memstead-mcp` MCP server.
 
-[Unreleased]: https://github.com/memstead/memstead/compare/v0.29.1...HEAD
+[Unreleased]: https://github.com/memstead/memstead/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/memstead/memstead/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/memstead/memstead/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/memstead/memstead/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/memstead/memstead/compare/v0.27.1...v0.28.0
