@@ -70,6 +70,7 @@ impl Engine {
         let mut touched_mems: Vec<String> = creates.iter().map(|(a, _)| a.mem.clone()).collect();
         touched_mems.sort();
         touched_mems.dedup();
+        self.refuse_a_batch_over_two_names_of_one_branch(&touched_mems)?;
         // What the roster reconcile and the reloads report (a mem
         // attached since, a sibling's commit, a commit this load
         // completed) rides the receipt like on a single verb.

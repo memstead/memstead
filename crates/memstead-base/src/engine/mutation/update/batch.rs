@@ -98,6 +98,7 @@ impl Engine {
             .collect();
         touched_mems.sort();
         touched_mems.dedup();
+        self.refuse_a_batch_over_two_names_of_one_branch(&touched_mems)?;
         let (_write_lock, drift_warnings) = {
             let items = &updates;
             // Each item's own mem, and the mems its result refers to.

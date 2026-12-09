@@ -130,3 +130,32 @@ pub(crate) fn batch_error_envelope(err: &EngineError) -> BatchError {
         details,
     }
 }
+
+impl crate::engine::Engine {
+    /// Refuse a batch that writes through two names this workspace
+    /// mounts one branch under. A batch commits once per mem, so such a
+    /// batch would commit the one branch twice: the second commit meets
+    /// the first as a foreign write and the batch lands in part. It is
+    /// refused whole before anything is planned; the caller sends it
+    /// through one of the names.
+    pub(in crate::engine) fn refuse_a_batch_over_two_names_of_one_branch(
+        &self,
+        written: &[String],
+    ) -> Result<(), crate::engine::EngineError> {
+        for mem in written.iter().filter(|m| !m.is_empty()) {
+            let names = self.mount_names_of_the_branch(mem);
+            if let Some(other) = written
+                .iter()
+                .find(|other| *other != mem && names.contains(other))
+            {
+                return Err(crate::engine::EngineError::InvalidInput(format!(
+                    "this batch writes through `{mem}` and `{other}`, two names this workspace \
+                     mounts one branch under; a batch commits once per mem and would commit \
+                     that branch twice. Nothing was written: send the batch through one of \
+                     the names"
+                )));
+            }
+        }
+        Ok(())
+    }
+}

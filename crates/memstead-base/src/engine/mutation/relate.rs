@@ -719,6 +719,7 @@ impl Engine {
             .collect();
         source_mems.sort();
         source_mems.dedup();
+        self.refuse_a_batch_over_two_names_of_one_branch(&source_mems)?;
         let (_write_lock, drift_warnings) = {
             let items = &relates;
             let mut locked = touched_mems.clone();

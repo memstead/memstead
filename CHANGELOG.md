@@ -79,6 +79,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     retype is refused where the entity would stand above a bound of the
     target type, and a write through one mount name of a branch is
     judged under every writable name the branch is mounted under.
+  - A batch that writes through two names this workspace mounts one
+    branch under is refused whole with `INVALID_INPUT` before anything
+    is planned, on `batch-create`, `batch-update`, `batch-relate` and
+    the list form of `memstead_relate`. It used to commit the branch
+    once per name: the second commit met the first as a foreign write,
+    the batch landed in part under `RENAME_PARTIAL_FAILURE`, and its
+    rehearsal had promised a clean apply.
     Loading, pulling, fetching, installing and a schema switch never
     refuse on a bound: a mem above a limit loads and reads, every bound
     surface serves it with `limit` and the step `over`, the health axis

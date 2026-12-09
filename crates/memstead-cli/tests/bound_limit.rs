@@ -1931,3 +1931,108 @@ fn the_removal_of_entities_is_named_only_where_one_can_leave_on_a_mem_with_histo
 fn the_removal_of_entities_is_named_only_where_one_can_leave_on_a_folder_mem() {
     the_removal_of_entities_is_named_only_where_one_can_leave(folder_workspace);
 }
+
+/// A batch that writes through two names of one branch is refused
+/// whole before anything is planned: it would commit the branch twice,
+/// land in part, and the part that landed could pass a limit. The same
+/// batch through one name is judged as every batch is.
+#[test]
+fn a_batch_through_two_names_of_one_branch_is_refused_whole() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 60\n",
+        "",
+        "",
+    );
+    let mut x = create_args("note", "X", LONG);
+    x.extend(["--relation", "RELATES_TO:kept--y"]);
+    create(&ws, "note", "Y", SHORT);
+    create(&ws, "note", "Z", SHORT);
+    ok(&ws, &x);
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "twin",
+            "--branch",
+            "kept",
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    let big = &LONG["summary=".len()..];
+    let batches = [
+        (
+            "batch-update",
+            format!(
+                r#"{{"updates":[{{"id":"kept--x","auto_hash":true,"append_sections":{{"details":" {big}"}},"note":"big"}},{{"id":"twin--x","auto_hash":true,"append_sections":{{"details":" More."}},"note":"small"}}]}}"#
+            ),
+        ),
+        (
+            "batch-relate",
+            r#"{"relates":[{"from":"kept--x","rel_type":"RELATES_TO","to":"kept--z","note":"add"},{"from":"twin--x","rel_type":"RELATES_TO","to":"twin--y","remove":true,"note":"cut"}]}"#.to_string(),
+        ),
+        (
+            "batch-create",
+            format!(
+                r#"{{"creates":[{{"mem":"kept","title":"Fresh","entity_type":"note","sections":{{"summary":"{big} {big}"}},"note":"big"}},{{"mem":"twin","title":"Fresh","entity_type":"note","sections":{{"summary":"One line."}},"note":"small"}}]}}"#
+            ),
+        ),
+    ];
+    for (verb, body) in batches {
+        let path = file(&ws, "batch.json", &body);
+        for rehearsal in [true, false] {
+            let before = state(&ws);
+            let mut args = vec![verb, "--from", path.as_str()];
+            if rehearsal {
+                args.push("--dry-run");
+            }
+            let envelope = refusal(&ws, &args);
+            assert_eq!(envelope["code"], "INVALID_INPUT", "{verb}: {envelope}");
+            assert!(
+                envelope["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("two names this workspace mounts one branch under"),
+                "{verb}: {envelope}"
+            );
+            assert_eq!(before, state(&ws), "{verb} lands nothing");
+        }
+    }
+    // Through one name the big entry is refused at the limit, and the
+    // small one alone lands.
+    let big_one = file(
+        &ws,
+        "one.json",
+        &format!(
+            r#"{{"updates":[{{"id":"twin--x","auto_hash":true,"append_sections":{{"details":" {big}"}},"note":"big"}}]}}"#
+        ),
+    );
+    refused_under(
+        &ws,
+        &["batch-update", "--from", &big_one],
+        "entity_tokens",
+        "twin",
+    );
+    let small = file(
+        &ws,
+        "small.json",
+        r#"{"updates":[{"id":"twin--x","auto_hash":true,"append_sections":{"details":" More."},"note":"small"}]}"#,
+    );
+    ok(&ws, &["batch-update", "--from", &small]);
+}
+
+/// A refusal at a limit that names `mem` (or another name of its
+/// branch) in its scope, with nothing landed.
+fn refused_under(ws: &Path, args: &[&str], kind: &str, mem: &str) {
+    let before = state(ws);
+    let envelope = refusal(ws, args);
+    assert_eq!(envelope["code"], "BOUND_EXCEEDED", "{envelope}");
+    assert_eq!(envelope["details"]["kind"], kind, "{envelope}");
+    let named = envelope["details"]["scope"]["mem"].as_str().unwrap();
+    assert!(named == mem || named == "kept", "{envelope}");
+    assert_eq!(before, state(ws), "a refused write lands nothing");
+}

@@ -61,6 +61,17 @@ fn number(value: f64) -> serde_json::Value {
     }
 }
 
+/// A value in a refusal: a share to six places, so that one refused
+/// just above its limit does not read as equal to it (the surfaces
+/// serve a share to four).
+fn finer(value: f64) -> serde_json::Value {
+    if value.fract() == 0.0 && value >= 0.0 {
+        serde_json::json!(value as u64)
+    } else {
+        serde_json::json!((value * 1_000_000.0).round() / 1_000_000.0)
+    }
+}
+
 impl BoundReading {
     /// The step as every surface spells it: `over` for a value above
     /// the declared limit, else the step the value has reached.
@@ -633,9 +644,9 @@ impl Exceeded {
             .unwrap_or(line)
     }
 
-    /// The value as the surfaces spell it.
+    /// The value as a refusal spells it.
     pub fn shown(value: f64) -> String {
-        number(value).to_string()
+        finer(value).to_string()
     }
 
     /// The details of the refusal: kind, scope, limit, the value before
@@ -645,8 +656,8 @@ impl Exceeded {
             "kind": self.reading.kind,
             "scope": self.reading.scope_json(),
             "limit": self.reading.limit.map(number),
-            "value_before": self.before.map(number),
-            "value_after": number(self.reading.value),
+            "value_before": self.before.map(finer),
+            "value_after": finer(self.reading.value),
             "exits": self.exits,
         })
     }

@@ -6161,12 +6161,13 @@ fn route_can_grow(kind: &str, route: &str) -> bool {
     }
 }
 
-/// The routes that exist over MCP as well: the three write tools, the
-/// list form of the relate tool, and the retype tool.
+/// The routes that exist over MCP as well: the three write tools (a
+/// create onto a buried id is a create), the list form of the relate
+/// tool, and the retype tool.
 fn route_is_on_the_wire(route: &str) -> bool {
     matches!(
         route,
-        "create" | "update" | "relate" | "retype" | "batch-relate"
+        "create" | "update" | "relate" | "retype" | "batch-relate" | "create-onto-a-buried-id"
     )
 }
 
@@ -6688,6 +6689,19 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
                 "memstead_create",
                 json!({
                     "mem": "kept", "title": "Fresh", "entity_type": "note",
+                    "sections": { "summary": big },
+                    "relations": [
+                        { "target": "kept--x", "rel_type": "RELATES_TO" },
+                        { "target": "kept--y", "rel_type": "RELATES_TO" },
+                    ],
+                    "note": "seed",
+                }),
+            );
+            wire(
+                "create-onto-a-buried-id",
+                "memstead_create",
+                json!({
+                    "mem": "kept", "title": "Gone", "entity_type": "note",
                     "sections": { "summary": big },
                     "relations": [
                         { "target": "kept--x", "rel_type": "RELATES_TO" },
