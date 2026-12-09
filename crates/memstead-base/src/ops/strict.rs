@@ -46,6 +46,7 @@ pub const STRICT_INCLUDES: &[&str] = &[
     "missing_required_outgoing",
     "constraints",
     "signals",
+    "bounds",
 ];
 
 /// The code of a standing acknowledgement whose finding stopped occurring.
@@ -64,6 +65,7 @@ pub const HEALTH_CONDITIONS: &[&str] = &[
     "CONSTRAINT_UNSATISFIED",
     "SECTION_FORMAT_VIOLATION",
     "SIGNAL_WARN",
+    "BOUND_WARN",
 ];
 
 /// Configuration defects strict refuses on; never acknowledgeable because
@@ -77,6 +79,7 @@ pub const CONFIGURATION_CONDITIONS: &[&str] = &[
     "MEM_QUARANTINED",
     "ANCHORS_SIDECAR_UNREADABLE",
     "SCHEMA_FORMAT_DEFECT",
+    "MEM_BOUND_WARN",
 ];
 
 /// Whether `code` is a health condition an acknowledgement may name.
@@ -400,6 +403,38 @@ pub fn compose_strict_axis(
                     acknowledgement: None,
                 });
             }
+        }
+    }
+    // Declared bounds at `warn`. One an entity carries is that entity's
+    // finding; one over a mem or a type belongs to no entity and stands
+    // as a defect of the mem, one row per mem with every such bound.
+    if let Some(bounds) = report
+        .get("bounds")
+        .and_then(|b| b.get("bounds"))
+        .and_then(|b| b.as_array())
+    {
+        let mut over_a_mem: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+        for bound in bounds.iter().filter(|b| s(b, "step") == "warn") {
+            let scope = bound.get("scope").cloned().unwrap_or_default();
+            let mem = s(&scope, "mem");
+            match scope.get("entity").and_then(|e| e.as_str()) {
+                Some(entity) => findings.push(StrictFinding {
+                    code: "BOUND_WARN".to_string(),
+                    mem,
+                    entity: entity.to_string(),
+                    detail: bound.clone(),
+                    acknowledged: false,
+                    acknowledgement: None,
+                }),
+                None => over_a_mem.entry(mem).or_default().push(bound.clone()),
+            }
+        }
+        for (mem, bounds) in over_a_mem {
+            configuration.push(ConfigurationDefect {
+                code: "MEM_BOUND_WARN".to_string(),
+                mem: Some(mem),
+                detail: serde_json::Value::Array(bounds),
+            });
         }
     }
     if let Some(mems) = report.get("anchors").and_then(|a| a.as_object()) {

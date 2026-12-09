@@ -286,6 +286,7 @@ pub const HEALTH_COVERAGE: AxisCoverage = AxisCoverage {
         ("missing_required_outgoing", INCLUDE_GATED),
         ("constraints", INCLUDE_GATED),
         ("signals", INCLUDE_GATED),
+        ("bounds", INCLUDE_GATED),
         ("integrity", INCLUDE_GATED),
     ],
 };
@@ -319,6 +320,7 @@ pub const OVERVIEW_COVERAGE: AxisCoverage = AxisCoverage {
         ("missing_required_outgoing", OVERVIEW_SCOPE),
         ("constraints", OVERVIEW_SCOPE),
         ("signals", OVERVIEW_SCOPE),
+        ("bounds", OVERVIEW_SCOPE),
         ("labelling", OVERVIEW_SCOPE),
         ("conformance", OVERVIEW_SCOPE),
         ("integrity", OVERVIEW_SCOPE),
@@ -680,6 +682,7 @@ mod tests {
             "missing_required_outgoing",
             "constraints",
             "signals",
+            "bounds",
             "integrity",
         ];
         for key in HEALTH_INCLUDE_KEYS {
@@ -698,6 +701,7 @@ mod tests {
         assert_eq!(
             not_examined,
             vec![
+                "bounds",
                 "constraints",
                 "integrity",
                 "missing_required_outgoing",
@@ -716,7 +720,7 @@ mod tests {
         assert!(default_line.starts_with("examined=dangling_links,config,mounts;"));
         assert!(
             default_line.contains(
-                "not_examined=projection,missing_required_outgoing,constraints,signals,integrity"
+                "not_examined=projection,missing_required_outgoing,constraints,signals,bounds,integrity"
             ),
             "{default_line}"
         );
@@ -727,10 +731,11 @@ mod tests {
             "missing_required_outgoing",
             "constraints",
             "signals",
+            "bounds",
         ]);
         assert!(
             strict_line.starts_with(
-                "examined=dangling_links,config,mounts,missing_required_outgoing,constraints,signals,integrity;"
+                "examined=dangling_links,config,mounts,missing_required_outgoing,constraints,signals,bounds,integrity;"
             ),
             "{strict_line}"
         );

@@ -343,6 +343,66 @@ impl Engine {
         })
     }
 
+    /// The bounds an entity itself stands at `notice` or above on (its
+    /// tokens, a section's tokens, a section's share, an edge count),
+    /// for an entity read. Empty for a stub and where the type declares
+    /// none.
+    pub fn standing_bounds_of(
+        &self,
+        entity: &crate::entity::Entity,
+    ) -> Vec<crate::ops::bounds::BoundReading> {
+        let Some(td) = self
+            .schemas
+            .get(entity.mem.as_str())
+            .and_then(|s| s.types.get(entity.entity_type.as_str()))
+        else {
+            return Vec::new();
+        };
+        if td.bounds.is_empty() {
+            return Vec::new();
+        }
+        crate::ops::bounds::entity_bounds(&self.store, td, entity)
+            .into_iter()
+            .filter(|r| r.step.is_some())
+            .collect()
+    }
+
+    /// The `bounds` health axis payload: every declared bound that stands
+    /// at `notice` or above, the bounds over a mem or a type first and
+    /// each entity's own after them, with per-step counts. One composer
+    /// for the CLI and the MCP server. Mems whose schema declares no
+    /// bound contribute nothing.
+    pub fn health_bounds_axis(&self, mem_filter: Option<&str>) -> serde_json::Value {
+        use memstead_schema::SignalLevel;
+        let mut mems: Vec<&str> = self
+            .mounts
+            .iter()
+            .map(|m| m.mount.mem.as_str())
+            .filter(|m| mem_filter.is_none_or(|f| f == *m))
+            .collect();
+        mems.sort_unstable();
+        let mut readings = Vec::new();
+        for mem in mems {
+            if let Some(schema) = self.schemas.get(mem)
+                && crate::ops::bounds::declares_any(schema)
+            {
+                readings.extend(crate::ops::bounds::standing_bounds(
+                    &self.store,
+                    schema,
+                    mem,
+                ));
+            }
+        }
+        let count = |level| readings.iter().filter(|r| r.step == Some(level)).count();
+        serde_json::json!({
+            "bounds": readings.iter().map(|r| r.to_json()).collect::<Vec<_>>(),
+            "counts": {
+                "notice": count(SignalLevel::Notice),
+                "warn": count(SignalLevel::Warn),
+            },
+        })
+    }
+
     /// Defective section-format declarations the loaded schemas carry
     /// (lenient boot recorded them; install would have refused).
     pub fn schema_format_defects(&self) -> Vec<crate::ops::health::SchemaFormatDefect> {

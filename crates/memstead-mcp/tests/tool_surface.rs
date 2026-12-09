@@ -1841,6 +1841,8 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             // the below-first-threshold level literal.
             "signals",
             "none",
+            // Declared bounds (include=bounds): the axis key.
+            "bounds",
             // Grounded labelling (include=labelling): the axis key.
             "labelling",
         ],

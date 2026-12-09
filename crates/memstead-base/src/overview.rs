@@ -610,6 +610,18 @@ pub fn compose_overview(
             lite["unbacked"] = u.clone();
             full["unbacked"] = u;
         }
+        // The bounds the schema declares over this mem and over its
+        // types, each with its value, its thresholds and its step: a
+        // writer sees the distance to the next step before it writes.
+        // Absent where the schema declares none.
+        if let Some(schema) = engine.schema_for(name) {
+            let set = crate::ops::bounds::set_bounds(engine.store(), &schema, name);
+            if !set.is_empty() {
+                let rows: Vec<serde_json::Value> = set.iter().map(|r| r.to_json()).collect();
+                lite["bounds"] = rows.clone().into();
+                full["bounds"] = rows.into();
+            }
+        }
         mems_lite.push(lite);
         mems_full.push(full);
     }
@@ -1139,6 +1151,12 @@ pub fn compose_overview(
                 }
             }
             md.push_str(&format!("- **Entities:** {count}\n"));
+            for bound in v["bounds"].as_array().into_iter().flatten() {
+                md.push_str(&format!(
+                    "- **Bound:** {}\n",
+                    crate::ops::bounds::line_of_json(bound)
+                ));
+            }
             if let Some(u) = v.get("unbacked") {
                 md.push_str(&format!(
                     "- **Unbacked:** {} ({}); this mount serves nothing, see `MOUNT_UNBACKED` under Warnings\n",

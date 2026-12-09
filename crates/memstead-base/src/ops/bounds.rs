@@ -190,6 +190,129 @@ impl BoundReading {
     }
 }
 
+/// The text line of a bound from its wire form ([`BoundReading::to_json`]),
+/// for a surface that holds the report and not the reading: the same
+/// words [`BoundReading::line`] writes.
+pub fn line_of_json(bound: &serde_json::Value) -> String {
+    let text = |v: &serde_json::Value, key: &str| -> String {
+        v.get(key)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let scope = bound.get("scope").cloned().unwrap_or_default();
+    let mut about = text(bound, "kind");
+    if let Some(section) = scope.get("section").and_then(|s| s.as_str()) {
+        about.push_str(&format!(" of section {section}"));
+    }
+    if let Some(rels) = scope.get("relationships").and_then(|r| r.as_array()) {
+        let names: Vec<&str> = rels.iter().filter_map(|r| r.as_str()).collect();
+        about.push_str(&format!(
+            " of {} {}",
+            names.join("/"),
+            scope
+                .get("direction")
+                .and_then(|d| d.as_str())
+                .unwrap_or("out")
+        ));
+    }
+    let mem = text(&scope, "mem");
+    let of = match (
+        scope.get("entity").and_then(|e| e.as_str()),
+        scope.get("type").and_then(|t| t.as_str()),
+    ) {
+        (Some(entity), _) => format!("on {entity}"),
+        (None, Some(t)) => format!("of type {t} in {mem}"),
+        (None, None) => format!("of {mem}"),
+    };
+    let mut steps: Vec<String> = bound
+        .get("thresholds")
+        .and_then(|t| t.as_array())
+        .into_iter()
+        .flatten()
+        .map(|t| format!("{} from {}", text(t, "level"), t["at_least"]))
+        .collect();
+    steps.extend(
+        bound
+            .get("lower")
+            .and_then(|t| t.as_array())
+            .into_iter()
+            .flatten()
+            .map(|t| format!("{} down to {}", text(t, "level"), t["at_most"])),
+    );
+    format!(
+        "{about} {of}: {} ({}), step {}",
+        bound["value"],
+        steps.join(", "),
+        text(bound, "step")
+    )
+}
+
+/// One declared bound in words, for a surface that shows a declaration
+/// and no value: `entity_count: notice from 3, warn from 5`.
+pub fn declaration_line(def: &BoundDef) -> String {
+    let mut about = def.kind.clone();
+    if let Some(section) = &def.section {
+        about.push_str(&format!(" of section {section}"));
+    }
+    if !def.relationships.is_empty() {
+        about.push_str(&format!(
+            " of {} {}",
+            def.relationships.join("/"),
+            match def.direction {
+                Some(ReachDirection::In) => "in",
+                _ => "out",
+            }
+        ));
+    }
+    let show = |v: f64| number(v).to_string();
+    let mut steps: Vec<String> = def
+        .thresholds
+        .iter()
+        .map(|t| format!("{} from {}", t.level, show(t.at_least)))
+        .collect();
+    steps.extend(
+        def.lower
+            .iter()
+            .map(|t| format!("{} down to {}", t.level, show(t.at_most))),
+    );
+    let from = def
+        .min_entity_tokens
+        .map(|min| format!(" (read on an entity of {min} tokens or more)"))
+        .unwrap_or_default();
+    format!("{about}: {}{from}", steps.join(", "))
+}
+
+/// The closing lines an entity read's text carries for the entity's own
+/// bounds at `notice` or above; nothing when there are none.
+pub fn notice(readings: &[BoundReading]) -> Option<String> {
+    if readings.is_empty() {
+        return None;
+    }
+    let mut lines = vec!["Bounds at notice or above:".to_string()];
+    lines.extend(readings.iter().map(|r| format!("- {}", r.line())));
+    Some(lines.join("\n"))
+}
+
+/// The same on the structured envelope: `_bounds`, a list of readings in
+/// the one wire form. Absent when there are none, so an entity of a
+/// schema without bounds reads byte-identically.
+pub fn mark_envelope(envelope: &mut serde_json::Value, readings: &[BoundReading]) {
+    if readings.is_empty() {
+        return;
+    }
+    if let Some(map) = envelope.as_object_mut() {
+        map.insert(
+            "_bounds".to_string(),
+            readings
+                .iter()
+                .map(|r| r.to_json())
+                .collect::<Vec<_>>()
+                .into(),
+        );
+    }
+}
+
 /// The live entities of a mem: what its front holds.
 fn live<'a>(store: &'a Store, mem: &'a str) -> impl Iterator<Item = &'a Entity> + 'a {
     store

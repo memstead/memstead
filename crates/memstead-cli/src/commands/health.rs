@@ -75,7 +75,12 @@ pub struct Args {
     /// declared aggregate signals sit above `none`, each with value,
     /// level and contributing entity ids, plus per-level counts;
     /// `warn`-level signals participate in `--strict`, `notice`
-    /// never does), labelling (grounded labels per declaring mem:
+    /// never does), bounds (every declared bound that stands at
+    /// `notice` or above: the bounds over a mem or a type, then each
+    /// entity's own, with kind, scope, value, thresholds and step,
+    /// plus per-step counts; a bound at `warn` participates in
+    /// `--strict`, one at `notice` never does), labelling (grounded
+    /// labels per declaring mem:
     /// accepted/defeated/undecided counts, the defeated and undecided
     /// lists with their attacker evidence, and the excluded cross-mem
     /// attack-edge count; an observation, never a strict violation),
@@ -97,20 +102,22 @@ pub struct Args {
 
     /// The graph's referee. Evaluates the strict set whatever
     /// `--include` says: `integrity`, `anchors`, `stale`,
-    /// `missing_required_outgoing`, `constraints`, `signals` (the
-    /// report names it under `strict.evaluated`). Exit 0 when every
+    /// `missing_required_outgoing`, `constraints`, `signals`, `bounds`
+    /// (the report names it under `strict.evaluated`). Exit 0 when every
     /// entity finding is acknowledged and nothing else is wrong; exit
     /// 1 (`HEALTH_STRICT_VIOLATIONS`, after the report) on any
     /// unacknowledged entity finding — `DANGLING_LINK_TARGET_MISSING`,
     /// `DANGLING_LINK_NOT_RELATED`, `DANGLING_RELATION_TARGET_MISSING`,
     /// `UNRESOLVED_STUB`, `CROSS_MEM_EDGE_UNGRANTED`,
     /// `MISSING_REQUIRED_OUTGOING`, `CONSTRAINT_UNSATISFIED`,
-    /// `SECTION_FORMAT_VIOLATION`, `SIGNAL_WARN` — on any configuration
+    /// `SECTION_FORMAT_VIOLATION`, `SIGNAL_WARN`, `BOUND_WARN` (a
+    /// bound on one entity at `warn`) — on any configuration
     /// defect, never acknowledgeable (`SCHEMA_PIN_MISMATCH`,
     /// `SCHEMA_UNSTAMPED_SOURCE_ROT`, `SCHEMA_AUTHORING_SOURCE_MISSING`
     /// / `_DIVERGED`, `MOUNT_UNBACKED`, `MEM_QUARANTINED` for a mem
     /// that is out of service, `ANCHORS_SIDECAR_UNREADABLE`,
-    /// `SCHEMA_FORMAT_DEFECT`), and on any `STALE_ACKNOWLEDGEMENT`: an
+    /// `SCHEMA_FORMAT_DEFECT`, `MEM_BOUND_WARN` for a bound over a mem
+    /// or a type at `warn`), and on any `STALE_ACKNOWLEDGEMENT`: an
     /// acknowledgement that still stands while its finding no longer
     /// occurs. An acknowledgement is a check record on the finding's
     /// entity (`memstead check <id> --verdict failed --finding
@@ -843,6 +850,21 @@ fn render_markdown(v: &Value, mem: Option<&str>) -> String {
                     strs(&sig["contributors"]).join(", "),
                 ));
             }
+        }
+        lines.push(String::new());
+    }
+
+    if let Some(axis) = v.get("bounds") {
+        lines.push(format!(
+            "## Bounds (notice {}, warn {})",
+            axis["counts"]["notice"].as_u64().unwrap_or(0),
+            axis["counts"]["warn"].as_u64().unwrap_or(0),
+        ));
+        for bound in axis["bounds"].as_array().into_iter().flatten() {
+            lines.push(format!(
+                "- {}",
+                memstead_base::ops::bounds::line_of_json(bound)
+            ));
         }
         lines.push(String::new());
     }

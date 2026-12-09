@@ -148,6 +148,18 @@ impl McpServer {
             md.push('\n');
             md.push_str(&notice);
         }
+        // The entity's own declared bounds at notice or above.
+        let own_bounds = match &buried {
+            Some(_) => Vec::new(),
+            None => engine.standing_bounds_of(&entity),
+        };
+        if let Some(notice) = memstead_base::ops::bounds::notice(&own_bounds) {
+            if !md.ends_with('\n') {
+                md.push('\n');
+            }
+            md.push('\n');
+            md.push_str(&notice);
+        }
 
         let mut extra_fm: Vec<(&str, &str)> = vec![("_hash", &entity.content_hash)];
         if let Some(ref s) = schema_anchor {
@@ -197,6 +209,7 @@ impl McpServer {
             computed_labelling.as_ref(),
         );
         memstead_base::burial::mark_envelope_targets(&mut structured, &buried_targets);
+        memstead_base::ops::bounds::mark_envelope(&mut structured, &own_bounds);
         if let Some(obj) = structured.as_object_mut() {
             // A buried entity says so in one block, present on a buried
             // read and on no other.

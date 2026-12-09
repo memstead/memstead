@@ -1,6 +1,6 @@
 # Graph health
 
-**Verdict coverage:** examined=dangling_links,config,mounts,missing_required_outgoing,constraints,signals,integrity; advisory=orphans,stubs,most_connected,missing_fields,stale,tags,labelling,conformance,anchors,friction,open_questions,vital_signs,stale_derivations,checks,ledger,due; not_examined=projection
+**Verdict coverage:** examined=dangling_links,config,mounts,missing_required_outgoing,constraints,signals,bounds,integrity; advisory=orphans,stubs,most_connected,missing_fields,stale,tags,labelling,conformance,anchors,friction,open_questions,vital_signs,stale_derivations,checks,ledger,due; not_examined=projection
 
 - Entities: 6
 - Orphans: 2
@@ -78,6 +78,8 @@
 - `side`: never_checked 1, checked_ok 0, check_failed 0, check_stale 0; conformance: never_checked 1, checked_ok 0, check_failed 0, check_stale 0; independence: self_checked 0, confirmed_independent 0, unconfirmable 0
 
 ## Signals (notice 0, warn 0)
+
+## Bounds (notice 0, warn 0)
 
 ## Labelling (0 mems)
 

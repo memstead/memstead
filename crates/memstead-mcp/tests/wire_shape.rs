@@ -4415,6 +4415,220 @@ fn full_reads_see_a_target_another_process_buried_in_another_mem() {
     assert_eq!(body["stubs"], json!([]), "{health}");
 }
 
+/// Declared bounds over the wire: the schema reply carries the
+/// declarations at both verbosities, the overview lists the count
+/// bounds with their values, a write that leaves a bound at notice says
+/// so, the entity read shows the entity's own, and the health axis
+/// lists what stands. The same figures the CLI prints.
+#[test]
+fn declared_bounds_read_the_same_over_the_wire() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let run = |args: &[&str]| {
+        let out = Command::new(&cli)
+            .current_dir(ws)
+            .args(args)
+            .arg("--quiet")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "memstead {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["mem-repo", "init", "."]);
+    run(&["workspace", "allow-create", "--schema", "*", "*"]);
+    run(&["schema", "new", "widgets"]);
+    let append = |file: &str, text: &str| {
+        let path = ws.join(file);
+        let mut body = std::fs::read_to_string(&path).unwrap();
+        body.push_str(text);
+        std::fs::write(&path, body).unwrap();
+    };
+    append(
+        "widgets/types/note.yaml",
+        "bounds:
+  - kind: entity_count
+    thresholds:
+      - { at_least: 2, level: notice }
+      - { at_least: 4, level: warn }
+  - kind: entity_tokens
+    thresholds:
+      - { at_least: 30, level: notice }
+  - kind: edge_count
+    relationships: [RELATES_TO]
+    direction: out
+    thresholds:
+      - { at_least: 1, level: notice }
+",
+    );
+    append(
+        "widgets/schema.yaml",
+        "bounds:
+  - kind: entity_count
+    thresholds:
+      - { at_least: 3, level: notice }
+",
+    );
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+
+    let mut server = WireHarness::start(ws);
+    let approaching = |reply: &Value| -> Vec<(String, String, String)> {
+        reply["structuredContent"]["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w["code"] == json!("BOUND_APPROACHING"))
+            .map(|w| {
+                let d = &w["details"];
+                for key in ["kind", "scope", "value", "thresholds", "step"] {
+                    assert!(!d[key].is_null(), "the warning names `{key}`: {w}");
+                }
+                (
+                    d["kind"].as_str().unwrap().to_string(),
+                    d["step"].as_str().unwrap().to_string(),
+                    d["value"].to_string(),
+                )
+            })
+            .collect()
+    };
+    let create = |server: &mut WireHarness, title: &str, summary: &str| -> Value {
+        let reply = server.call_tool(
+            "memstead_create",
+            json!({
+                "mem": "kept",
+                "title": title,
+                "entity_type": "note",
+                "sections": { "summary": summary },
+                "note": "seed",
+            }),
+        );
+        let _ = assert_success_envelope(&reply);
+        reply
+    };
+
+    // The schema reply, lite and full.
+    for verbosity in ["lite", "full"] {
+        let reply = server.call_tool(
+            "memstead_schema",
+            json!({ "name": "widgets@0.1.0", "verbosity": verbosity }),
+        );
+        let body = &reply["structuredContent"];
+        assert_eq!(
+            body["bounds"][0]["kind"],
+            json!("entity_count"),
+            "{verbosity}: the mem's bounds ride the reply: {reply}"
+        );
+        let types = if body["types"].is_null() {
+            &body["types_summary"]
+        } else {
+            &body["types"]
+        };
+        let note = types
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["name"] == json!("note")))
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert_eq!(
+            note["bounds"].as_array().map(Vec::len),
+            Some(3),
+            "{verbosity}: the type's bounds ride the reply: {reply}"
+        );
+    }
+
+    // Writes: silent below the first step, then each says what it left.
+    assert!(approaching(&create(&mut server, "A", "One line.")).is_empty());
+    let second = create(&mut server, "B", "One line.");
+    assert_eq!(
+        approaching(&second),
+        vec![(
+            "entity_count".to_string(),
+            "notice".to_string(),
+            "2".to_string()
+        )],
+        "{second}"
+    );
+    let related = server.call_tool(
+        "memstead_relate",
+        json!({ "relations": [{ "from": "kept--a", "to": "kept--b", "rel_type": "RELATES_TO" }], "note": "cite" }),
+    );
+    assert!(
+        approaching(&related).contains(&(
+            "edge_count".to_string(),
+            "notice".to_string(),
+            "1".to_string()
+        )),
+        "{related}"
+    );
+    let hash = server.call_tool("memstead_entity", json!({ "id": "kept--b" }))["structuredContent"]
+        ["_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let grown = server.call_tool(
+        "memstead_update",
+        json!({
+            "id": "kept--b",
+            "expected_hash": hash,
+            "sections": { "summary": "A line that says a good deal more than the first one did, so that the entity grows past thirty tokens in its body and the bound on its size is reached by it." },
+            "note": "grow",
+        }),
+    );
+    let said = approaching(&grown);
+    let tokens = said
+        .iter()
+        .find(|(kind, _, _)| kind == "entity_tokens")
+        .map(|(_, _, value)| value.clone())
+        .unwrap_or_else(|| panic!("the update says the entity's size: {grown}"));
+
+    // The entity read: the same figure, on both channels, and it is the
+    // figure the CLI's read states.
+    let read = server.call_tool("memstead_entity", json!({ "id": "kept--b" }));
+    let own = read["structuredContent"]["_bounds"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{read}"));
+    assert_eq!(own[0]["kind"], json!("entity_tokens"));
+    assert_eq!(own[0]["value"].to_string(), tokens);
+    let text = read["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains(&format!("_tokens: {tokens}"))
+            && text.contains(&format!("entity_tokens on kept--b: {tokens} ")),
+        "{text}"
+    );
+    assert!(
+        run(&["entity", "kept--b"]).contains(&format!("_tokens: {tokens}")),
+        "the CLI's read states the same figure"
+    );
+
+    // The overview and the health axis, against the CLI's.
+    let overview = server.call_tool("memstead_overview", json!({}));
+    let text = overview["content"][0]["text"].as_str().unwrap_or_default();
+    for line in [
+        "- **Bound:** entity_count of kept: 2 (notice from 3), step none",
+        "- **Bound:** entity_count of type note in kept: 2 (notice from 2, warn from 4), step notice",
+    ] {
+        assert!(text.contains(line), "the overview says `{line}`: {text}");
+        assert!(run(&["overview"]).contains(line), "and so does the CLI's");
+    }
+    let health = server.call_tool("memstead_health", json!({ "include": ["bounds"] }));
+    let axis = &health["structuredContent"]["bounds"];
+    assert_eq!(axis["counts"]["notice"], json!(3), "{health}");
+    let from_cli: Value =
+        serde_json::from_str(&run(&["health", "--include", "bounds", "--json"])).unwrap();
+    assert_eq!(axis, &from_cli["bounds"], "one axis on both surfaces");
+}
+
 /// A running server reads a mem's check rows again when anything they
 /// are read from changed, not only the branch-named ref: an earlier
 /// engine kept rows on a ref named after a mount, and a mount of that

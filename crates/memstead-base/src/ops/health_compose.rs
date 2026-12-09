@@ -635,6 +635,10 @@ pub fn compose_health(
         // MCP server serve.
         obj.insert("signals".into(), engine.health_signals_axis(args.mem));
     }
+    if include.iter().any(|s| s == "bounds") {
+        // Declared bounds at `notice` or above, with per-step counts.
+        obj.insert("bounds".into(), engine.health_bounds_axis(args.mem));
+    }
     if include.iter().any(|s| s == "labelling") {
         // Grounded labelling per declaring mem — counts per label,
         // defeated/undecided lists with their attacker evidence, and

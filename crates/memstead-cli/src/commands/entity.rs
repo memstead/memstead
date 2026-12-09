@@ -117,6 +117,7 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         record_error,
         buried,
         buried_targets,
+        own_bounds,
     ) = match engine_handle {
         CliEngine::MemRepo(mut engine) => {
             // The read marks the targets that are buried, and that is a
@@ -154,6 +155,18 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 md.push('\n');
                 md.push_str(&notice);
             }
+            // The entity's own declared bounds at notice or above.
+            let own_bounds = match &buried {
+                Some(_) => Vec::new(),
+                None => engine.standing_bounds_of(&entity),
+            };
+            if let Some(notice) = memstead_base::ops::bounds::notice(&own_bounds) {
+                if !md.ends_with('\n') {
+                    md.push('\n');
+                }
+                md.push('\n');
+                md.push_str(&notice);
+            }
             let outgoing = engine.store().outgoing(&id).to_vec();
             let incoming = args
                 .include_relations
@@ -177,6 +190,7 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 record_err,
                 buried,
                 buried_targets,
+                own_bounds,
             )
         }
         CliEngine::Filesystem(mut engine) => {
@@ -215,6 +229,18 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 md.push('\n');
                 md.push_str(&notice);
             }
+            // The entity's own declared bounds at notice or above.
+            let own_bounds = match &buried {
+                Some(_) => Vec::new(),
+                None => engine.standing_bounds_of(&entity),
+            };
+            if let Some(notice) = memstead_base::ops::bounds::notice(&own_bounds) {
+                if !md.ends_with('\n') {
+                    md.push('\n');
+                }
+                md.push('\n');
+                md.push_str(&notice);
+            }
             let outgoing = engine.store().outgoing(&id).to_vec();
             let incoming = args
                 .include_relations
@@ -238,6 +264,7 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 record_err,
                 buried,
                 buried_targets,
+                own_bounds,
             )
         }
     };
@@ -294,6 +321,7 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
             obj.insert("_buried".into(), buried.to_json());
         }
         memstead_base::burial::mark_envelope_targets(&mut envelope, &buried_targets);
+        memstead_base::ops::bounds::mark_envelope(&mut envelope, &own_bounds);
         if let (Some(why), Some(obj)) = (&sidecar_error, envelope.as_object_mut()) {
             obj.insert(
                 "anchors_sidecar_error".into(),

@@ -1540,6 +1540,14 @@ pub fn render_type_info_markdown_in(
             ));
         }
     }
+    // The bounds the type declares; said only where it declares any.
+    if !schema.bounds.is_empty() {
+        lines.push(String::new());
+        lines.push("Bounds:".to_string());
+        for def in &schema.bounds {
+            lines.push(format!("- {}", crate::ops::bounds::declaration_line(def)));
+        }
+    }
     lines.push(String::new());
 
     // Metadata fields
@@ -2285,6 +2293,14 @@ pub fn build_schema_payload_scoped(
                 obj["burial"] =
                     serde_json::to_value(policy).expect("burial declarations serialize");
             }
+            // Declared bounds: how many entities of the type there may
+            // be and how large they may grow. A writer plans against
+            // them; echoed in their YAML shape and emitted only when
+            // declared, so a schema without any keeps its payload bytes.
+            if !td.bounds.is_empty() {
+                obj["bounds"] =
+                    serde_json::to_value(&td.bounds).expect("bound declarations serialize");
+            }
             // The type's canonical exemplar —
             // engine-validated at install/seal, so what it teaches is
             // exactly what the validator accepts. Rides FULL mode only
@@ -2432,6 +2448,16 @@ pub fn build_schema_payload_scoped(
         obj.insert(
             "alias_target_rel_type".into(),
             serde_json::Value::String(target.clone()),
+        );
+    }
+
+    // The bounds declared for the whole mem, in both modes for the
+    // reason the types' ride both: a writer plans against them. Absent
+    // where the schema declares none.
+    if !manifest.bounds.is_empty() {
+        obj.insert(
+            "bounds".into(),
+            serde_json::to_value(&manifest.bounds).expect("bound declarations serialize"),
         );
     }
 
@@ -2728,6 +2754,11 @@ fn lite_types_projection(types_full: &[serde_json::Value]) -> Vec<serde_json::Va
             // delete of a cited entity refuses.
             if let Some(burial) = t.get("burial") {
                 o["burial"] = burial.clone();
+            }
+            // The declared bounds ride whole as well: a writer sizes
+            // its write against them.
+            if let Some(bounds) = t.get("bounds") {
+                o["bounds"] = bounds.clone();
             }
             // Reachability obligations ride whole — a health condition
             // the skeleton must not hide; key present only when the

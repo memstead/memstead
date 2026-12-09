@@ -58,16 +58,16 @@ const TYPE_BOUNDS: &str = "bounds:
       - { at_least: 5, level: warn }
   - kind: total_tokens
     thresholds:
-      - { at_least: 100, level: notice }
+      - { at_least: 50, level: notice }
       - { at_least: 200, level: warn }
   - kind: entity_tokens
     thresholds:
-      - { at_least: 60, level: notice }
+      - { at_least: 30, level: notice }
       - { at_least: 120, level: warn }
   - kind: section_tokens
     section: summary
     thresholds:
-      - { at_least: 40, level: notice }
+      - { at_least: 20, level: notice }
       - { at_least: 80, level: warn }
   - kind: section_share
     section: summary
@@ -94,7 +94,7 @@ const MEM_BOUNDS: &str = "bounds:
       - { at_least: 8, level: warn }
   - kind: total_tokens
     thresholds:
-      - { at_least: 150, level: notice }
+      - { at_least: 60, level: notice }
 ";
 
 #[test]
@@ -424,4 +424,299 @@ fn a_schema_without_bounds_announces_nothing() {
         ],
     );
     assert!(approaching(&reply).is_empty(), "{reply}");
+}
+
+/// A bound at warn fails the strict health run and is named with its
+/// value and thresholds; the same bound at notice passes and is still
+/// listed. No write is refused on a bound.
+#[test]
+fn a_bound_at_warn_fails_the_strict_health_run_and_one_at_notice_does_not() {
+    let root = TempDir::new().unwrap();
+    let ws = small_bounds(root.path());
+    create(&ws, "A");
+    create(&ws, "B");
+
+    // Two entities: the count stands at notice.
+    let health = json(&ws, &["health", "--include", "bounds"]);
+    let listed = health["bounds"]["bounds"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{health}");
+    assert_eq!(listed[0]["kind"], "entity_count");
+    assert_eq!(listed[0]["step"], "notice");
+    assert_eq!(listed[0]["value"], 2);
+    assert_eq!(health["bounds"]["counts"]["notice"], 1);
+    let out = run(&ws, &["health", "--strict"]);
+    assert!(
+        out.status.success(),
+        "a bound at notice passes the strict run: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        text.contains("## Bounds (notice 1, warn 0)")
+            && text.contains("entity_count of type note in kept: 2"),
+        "{text}"
+    );
+
+    // Four: at warn. Every write still lands.
+    create(&ws, "C");
+    let reply = create(&ws, "D");
+    assert_eq!(
+        approaching(&reply),
+        vec![("entity_count".into(), "warn".into(), "4".into())]
+    );
+    let reply = create(&ws, "E");
+    assert!(reply["id"].is_string(), "a write above warn lands: {reply}");
+    let out = run(&ws, &["health", "--strict"]);
+    assert!(
+        !out.status.success(),
+        "a bound at warn fails the strict run"
+    );
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        printed.contains("MEM_BOUND_WARN")
+            && printed.contains("entity_count of type note in kept: 5")
+            && printed.contains("warn from 4"),
+        "the strict run names the bound, its value and its thresholds: {printed}"
+    );
+}
+
+/// The `_tokens` line of a read's text: the figure a bound uses.
+fn read_tokens(ws: &Path, id: &str, section: Option<&str>) -> u64 {
+    let mut args = vec!["entity", id];
+    if let Some(section) = section {
+        args.extend(["--section", section]);
+    }
+    ok(ws, &args)
+        .lines()
+        .find_map(|l| l.strip_prefix("_tokens: "))
+        .expect("the read reports its tokens")
+        .parse()
+        .unwrap()
+}
+
+/// The readings of the `bounds` health axis.
+fn standing(ws: &Path) -> Vec<Value> {
+    json(ws, &["health", "--include", "bounds"])["bounds"]["bounds"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn of_kind<'a>(readings: &'a [Value], kind: &str, entity: Option<&str>) -> Option<&'a Value> {
+    readings.iter().find(|r| {
+        r["kind"] == kind
+            && match entity {
+                Some(id) => r["scope"]["entity"] == id,
+                None => r["scope"]["entity"].is_null(),
+            }
+    })
+}
+
+/// One bound of each kind, each at a value the reads confirm, and the
+/// same value on every surface. A buried entity takes part in none.
+#[test]
+fn each_bound_kind_is_measured_and_reads_the_same_on_every_surface() {
+    let root = TempDir::new().unwrap();
+    let ws = scaffold(root.path());
+    append(
+        &ws.join("widgets/types/note.yaml"),
+        &format!("burial:\n  cited: allow\n{TYPE_BOUNDS}"),
+    );
+    append(&ws.join("widgets/schema.yaml"), MEM_BOUNDS);
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    for title in ["A", "B", "C", "D"] {
+        create(&ws, title);
+    }
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--b",
+            "--section",
+            LONG,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+    );
+    for to in ["kept--b", "kept--c", "kept--d"] {
+        ok(
+            &ws,
+            &["relate", "kept--a", "RELATES_TO", to, "--note", "cite"],
+        );
+    }
+
+    let ids = ["kept--a", "kept--b", "kept--c", "kept--d"];
+    let total: u64 = ids.iter().map(|id| read_tokens(&ws, id, None)).sum();
+    let readings = standing(&ws);
+
+    // The sets: the type's count and total, the mem's count and total.
+    let type_count = readings
+        .iter()
+        .find(|r| r["kind"] == "entity_count" && r["scope"]["type"] == "note")
+        .expect("the type's count stands at notice");
+    assert_eq!(type_count["value"], 4);
+    assert_eq!(type_count["step"], "notice");
+    let mem_count = readings
+        .iter()
+        .find(|r| r["kind"] == "entity_count" && r["scope"]["type"].is_null())
+        .expect("the mem's count stands at notice");
+    assert_eq!(mem_count["value"], 4);
+    for scope_has_type in [true, false] {
+        let reading = readings
+            .iter()
+            .find(|r| r["kind"] == "total_tokens" && r["scope"]["type"].is_null() != scope_has_type)
+            .unwrap_or_else(|| panic!("a total over {total} tokens stands: {readings:?}"));
+        assert_eq!(reading["value"], total, "{reading}");
+    }
+
+    // One entity: its tokens, a section's tokens and share, its edges.
+    let b_tokens = read_tokens(&ws, "kept--b", None);
+    let b_summary = read_tokens(&ws, "kept--b", Some("summary"));
+    let b = json(&ws, &["entity", "kept--b"]);
+    let own = b["_bounds"].as_array().expect("B carries its own bounds");
+    assert_eq!(
+        of_kind(own, "entity_tokens", Some("kept--b")).unwrap()["value"],
+        b_tokens
+    );
+    assert_eq!(
+        of_kind(own, "section_tokens", Some("kept--b")).unwrap()["value"],
+        b_summary
+    );
+    let share = of_kind(own, "section_share", Some("kept--b")).unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (share - b_summary as f64 / b_tokens as f64).abs() < 0.0001,
+        "{share} is {b_summary} of {b_tokens}"
+    );
+    let a = json(&ws, &["entity", "kept--a"]);
+    let edges = of_kind(
+        a["_bounds"].as_array().unwrap(),
+        "edge_count",
+        Some("kept--a"),
+    )
+    .unwrap()
+    .clone();
+    assert_eq!(edges["value"], 3);
+    assert_eq!(edges["step"], "notice");
+
+    // The same readings on the health axis, and in words on the text
+    // surfaces: the entity read, the overview and the type's text.
+    for reading in own.iter().chain(std::iter::once(&edges)) {
+        assert!(readings.contains(reading), "health lists {reading}");
+    }
+    let text = ok(&ws, &["entity", "kept--b"]);
+    assert!(
+        text.contains("Bounds at notice or above:")
+            && text.contains(&format!("entity_tokens on kept--b: {b_tokens} ")),
+        "{text}"
+    );
+    let overview = ok(&ws, &["overview"]);
+    for line in [
+        "- **Bound:** entity_count of kept: 4 (notice from 4, warn from 8), step notice".to_string(),
+        format!("- **Bound:** total_tokens of kept: {total} (notice from 60), step notice"),
+        "- **Bound:** entity_count of type note in kept: 4 (notice from 3, warn from 5), step notice"
+            .to_string(),
+        format!(
+            "- **Bound:** total_tokens of type note in kept: {total} (notice from 50, warn from 200), step notice"
+        ),
+    ] {
+        assert!(
+            overview.contains(&line),
+            "the overview says `{line}`: {overview}"
+        );
+    }
+    let declared = ok(&ws, &["type", "note", "--mem", "kept"]);
+    for line in [
+        "- entity_count: notice from 3, warn from 5",
+        "- section_share of section summary: notice from 0.8, warn from 0.9, notice down to 0.2, warn down to 0.1 (read on an entity of 30 tokens or more)",
+        "- edge_count of RELATES_TO out: notice from 2, warn from 4",
+    ] {
+        assert!(
+            declared.contains(line),
+            "the type says `{line}`: {declared}"
+        );
+    }
+
+    // Burying D takes it out of every count and total, and the edge to
+    // it out of A's edge count.
+    let d_tokens = read_tokens(&ws, "kept--d", None);
+    ok(&ws, &["delete", "kept--d", "--note", "gone"]);
+    let after = standing(&ws);
+    let count_after = after
+        .iter()
+        .find(|r| r["kind"] == "entity_count" && r["scope"]["type"] == "note")
+        .unwrap();
+    assert_eq!(count_after["value"], 3);
+    let total_after: u64 = ["kept--a", "kept--b", "kept--c"]
+        .iter()
+        .map(|id| read_tokens(&ws, id, None))
+        .sum();
+    let total_reading = after
+        .iter()
+        .find(|r| r["kind"] == "total_tokens" && r["scope"]["type"] == "note")
+        .unwrap();
+    assert_eq!(total_reading["value"], total_after);
+    assert!(total_after + d_tokens >= total, "D's share left the total");
+    let a = json(&ws, &["entity", "kept--a"]);
+    assert_eq!(
+        of_kind(
+            a["_bounds"].as_array().unwrap(),
+            "edge_count",
+            Some("kept--a")
+        )
+        .unwrap()["value"],
+        2,
+        "an edge to a buried entity is counted by no bound"
+    );
+    assert!(
+        of_kind(&after, "entity_count", None).is_none()
+            || of_kind(&after, "entity_count", None).unwrap()["value"] == 3
+    );
+}
+
+/// The guide's worked example declares each kind, on a type and for the
+/// mem, and validates as written.
+#[test]
+fn the_guides_worked_example_declares_each_kind_and_validates() {
+    let guide = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs-site/src/content/docs/guides/author-a-schema.md"),
+    )
+    .unwrap();
+    let block = |marker: &str| -> String {
+        let start = guide
+            .find(marker)
+            .unwrap_or_else(|| panic!("the guide carries `{marker}`"));
+        let rest = &guide[start + marker.len()..];
+        rest[..rest.find("```").expect("the block closes")].to_string()
+    };
+    let on_type = block("# bounds: a type\n");
+    let on_mem = block("# bounds: the mem\n");
+    for kind in [
+        "entity_count",
+        "total_tokens",
+        "entity_tokens",
+        "section_tokens",
+        "section_share",
+        "edge_count",
+    ] {
+        assert!(
+            on_type.contains(&format!("kind: {kind}")),
+            "the example declares `{kind}`"
+        );
+    }
+    let root = TempDir::new().unwrap();
+    let ws = scaffold(root.path());
+    append(&ws.join("widgets/types/note.yaml"), &on_type);
+    append(&ws.join("widgets/schema.yaml"), &on_mem);
+    ok(&ws, &["schema", "validate", "widgets"]);
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
 }

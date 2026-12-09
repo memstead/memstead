@@ -119,7 +119,8 @@ fn strict_honours_acknowledgements_and_flags_stale_ones() {
             "stale",
             "missing_required_outgoing",
             "constraints",
-            "signals"
+            "signals",
+            "bounds"
         ])
     );
     let codes: Vec<&str> = axis["findings"]

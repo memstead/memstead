@@ -36,6 +36,24 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     is that of a read narrowed to the section. Only live entities
     count: a buried entity takes part in no bound, and an edge counts
     when both its ends are live entities of the mem.
+  - Where a writer sees it. The overview's entry for a mem lists every
+    count and total bound, the mem's and each type's, with value,
+    thresholds and step, also below the first step. `memstead_schema`
+    carries the declarations at lite and at full verbosity (`bounds` on
+    the schema and on each type), and `memstead type` states a type's in
+    words. An entity read shows the entity's own bounds at `notice` or
+    above (`_bounds` on the structured reply, closing lines in the
+    text).
+  - `memstead health --include bounds` lists every bound at `notice` or
+    above with per-step counts. A bound at `warn` fails `health
+    --strict`: `BOUND_WARN` for a bound on one entity (acknowledgeable
+    as every entity finding), `MEM_BOUND_WARN` for one over a mem or a
+    type. One at `notice` never does. The strict run evaluates the axis
+    on every workspace, so its report and the coverage line of every
+    health report name `bounds` whatever the schema declares.
+  - No built-in schema declares a bound, and a schema that declares
+    none reads as before on every one of these surfaces. The authoring
+    guide (section 8e) carries a worked example of each kind.
 
 - **A delete on a mem with history buries, and the entity stays
   readable, findable and restorable.** On a git-branch mem every

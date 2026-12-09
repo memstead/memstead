@@ -917,6 +917,16 @@ staleness_threshold_days: 180
 #                        still cite may be buried on a mem with history:
 #                        `cited: refuse` (the default), `allow`, or
 #                        `check` with a `check_kind`
+#   bounds             — how large the front may grow, as counts and
+#                        token figures with `notice` and `warn` steps:
+#                        `entity_count`, `total_tokens`, `entity_tokens`,
+#                        `section_tokens`, `section_share`, `edge_count`
+#                        (the whole mem's go in `schema.yaml`), e.g.
+#                          bounds:
+#                            - kind: entity_count
+#                              thresholds:
+#                                - { at_least: 300, level: notice }
+#                                - { at_least: 400, level: warn }
 # REQUIRED (it may be an empty list). Prose guidance served to agents
 # writing entities of this type.
 write_rules:

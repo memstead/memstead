@@ -435,6 +435,121 @@ value outside the three, `check` without a kind, or a kind under another
 value refuses and names the allowed values. An engine older than the key
 refuses the package at parse, naming `burial`, as every new key.
 
+## 8e. Declare how large the front may grow
+
+A mem that agents keep filling grows without end unless its schema says
+how large it should be. A **bound** is that statement: a count or a token
+figure with thresholds, declared per type and for the whole mem. The
+engine measures each bound against the live entities and shows how full
+the mem stands wherever a writer looks before writing. Nothing is
+refused on a bound declared this way: the steps are `notice` and `warn`.
+
+On a type (`types/<name>.yaml`), one bound of each kind:
+
+```yaml
+# bounds: a type
+bounds:
+  # How many live entities of this type the mem holds.
+  - kind: entity_count
+    thresholds:
+      - { at_least: 300, level: notice }
+      - { at_least: 400, level: warn }
+  # Their tokens together.
+  - kind: total_tokens
+    thresholds:
+      - { at_least: 120000, level: notice }
+      - { at_least: 160000, level: warn }
+  # The size of one entity.
+  - kind: entity_tokens
+    thresholds:
+      - { at_least: 800, level: notice }
+      - { at_least: 1200, level: warn }
+  # The size of one section of one entity.
+  - kind: section_tokens
+    section: summary
+    thresholds:
+      - { at_least: 300, level: notice }
+  # A section's share of its entity, with an upper and a lower end,
+  # read only on an entity of the declared size or more.
+  - kind: section_share
+    section: summary
+    min_entity_tokens: 200
+    thresholds:
+      - { at_least: 0.8, level: notice }
+    lower:
+      - { at_most: 0.05, level: notice }
+  # The edges of a relation set in a direction on one entity.
+  - kind: edge_count
+    relationships: [RELATES_TO]
+    direction: out
+    thresholds:
+      - { at_least: 12, level: notice }
+      - { at_least: 20, level: warn }
+```
+
+For the whole mem (`schema.yaml`), the two kinds that range over every
+entity:
+
+```yaml
+# bounds: the mem
+bounds:
+  - kind: entity_count
+    thresholds:
+      - { at_least: 1500, level: notice }
+      - { at_least: 2000, level: warn }
+  - kind: total_tokens
+    thresholds:
+      - { at_least: 600000, level: notice }
+```
+
+The kinds are a closed list. `entity_count` and `total_tokens` range
+over a set of entities, a type's or the mem's. `entity_tokens`,
+`section_tokens`, `section_share` and `edge_count` are measured on one
+entity and declared on its type. `thresholds` is the upper end: steps
+with ascending `at_least`, `notice` before `warn`. A `section_share`
+also takes `lower`, steps with descending `at_most`, for a section that
+has become too small a part of its entity; a lower end for edges stays
+with `required_outgoing` and the reachability declarations.
+
+**One unit.** A token figure is the figure a read reports: for an entity
+the `_tokens` line of its read's text, for a section that line of a read
+narrowed to the section (`memstead entity <id> --section <key>`). A
+share is the one divided by the other. Only live entities count: a
+buried entity takes part in no bound, and an edge counts when both its
+ends are live entities of the mem. A section an entity does not carry is
+not measured.
+
+**Where a writer sees it.**
+
+- The overview's entry for a mem lists every count and total bound, the
+  mem's and each type's, with its value, its thresholds and its step,
+  also below the first step: a writer planning a large write needs the
+  distance.
+- `memstead_schema` carries the declarations at both verbosity levels
+  (`bounds` on the schema and on each type), and `memstead type` states
+  a type's in words.
+- An entity read shows the entity's own bounds that stand at `notice`
+  or above (`_bounds` on the structured reply, closing lines in the
+  text).
+- A create, an update, a relate and their batch forms answer with the
+  warning `BOUND_APPROACHING` for every bound the write touched that
+  stands at `notice` or `warn` afterwards, with `kind`, `scope`,
+  `value`, `thresholds` and `step`. It is said after every such write,
+  not only when a step is crossed.
+- `memstead health --include bounds` lists every bound at `notice` or
+  above. One at `warn` fails `health --strict` (`BOUND_WARN` for a bound
+  on one entity, `MEM_BOUND_WARN` for one over a mem or a type); one at
+  `notice` never does.
+
+A schema that declares no bound changes nothing on any of these
+surfaces. Bounds are declared in the schema and nowhere else: a mem that
+needs other numbers pins a schema that declares them. The loader
+validates the declaration at install and names the declaration and the
+fault: an unknown kind, steps out of order, a section the type does not
+declare, a relationship outside the vocabulary, a share outside zero to
+one, a lower end at or above the upper, a part a kind needs and lacks
+(`section_share` without `min_entity_tokens`) or does not read.
+
 ## 9. Declare a section's markdown shape
 
 A section declaration can also pin the markdown structure of its body — a flat `content` expression over the mdast block vocabulary (`paragraph`, `list`, `table`, `code`, `blockquote`, `heading`, `thematicBreak`, `html`), with attribute forms (`list(bullet)`, `list(ordered)`, `heading(3)`–`heading(6)`, `code(lang=json)`) and regular operators: sequence by space, alternation `(paragraph | list)`, repetition `+` `*` `?`. Optional companions:
