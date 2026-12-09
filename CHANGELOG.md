@@ -22,6 +22,20 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   out of order, a section the type does not declare, a relationship
   outside the vocabulary, a share outside zero to one, a lower end at
   or above the upper, a part the kind needs and lacks.
+  - A write says how full the mem stands. Where a create, an update,
+    a relate or one of their batch forms leaves a bound it touched at
+    `notice` or at `warn`, the reply carries the warning
+    `BOUND_APPROACHING` with the kind, what the bound is about
+    (`scope`), the value, the thresholds and the step. It is announced
+    after every such write, not only when a step is crossed, and
+    nothing is refused on it. A write touches the bounds of the mem and
+    of the types it wrote entities of, and the own bounds of each
+    entity written (for a relate, both ends).
+  - One unit. A bound's token figure for an entity is the figure a read
+    of it states in the `_tokens` line of its text; a section's figure
+    is that of a read narrowed to the section. Only live entities
+    count: a buried entity takes part in no bound, and an edge counts
+    when both its ends are live entities of the mem.
 
 - **A delete on a mem with history buries, and the entity stays
   readable, findable and restorable.** On a git-branch mem every

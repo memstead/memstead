@@ -50,6 +50,9 @@ pub use schema::Schema;
 pub use source::{
     INSTALL_PROVENANCE_FILE, SchemaSourceError, SchemaSourceFile, collect_schema_source,
 };
+pub use types::{
+    BOUND_KINDS, BoundDef, BoundLowerStep, BoundStep, ENTITY_BOUND_KINDS, MEM_BOUND_KINDS,
+};
 pub use types::{BurialPolicy, CITED_BURIAL_VALUES, CitedBurial};
 pub use types::{
     ConstraintDef, ConstraintSeverity, DueAxis, FieldType, Filterable, MetadataFieldDef, MustReach,

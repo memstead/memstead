@@ -146,6 +146,13 @@ impl Engine {
             &self.schemas,
             &signal_snapshot,
         ));
+        // How full the mem stands after this write, where its schema
+        // declares bounds: the writer learns it before it writes again.
+        warnings.extend(crate::ops::bounds::approaching_warnings(
+            &self.store,
+            &self.schemas,
+            std::slice::from_ref(&id),
+        ));
 
         // `require_notes` provenance nudge — single engine-level
         // enforcement point (see `Engine::note_missing_warning`). Only

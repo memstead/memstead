@@ -14,6 +14,7 @@
 //! `memstead_git_branch::ops` for downstream callers.
 
 pub mod agent_notes;
+pub mod bounds;
 pub mod branch_reset;
 pub mod changes;
 pub mod commit_envelope;

@@ -528,6 +528,13 @@ impl Engine {
             &self.schemas,
             &signal_snapshot,
         ));
+        // Both ends of the edge: its count on either, and the size of
+        // the entity that carries it.
+        warnings.extend(crate::ops::bounds::approaching_warnings(
+            &self.store,
+            &self.schemas,
+            &[from.clone(), to.clone()],
+        ));
 
         // `require_notes` provenance nudge — single engine-level
         // enforcement point. Only reached on the real-commit path
@@ -1007,6 +1014,16 @@ impl Engine {
 
         self.invalidate_communities();
         self.invalidate_search_indexes();
+
+        let written: Vec<EntityId> = prepared
+            .iter()
+            .flat_map(|p| [p.from.clone(), p.to.clone()])
+            .collect();
+        batch_warnings.extend(crate::ops::bounds::approaching_warnings(
+            &self.store,
+            &self.schemas,
+            &written,
+        ));
 
         let write_id = mount_commits
             .last()

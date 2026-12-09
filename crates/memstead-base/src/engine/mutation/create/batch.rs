@@ -466,6 +466,13 @@ impl Engine {
         self.invalidate_communities();
         self.invalidate_search_indexes();
 
+        let written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        batch_warnings.extend(crate::ops::bounds::approaching_warnings(
+            &self.store,
+            &self.schemas,
+            &written,
+        ));
+
         let write_id = mount_commits
             .last()
             .map(|(_, s)| s.clone())

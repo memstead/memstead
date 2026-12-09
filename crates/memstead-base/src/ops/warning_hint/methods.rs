@@ -64,6 +64,7 @@ impl WarningHint {
             Self::OuterRepoNotIgnoringMemRepo { .. } => "OUTER_REPO_NOT_IGNORING_MEM_REPO",
             Self::MissingRequiredOutgoing { .. } => "MISSING_REQUIRED_OUTGOING",
             Self::SignalThresholdCrossed { .. } => "SIGNAL_THRESHOLD_CROSSED",
+            Self::BoundApproaching { .. } => "BOUND_APPROACHING",
             Self::ConstraintUnsatisfied { .. } => "CONSTRAINT_UNSATISFIED",
             Self::DuplicateSectionHeading { .. } => "DUPLICATE_SECTION_HEADING",
             Self::MemReloaded { .. } => "MEM_RELOADED",
@@ -134,6 +135,7 @@ impl WarningHint {
             Self::FolderMemProvenance { mem } => Some(mem.as_str()),
             Self::MissingRequiredOutgoing { entity_id, .. } => Some(entity_id.mem()),
             Self::SignalThresholdCrossed { entity_id, .. } => Some(entity_id.mem()),
+            Self::BoundApproaching { reading } => Some(reading.mem.as_str()),
             Self::ConstraintUnsatisfied { entity_id, .. } => Some(entity_id.mem()),
             Self::DuplicateRelationship { from, .. } => Some(from.mem()),
             Self::NoSuchRelationship { from, .. } => Some(from.mem()),
@@ -665,6 +667,7 @@ impl WarningHint {
                 "entity_id": entity_id,
                 "missing": missing,
             }),
+            Self::BoundApproaching { reading } => reading.to_json(),
             Self::SignalThresholdCrossed {
                 entity_id,
                 signal,

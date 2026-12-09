@@ -363,6 +363,13 @@ pub enum WarningHint {
         /// cardinality literal (`"at_least_one"`).
         missing: Vec<MissingRequiredOutgoingBlock>,
     },
+    /// A successful write left a declared bound it touched at `notice`
+    /// or at `warn`: the writer learns how full the mem stands before it
+    /// writes again. Out-of-band beside the success payload, never
+    /// error-shaped: nothing is refused on it.
+    BoundApproaching {
+        reading: crate::ops::bounds::BoundReading,
+    },
     /// A successful write moved a declared aggregate signal across a
     /// threshold, in either direction. Out-of-band diagnostics beside
     /// the success payload — never error-shaped, never changing the

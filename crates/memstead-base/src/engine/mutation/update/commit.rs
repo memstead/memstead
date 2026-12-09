@@ -138,6 +138,11 @@ impl Engine {
             &self.schemas,
             &signal_snapshot,
         ));
+        warnings.extend(crate::ops::bounds::approaching_warnings(
+            &self.store,
+            &self.schemas,
+            std::slice::from_ref(&prepared.id),
+        ));
         if let Some(w) = self.note_missing_warning("update_entity", note) {
             warnings.push(w);
         }

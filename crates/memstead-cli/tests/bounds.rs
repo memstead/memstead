@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use serde_json::Value;
 use tempfile::TempDir;
 
 fn memstead() -> Command {
@@ -219,4 +220,208 @@ fn a_malformed_bound_declaration_refuses_at_load() {
             "no mem is created on the schema with `{declaration}`"
         );
     }
+}
+
+fn json(ws: &Path, args: &[&str]) -> Value {
+    let mut all = args.to_vec();
+    all.push("--json");
+    let out = ok(ws, &all);
+    serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+/// The `BOUND_APPROACHING` warnings of a reply, as `(kind, step, value)`.
+fn approaching(reply: &Value) -> Vec<(String, String, String)> {
+    reply["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["code"] == "BOUND_APPROACHING")
+        .map(|w| {
+            let d = &w["details"];
+            for key in ["kind", "scope", "value", "thresholds", "step"] {
+                assert!(!d[key].is_null(), "the warning names `{key}`: {w}");
+            }
+            (
+                d["kind"].as_str().unwrap().to_string(),
+                d["step"].as_str().unwrap().to_string(),
+                d["value"].to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A mem on a schema whose one type bounds its count (notice from 2,
+/// warn from 4), the size of one entity (notice from 40 tokens) and its
+/// outgoing `RELATES_TO` edges (notice from 1).
+fn small_bounds(root: &Path) -> std::path::PathBuf {
+    let ws = scaffold(root);
+    append(
+        &ws.join("widgets/types/note.yaml"),
+        "bounds:
+  - kind: entity_count
+    thresholds:
+      - { at_least: 2, level: notice }
+      - { at_least: 4, level: warn }
+  - kind: entity_tokens
+    thresholds:
+      - { at_least: 40, level: notice }
+  - kind: edge_count
+    relationships: [RELATES_TO]
+    direction: out
+    thresholds:
+      - { at_least: 1, level: notice }
+",
+    );
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    ws
+}
+
+fn create(ws: &Path, title: &str) -> Value {
+    json(
+        ws,
+        &[
+            "create",
+            "--mem",
+            "kept",
+            "--type",
+            "note",
+            "--title",
+            title,
+            "--section",
+            "summary=One line.",
+            "--note",
+            "seed",
+        ],
+    )
+}
+
+const LONG: &str = "summary=A line that says a good deal more than the first one did, so that \
+the entity grows past forty tokens in its body and the bound on its size is reached by it.";
+
+/// Each verb of the closed list says so when it leaves a bound it
+/// touched at notice or above, and says nothing below.
+#[test]
+fn a_write_that_leaves_a_bound_at_notice_or_above_says_so() {
+    let root = TempDir::new().unwrap();
+    let ws = small_bounds(root.path());
+
+    // create: silent below the first step, then the count at notice.
+    assert!(approaching(&create(&ws, "A")).is_empty());
+    assert_eq!(
+        approaching(&create(&ws, "B")),
+        vec![("entity_count".into(), "notice".into(), "2".into())]
+    );
+
+    // relate: the edge count of the entity that carries the edge.
+    let reply = json(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    assert!(
+        approaching(&reply).contains(&("edge_count".into(), "notice".into(), "1".into())),
+        "{reply}"
+    );
+
+    // update: the entity's own size.
+    let reply = json(
+        &ws,
+        &[
+            "update",
+            "kept--b",
+            "--section",
+            LONG,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+    );
+    let said = approaching(&reply);
+    assert!(
+        said.iter()
+            .any(|(kind, step, _)| kind == "entity_tokens" && step == "notice"),
+        "{reply}"
+    );
+    // The figure is the one a read of the entity reports.
+    let text = ok(&ws, &["entity", "kept--b"]);
+    let tokens = text
+        .lines()
+        .find_map(|l| l.strip_prefix("_tokens: "))
+        .expect("the read reports its tokens");
+    assert!(
+        said.contains(&("entity_tokens".into(), "notice".into(), tokens.to_string())),
+        "the bound's figure is the read's ({tokens}): {reply}"
+    );
+
+    // The batch forms.
+    let file = |name: &str, body: &str| {
+        let path = ws.join(name);
+        fs::write(&path, body).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let creates = file(
+        "creates.json",
+        r#"{"creates":[{"mem":"kept","title":"C","entity_type":"note","sections":{"summary":"One line."},"note":"seed"},{"mem":"kept","title":"D","entity_type":"note","sections":{"summary":"One line."},"note":"seed"}]}"#,
+    );
+    let reply = json(&ws, &["batch-create", "--from", &creates]);
+    assert_eq!(
+        approaching(&reply),
+        vec![("entity_count".into(), "warn".into(), "4".into())],
+        "{reply}"
+    );
+    let updates = file(
+        "updates.json",
+        &format!(
+            r#"{{"updates":[{{"id":"kept--c","auto_hash":true,"sections":{{"summary":"{}"}},"note":"grow"}}]}}"#,
+            LONG.trim_start_matches("summary=")
+        ),
+    );
+    let reply = json(&ws, &["batch-update", "--from", &updates]);
+    assert!(
+        approaching(&reply)
+            .iter()
+            .any(|(kind, step, _)| kind == "entity_tokens" && step == "notice"),
+        "{reply}"
+    );
+    let relates = file(
+        "relates.json",
+        r#"{"relates":[{"from":"kept--d","rel_type":"RELATES_TO","to":"kept--a","note":"cite"}]}"#,
+    );
+    let reply = json(&ws, &["batch-relate", "--from", &relates]);
+    assert!(
+        approaching(&reply).contains(&("edge_count".into(), "notice".into(), "1".into())),
+        "{reply}"
+    );
+}
+
+/// On a schema that declares no bound, no reply carries the warning.
+#[test]
+fn a_schema_without_bounds_announces_nothing() {
+    let root = TempDir::new().unwrap();
+    let ws = scaffold(root.path());
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    for title in ["A", "B", "C", "D", "E"] {
+        let reply = create(&ws, title);
+        assert!(approaching(&reply).is_empty(), "{reply}");
+    }
+    let reply = json(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    assert!(approaching(&reply).is_empty(), "{reply}");
 }

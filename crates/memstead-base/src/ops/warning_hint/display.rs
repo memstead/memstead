@@ -390,6 +390,12 @@ impl fmt::Display for WarningHint {
                  workspace-relative equivalent) to the outer repo's \
                  .gitignore to keep mem-repo-git out of the outer index."
             ),
+            WarningHint::BoundApproaching { reading } => write!(
+                f,
+                "a declared bound stands at {}: {}",
+                reading.step_wire(),
+                reading.line()
+            ),
             WarningHint::SignalThresholdCrossed {
                 entity_id,
                 signal,
