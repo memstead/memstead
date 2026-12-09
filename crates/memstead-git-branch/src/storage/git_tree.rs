@@ -1099,6 +1099,55 @@ impl memstead_base::backend::MemBackend for GitTreeBackend {
         Ok(Some(blob.data.clone()))
     }
 
+    fn path_history(
+        &self,
+        rel_paths: &[PathBuf],
+    ) -> Result<Option<Vec<String>>, memstead_base::backend::BackendError> {
+        use memstead_base::backend::BackendError;
+        if rel_paths.is_empty() || self.live_tip()?.is_none() {
+            return Ok(Some(Vec::new()));
+        }
+        let mut keys = Vec::with_capacity(rel_paths.len());
+        for path in rel_paths {
+            keys.push(normalise_rel_path(path)?);
+        }
+        // Git's own path-limited walk over this branch: the commits
+        // after which one of the paths holds another file than in the
+        // history it came from. A read; it moves no ref and writes no
+        // object. `--` ends the options, and every key is a normalised
+        // mem-relative path, so none can be read as one. The literal
+        // pathspec magic keeps a `*` or `[` in a slug from globbing.
+        let mut command = std::process::Command::new("git");
+        command
+            .arg("-C")
+            .arg(&self.gitdir)
+            .args(["log", "--format=%H", &self.ref_name, "--"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(std::process::Stdio::null());
+        for key in &keys {
+            command.arg(key);
+        }
+        let output = command
+            .output()
+            .map_err(|e| BackendError::Other(format!("git log failed to start: {e}")))?;
+        if !output.status.success() {
+            return Err(BackendError::Other(format!(
+                "git log over {} failed: {}",
+                self.ref_name,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(Some(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.len() == 40)
+                .map(str::to_string)
+                .collect(),
+        ))
+    }
+
     fn write_anchors_sidecar(
         &self,
         bytes: &[u8],

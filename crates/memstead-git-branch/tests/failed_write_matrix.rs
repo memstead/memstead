@@ -107,6 +107,7 @@ methods! {
     ReadBurialDocuments => "read_burial_documents",
     KeepsHistory => "keeps_history",
     ReadEntityAt => "read_entity_at",
+    PathHistory => "path_history",
     WriteMemConfig => "write_mem_config",
     WriteMemConfigCas => "write_mem_config_cas",
     RecordPipelineEdit => "record_pipeline_edit",
@@ -393,6 +394,13 @@ impl MemBackend for FaultBackend {
         self.gate(Method::ReadEntityAt)?;
         self.inner.read_entity_at(at, rel_path)
     }
+    fn path_history(
+        &self,
+        rel_paths: &[std::path::PathBuf],
+    ) -> Result<Option<Vec<String>>, BackendError> {
+        self.gate(Method::PathHistory)?;
+        self.inner.path_history(rel_paths)
+    }
     fn write_mem_config(&self, bytes: &[u8], ctx: &CommitContext<'_>) -> Result<(), BackendError> {
         self.gate(Method::WriteMemConfig)?;
         self.inner.write_mem_config(bytes, ctx)
@@ -500,6 +508,9 @@ fn every_listed_method_is_gated_by_the_wrapper() {
             }
             Method::ReadEntityAt => backend
                 .read_entity_at("0".repeat(40).as_str(), Path::new("a.md"))
+                .is_err(),
+            Method::PathHistory => backend
+                .path_history(&[std::path::PathBuf::from("a.md")])
                 .is_err(),
             Method::WriteMemConfig => backend.write_mem_config(b"{}", &ctx).is_err(),
             Method::WriteMemConfigCas => backend.write_mem_config_cas(None, b"{}", &ctx).is_err(),
@@ -949,6 +960,7 @@ impl Method {
             | Method::ReadBurialDocuments
             | Method::KeepsHistory
             | Method::ReadEntityAt
+            | Method::PathHistory
             | Method::ReadAnchorsSidecar => false,
         }
     }

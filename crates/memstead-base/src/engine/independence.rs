@@ -203,6 +203,11 @@ pub struct MemTouches {
     /// it stands, so an entity's story does not begin at the fork or
     /// the rename. `None` keeps ids as written.
     mem: Option<String>,
+    /// The identity each write of the mem's record was made under, by
+    /// the write's id, whether or not its note names an entity: what a
+    /// reader needs for a write it found by another way than the notes
+    /// ([`crate::backend::MemBackend::path_history`]).
+    write_identity: HashMap<String, Option<String>>,
 }
 
 impl MemTouches {
@@ -256,6 +261,22 @@ impl MemTouches {
             touches.sort_by_key(|t| t.seq);
         }
         self.renames = renames;
+    }
+
+    /// Every id `entity` had before, through the renames the record
+    /// holds (a chain `a → b → c` gives `a` and `b` for `c`).
+    fn earlier_ids(&self, entity: &str) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let mut frontier = vec![entity.to_string()];
+        while let Some(id) = frontier.pop() {
+            for (_, old, new) in &self.renames {
+                if *new == id && *old != entity && !found.contains(old) {
+                    found.push(old.clone());
+                    frontier.push(old.clone());
+                }
+            }
+        }
+        found
     }
 
     /// The touches of `entity` in write order, oldest first.
@@ -363,6 +384,7 @@ impl Engine {
                             reference: n.sha.clone(),
                             seq: count - i,
                         };
+                        out.write_identity.insert(n.sha.clone(), n.identity.clone());
                         if let Some(entity) = n.entity_id.as_deref() {
                             out.absorb(entity, touch.clone());
                         }
@@ -597,7 +619,49 @@ impl Engine {
             };
         };
         let touches = self.mem_touches(&entity.mem);
-        let writes: Vec<&Touch> = touches.story(&entity.id.0).iter().collect();
+        let story = touches.story(&entity.id.0);
+        // The notes name the entities a write was about. The storage
+        // knows which writes changed the file: a mem rename or a fork
+        // rewrites the links in an entity's body and names no entity,
+        // and so may any write a later engine adds. Every write that
+        // changed the bytes at the entity's path (or at a path it had
+        // before a rename) counts, under the identity that write was
+        // made under; one the record cannot attribute counts as a write
+        // without an identity.
+        let mut paths = vec![std::path::PathBuf::from(format!("{}.md", entity.id.path()))];
+        for earlier in touches.earlier_ids(&entity.id.0) {
+            paths.push(std::path::PathBuf::from(format!(
+                "{}.md",
+                crate::entity::EntityId(earlier).path()
+            )));
+        }
+        let from_storage = self
+            .mounts
+            .iter()
+            .find(|m| m.mount.mem == entity.mem)
+            .map(|m| m.backend.path_history(&paths));
+        let unnamed: Vec<Touch> = match from_storage {
+            Some(Ok(Some(writes))) => writes
+                .into_iter()
+                .filter(|write| !story.iter().any(|t| t.reference == *write))
+                .map(|write| Touch {
+                    ts: 0,
+                    identity: touches.write_identity.get(&write).cloned().flatten(),
+                    reference: write,
+                    seq: 0,
+                })
+                .collect(),
+            // No history to read: the notes are the whole record.
+            Some(Ok(None)) | None => Vec::new(),
+            // The history could not be read: nothing can be compared.
+            Some(Err(_)) => {
+                return CheckStanding {
+                    independence: Some(Independence::Unconfirmable),
+                    ..standing
+                };
+            }
+        };
+        let writes: Vec<&Touch> = story.iter().chain(unnamed.iter()).collect();
         CheckStanding {
             independence: Some(self.independence_over(&writes, checker)),
             ..standing

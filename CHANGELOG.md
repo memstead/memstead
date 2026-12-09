@@ -83,8 +83,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   confirming check of that kind on its current content by an identity
   that wrote none of it, the standing the self-check transition gate
   reads, with the checker compared with every writer of the entity
-  itself and no one else, and a record carried across a gated
-  transition not counted;
+  itself and no one else (every write that changed the entity's file,
+  read from the mem's own history), and a record carried across a
+  gated transition not counted;
   without it the refusal's `details.burial_check` names the kind and
   the standing, and the message says so. The citing entities are
   not rewritten, their `_hash` stays and their edges resolve to the

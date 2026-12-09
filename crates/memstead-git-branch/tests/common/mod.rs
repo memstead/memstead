@@ -156,6 +156,13 @@ impl MemBackend for Tapped {
         self.on("read_entity_at")?;
         self.inner.read_entity_at(at, rel_path)
     }
+    fn path_history(
+        &self,
+        rel_paths: &[std::path::PathBuf],
+    ) -> Result<Option<Vec<String>>, BackendError> {
+        self.on("path_history")?;
+        self.inner.path_history(rel_paths)
+    }
     fn write_mem_config(&self, bytes: &[u8], ctx: &CommitContext<'_>) -> Result<(), BackendError> {
         self.on("write_mem_config")?;
         self.inner.write_mem_config(bytes, ctx)

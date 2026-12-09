@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T00:21:19Z
-last_modified: 2026-12-09T01:46:11Z
+last_modified: 2026-12-09T02:06:35Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -54,3 +54,6 @@ The delete guard refuses any delete while an entity in a writable mem refers to 
 
 
 2026-12-09, third amendment, settled by the third grade: the burial's reading takes the state, the role and the freshness rule from the self-check transition gate and makes the comparison its own. The checker is compared with every write of the entity up to the tip, and a record the gate carried across a gated transition is no check of the current content (`check_stale`). Before, a type that gates a status on the same check kind let the checker make the gated transition itself and bury the entity on the carried record.
+
+
+2026-12-09, fourth amendment, settled by the fifth grade: for a burial a write of an entity is a write that changed the bytes of its file, read from the storage's own history (every commit of the mem's branch after which the file is another file), beside the writes the notes name. Five grades in a row had each found one more write the notes did not attribute to the entity (the last: a mem rename and a fork that rewrote a link in its body). The notes are a record a writer leaves; the history is what happened. Reading the second closes the class by construction: no later verb can rewrite an entity's file without being counted. A write the record cannot attribute counts as one without an identity. Open beside this decision: the transition gates and the checks axis still read the notes alone.

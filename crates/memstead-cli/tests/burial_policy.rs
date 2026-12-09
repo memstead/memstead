@@ -595,6 +595,87 @@ fn a_fork_or_a_mem_rename_does_not_cut_the_writers_off() {
     reads(&ws, "kept2");
 }
 
+/// A write that changed the entry's file is a write of the entry,
+/// whether or not its note names the entry. A mem rename rewrites the
+/// links that point into the renamed mem, and a fork rewrites the links
+/// an entity holds into its own mem: both change the file and name no
+/// entity. The storage's own history says which writes changed a file,
+/// and the burial check counts every one of them.
+#[test]
+fn a_write_that_rewrote_the_entrys_links_counts_as_a_write_of_it() {
+    let declaration = "burial:\n  cited: check\n  check_kind: x-burial\n";
+    let reads = |ws: &Path, id: &str, checker: &str, standing: &str| {
+        check(ws, id, "ok", checker);
+        let stderr = refused(ws, &["delete", id], "HAS_INCOMING_REFS");
+        assert!(
+            stderr.contains(&format!("`{standing}`")),
+            "`{id}` checked by `{checker}` reads `{standing}`: {stderr}"
+        );
+    };
+
+    // A rename of the mem an entry links into.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    ok(&ws, &["mem", "init", "other", "--schema", "widgets@0.1.0"]);
+    ok(&ws, &["workspace", "grant-cross-link", "kept", "other"]);
+    ok(&ws, &["workspace", "allow-delete", "*"]);
+    note(&ws, "other", "Far", "A note in the other mem.", "writer-z");
+    note(&ws, "kept", "Alpha", "Cites [[other--far]].", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-b");
+    note(&ws, "kept", "Anon", "Cites [[other--far]] too.", "writer-a");
+    note(&ws, "kept", "Gamma", "Cites [[anon]].", "writer-b");
+    let before = hash_of(&ws, "kept--alpha");
+    ok(
+        &ws,
+        &[
+            "mem",
+            "rename",
+            "other",
+            "other2",
+            "--identity",
+            "checker-c",
+        ],
+    );
+    assert_ne!(
+        hash_of(&ws, "kept--alpha"),
+        before,
+        "the rename rewrote the link in the entry's body"
+    );
+    // The renamer's commit changed the entry: its check is its own.
+    reads(&ws, "kept--alpha", "checker-c", "self_checked");
+    // The same rewrite made without an identity leaves nothing to
+    // compare, whoever checks afterwards.
+    ok(&ws, &["mem", "rename", "other2", "other3"]);
+    reads(&ws, "kept--anon", "checker-d", "unconfirmable");
+    // The identity-less rename rewrote the first entry too: from then
+    // on nothing can be compared for it either.
+    reads(&ws, "kept--alpha", "checker-d", "unconfirmable");
+
+    // A fork rewrites the links an entity holds into its own mem.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    note(&ws, "kept", "Plain", "No links.", "writer-a");
+    note(&ws, "kept", "Linked", "Cites [[kept--plain]].", "writer-a");
+    note(
+        &ws,
+        "kept",
+        "Citer",
+        "Cites [[linked]] and [[plain]].",
+        "writer-b",
+    );
+    ok(
+        &ws,
+        &["mem", "fork", "kept", "forkz", "--identity", "checker-c"],
+    );
+    reads(&ws, "forkz--linked", "checker-c", "self_checked");
+    // The fork commit did not touch the entry without a link, so the
+    // forker wrote none of it and its check confirms.
+    check(&ws, "forkz--plain", "ok", "checker-c");
+    // `plain` is cited by `linked` and `citer` in the fork.
+    let deleted = json(&ws, &["delete", "forkz--plain", "--note", "checked"]);
+    assert_eq!(deleted["buried"], true);
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [

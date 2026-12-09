@@ -545,6 +545,25 @@ pub trait MemBackend: Send + Sync {
         Ok(None)
     }
 
+    /// The writes of this mem's own history that changed the bytes at
+    /// any of `rel_paths`, newest first, as the write ids this backend
+    /// minted: every commit after which a file at one of the paths is
+    /// another file than before (created, changed, removed). `Ok(None)`
+    /// where the storage keeps no history to read it from.
+    ///
+    /// This is the storage's own answer to "who wrote this file", and
+    /// it depends on no record a writer chose to leave: a write that
+    /// rewrote the file is in it whether or not its note names the
+    /// entity. Several paths are given for a file that moved (an
+    /// entity rename changes its path).
+    fn path_history(
+        &self,
+        rel_paths: &[std::path::PathBuf],
+    ) -> Result<Option<Vec<String>>, BackendError> {
+        let _ = rel_paths;
+        Ok(None)
+    }
+
     /// Drop every backend-side artifact for this mem — the
     /// symmetric counterpart to the writes performed by
     /// `memstead_mem_create` (entity-seed commit on the per-mem
