@@ -444,6 +444,13 @@ pub struct DeleteEntityArgs {
     pub id: EntityId,
     /// Optimistic locking; see [`ExpectedHash`]. A stub needs none.
     pub expected_hash: ExpectedHash,
+    /// The entities that carry this one's substance on: live entities
+    /// of the same mem, kept on the burial record
+    /// ([`crate::burial::BurialRecord::successors`]). Empty when none
+    /// is named. A successor that is no live entity of the mem, or one
+    /// named on a delete that buries nothing, refuses the delete
+    /// ([`EngineError::InvalidSuccessor`]).
+    pub successors: Vec<EntityId>,
 }
 
 /// Successful outcome of [`Engine::delete_entity`].
@@ -485,6 +492,10 @@ pub struct DeleteEntityOutcome {
     /// the buried entity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cited_by: Vec<EntityId>,
+    /// The successors the burial record holds, as ids of the mem the
+    /// delete came through. Empty when none was named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub successors: Vec<EntityId>,
     /// Typed non-fatal issues — populated on the residual-stub
     /// demotion path with a `RESIDUAL_STUB_FOR_READONLY_REFERRERS`
     /// warning naming the surviving ReadOnly-mount referrers. Empty
@@ -875,6 +886,7 @@ mod tests {
             orphan_stubs_removed: Vec::new(),
             buried: false,
             cited_by: Vec::new(),
+            successors: Vec::new(),
             warnings: Vec::new(),
         };
         assert!(serde_json::to_string(&delete).is_ok());

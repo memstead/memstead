@@ -87,6 +87,7 @@ fn with_ctx_wrappers_delegate_to_explicit_forms() {
         .delete_entity_with_ctx(
             &renamed.new_id,
             crate::ExpectedHash::Current(renamed.content_hash.clone()),
+            Vec::new(),
             &ctx,
         )
         .unwrap();
@@ -1095,6 +1096,7 @@ mod hash_rule {
             DeleteEntityArgs {
                 id: id.clone(),
                 expected_hash: ExpectedHash::Missing,
+                successors: Vec::new(),
             },
             a,
             None,
@@ -1144,6 +1146,7 @@ mod hash_rule {
                 DeleteEntityArgs {
                     id: id.clone(),
                     expected_hash: stale(),
+                    successors: Vec::new(),
                 },
                 a,
                 None,
@@ -1258,6 +1261,7 @@ mod hash_rule {
             DeleteEntityArgs {
                 id: stub.clone(),
                 expected_hash: ExpectedHash::Current("x".into()),
+                successors: Vec::new(),
             },
             a,
             None,
@@ -1369,6 +1373,7 @@ mod hash_rule {
                 DeleteEntityArgs {
                     id: stub.clone(),
                     expected_hash: ExpectedHash::Missing,
+                    successors: Vec::new(),
                 },
                 crate::vcs::Actor::Cli,
                 None,

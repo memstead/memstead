@@ -234,6 +234,7 @@ fn control_a_link_from_a_mem_attached_before_the_delete_refuses_it() {
                 .get_entity(&id(LEFT, "alpha"))
                 .map(|e| e.content_hash.clone()),
         ),
+        successors: Vec::new(),
     };
     let deleted = engine
         .delete_entity(args, Actor::Cli, None, None)
@@ -319,6 +320,7 @@ fn held_verb(verb: &str, by: LinkBy) -> Held {
                 DeleteEntityArgs {
                     id: alpha.clone(),
                     expected_hash: memstead_base::ExpectedHash::from_token(hash),
+                    successors: Vec::new(),
                 },
                 Actor::Cli,
                 None,

@@ -144,6 +144,7 @@ fn run(
             let args = DeleteEntityArgs {
                 id: id("gamma"),
                 expected_hash: crate::ExpectedHash::from_token(hash_of(engine, "gamma")),
+                successors: Vec::new(),
             };
             engine.delete_entity(args, actor, client, None)?.warnings
         }

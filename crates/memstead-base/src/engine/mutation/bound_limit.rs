@@ -245,27 +245,37 @@ fn no_exit_by_a_single_write(kind: &str) -> &'static str {
     }
 }
 
-/// The refusal for one bound a write would push past its limit.
+/// The refusal for one bound a write would push past its limit. The
+/// details are built once and the message is worded from them, so the
+/// two cannot name different values.
 fn bound_exceeded(exceeded: Exceeded) -> EngineError {
+    let details = exceeded.to_json();
+    let shown = |key: &str| -> Option<String> {
+        details
+            .get(key)
+            .filter(|v| !v.is_null())
+            .map(|v| v.to_string())
+    };
+    let exits: Vec<&str> = details["exits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.as_str())
+        .collect();
     EngineError::BoundExceeded {
         about: exceeded.about(),
-        limit: exceeded
-            .reading
-            .limit
-            .map(Exceeded::shown)
+        limit: shown("limit").unwrap_or_default(),
+        value_after: shown("value_after").unwrap_or_default(),
+        was: shown("value_before")
+            .map(|before| format!(" (it stands at {before})"))
             .unwrap_or_default(),
-        value_after: Exceeded::shown(exceeded.reading.value),
-        was: exceeded
-            .before
-            .map(|before| format!(" (it stands at {})", Exceeded::shown(before)))
-            .unwrap_or_default(),
-        exits: if exceeded.exits.is_empty() {
+        exits: if exits.is_empty() {
             // The engine names no exit it would itself refuse.
             no_exit_by_a_single_write(&exceeded.reading.kind).to_string()
         } else {
-            exceeded.exits.join(", ")
+            exits.join(", ")
         },
-        details: exceeded.to_json(),
+        details,
     }
 }
 

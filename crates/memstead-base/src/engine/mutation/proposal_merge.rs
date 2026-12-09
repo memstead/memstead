@@ -1025,6 +1025,44 @@ impl Engine {
                 .iter()
                 .filter_map(|a| a.renamed_from.clone())
                 .collect();
+            // The successors a proposer named on a delete in the fork
+            // stand on the fork's burial record. The merge takes them
+            // over where they hold in the target: a successor is kept
+            // when it is a live entity of the target once every adopted
+            // change has landed (one the merge creates, or one that
+            // stands and that the merge does not remove).
+            let leaves_in_this_merge: HashSet<&str> = adopted
+                .iter()
+                .flat_map(|a| a.landings.iter())
+                .filter(|l| matches!(l, Landing::Delete { .. }))
+                .map(|l| l.id().path())
+                .collect();
+            let arrives_in_this_merge: HashSet<&str> = adopted
+                .iter()
+                .flat_map(|a| a.landings.iter())
+                .filter(|l| l.is_create())
+                .map(|l| l.id().path())
+                .collect();
+            let successors_that_hold = |slug: &str| -> Vec<String> {
+                self.store
+                    .burial(&EntityId::new(fork, slug))
+                    .map(|record| {
+                        record
+                            .successors
+                            .iter()
+                            .filter(|s| {
+                                arrives_in_this_merge.contains(s.as_str())
+                                    || (!leaves_in_this_merge.contains(s.as_str())
+                                        && self
+                                            .store
+                                            .get(&EntityId::new(&target, s))
+                                            .is_some_and(|e| !e.stub))
+                            })
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             let group_burials: Vec<(EntityId, crate::burial::BurialRecord)> =
                 if self.mounts[target_mount].backend.keeps_history() {
                     let buried_at = self.now_iso();
@@ -1065,7 +1103,7 @@ impl Engine {
                                              the proposal record holds the reason"
                                         )),
                                         identity: Some(proposer.clone()),
-                                        successors: Vec::new(),
+                                        successors: successors_that_hold(id.path()),
                                     },
                                 ))
                             }
@@ -1113,6 +1151,18 @@ impl Engine {
                             }
                         }
                         ids.push(l.id().to_string());
+                    }
+                    // A rename the merge lands is followed by the burial
+                    // records that name the renamed entity as a
+                    // successor, as a rename outside a merge is.
+                    if let Some(old) = a.renamed_from.as_deref().map(|o| EntityId(o.to_string())) {
+                        super::stage_burial_successor_rename(
+                            backend,
+                            &target,
+                            &self.store.burials_naming_successor(&old),
+                            old.path(),
+                            &a.slug,
+                        )?;
                     }
                 }
                 if last_group {
@@ -1325,6 +1375,11 @@ impl Engine {
         }
         for (id, burial) in buried_records {
             self.store.bury(&id, burial);
+        }
+        for a in &adopted {
+            if let Some(old) = a.renamed_from.as_deref().map(|o| EntityId(o.to_string())) {
+                self.store.rename_successor(&old, &a.slug);
+            }
         }
         let mut out_of_batch: Vec<(EntityId, crate::entity::StubKind)> = Vec::new();
         for a in &adopted {

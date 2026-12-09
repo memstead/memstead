@@ -103,6 +103,7 @@ fn short_id_resolves_when_unique_and_refuses_with_candidates_otherwise() {
             crate::engine::DeleteEntityArgs {
                 id: EntityId("foo".into()),
                 expected_hash: crate::ExpectedHash::Missing,
+                successors: Vec::new(),
             },
             Actor::Cli,
             None,

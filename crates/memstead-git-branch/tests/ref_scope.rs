@@ -653,6 +653,7 @@ fn a_branch_spelled_like_a_hash_in_scope_changes_no_reply() {
                 memstead_base::DeleteEntityArgs {
                     id,
                     expected_hash: memstead_base::ExpectedHash::Current(hash),
+                    successors: Vec::new(),
                 },
                 Actor::Cli,
                 None,

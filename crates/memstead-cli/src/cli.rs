@@ -272,6 +272,13 @@ pub enum Command {
     /// a fresh independent check (`burial.cited: check`, the refusal
     /// then names the kind and its standing); the citing entities are
     /// not rewritten and the output lists them.
+    /// `--successor <id>` (repeatable) names a live entity of the same
+    /// mem that carries the deleted one's substance on: the burial
+    /// record keeps it, `memstead entity` on the buried id shows it and
+    /// follows a successor that was buried in turn to the live end of
+    /// the line, and a buried search hit shows it. A successor that
+    /// cannot stand on the record refuses `INVALID_SUCCESSOR` and
+    /// nothing is deleted.
     Delete(commands::delete::Args),
 
     /// Rename an entity (changes ID, file path, and every incoming wiki-link).

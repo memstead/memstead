@@ -230,6 +230,7 @@ fn engine_changes_since_removed_envelope_keeps_title_and_type_none() {
             DeleteEntityArgs {
                 id: id.clone(),
                 expected_hash: crate::ExpectedHash::Current(hash),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),
@@ -937,6 +938,7 @@ fn folder_feed_pairs_a_rename_of_an_id_that_was_deleted_and_created_again() {
             DeleteEntityArgs {
                 id: first.id.clone(),
                 expected_hash: crate::ExpectedHash::Current(first.content_hash.clone()),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),

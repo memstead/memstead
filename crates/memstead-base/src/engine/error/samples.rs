@@ -89,6 +89,7 @@ variant_tags!(
         StubNotRenamable,
         EntityBuried,
         BoundExceeded,
+        InvalidSuccessor,
         InvalidEntityId,
         EntityIdTooLong,
         InvalidWikiLinkTarget,
@@ -855,6 +856,17 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
                     "value_after": 6,
                     "exits": ["remove_entities"],
                 }),
+            },
+        ),
+        (
+            "InvalidSuccessor".into(),
+            EngineError::InvalidSuccessor {
+                id: id(),
+                refused: vec![crate::burial::SuccessorRefusal {
+                    successor: s("specs--gone"),
+                    reason: crate::burial::successor_reason::BURIED,
+                }],
+                shown: s("`specs--gone` (buried)"),
             },
         ),
         (

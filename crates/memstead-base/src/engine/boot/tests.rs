@@ -3458,6 +3458,7 @@ fn delete_guard_sees_referrers_in_deferred_mems() {
                         .get_entity(&crate::EntityId::new("eag", "alpha"))
                         .map(|e| e.content_hash.clone()),
                 ),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),

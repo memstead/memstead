@@ -258,6 +258,9 @@ impl Engine {
                 slug: new_slug.clone(),
             });
         }
+        // The burial records that named the entity as a successor were
+        // rewritten in the commit; the view follows.
+        self.store.rename_successor(id, &new_slug);
         if let Some(parse_results) = parsed {
             if readonly_referrers.is_empty() {
                 self.store.remove(id);

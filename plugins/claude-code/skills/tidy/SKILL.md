@@ -2,8 +2,10 @@
 name: tidy
 description: >
   Graph hygiene for your mems — assesses structure (orphans, stubs, thin or missing links,
-  stale entries), proposes concrete improvements, and applies only what you approve. Works
-  entirely through the graph: it never reads or writes your sources.
+  stale entries), proposes concrete improvements, and applies only what you approve. When a
+  mem's declared bounds stand at warn it also makes room: it proposes what to bury, uncited
+  entities first, and names a successor wherever it condenses. Works entirely through the
+  graph: it never reads or writes your sources.
 allowed-tools: mcp__memstead__*
 ---
 
@@ -15,7 +17,7 @@ The shape is always the same: **assess → propose → apply**. The assess and p
 
 ## Phase 1 — Assess
 
-Call `memstead_health` with `include: ["orphans", "stubs", "missing_fields", "stale", "most_connected"]`. The response carries the counts and the per-issue lists directly — read them, do not re-derive a tally of your own.
+Call `memstead_health` with `include: ["orphans", "stubs", "missing_fields", "stale", "most_connected", "bounds"]`. The response carries the counts and the per-issue lists directly — read them, do not re-derive a tally of your own.
 
 If the graph holds no real entities (`total_nodes` is 0), report "nothing to tidy yet" and stop.
 
@@ -27,6 +29,7 @@ Group what health returns into the hygiene findings:
 | `stubs` | Wiki-link targets that resolve to nothing — a link pointing at an entity that was never written |
 | `missing_fields` | Entities missing a field their type requires to be healthy |
 | `stale` | Entities untouched past their type's staleness threshold |
+| `bounds` | Bounds the schema declares on the mem, a type or one entity that stand at `notice` or above, each with its `step` (see "Making room") |
 
 Then call `memstead_overview` and read the community structure: a cluster whose members read as an unrelated grab-bag signals a too-broad grouping or missing links — record it as a finding too.
 
@@ -53,6 +56,26 @@ Apply only the approved items, each through the Memstead tools:
 - Remove a genuinely dead entity with `memstead_delete`. The response's `buried` says what became of it: on a mem with history it is buried (still readable by its id, restorable by creating it again under the same title), on a folder mem the delete is final. Say which when you report.
 
 When you are done, re-run `memstead_health` and report what changed and what remains open.
+
+## Making room (only when a bound calls for it)
+
+A schema may bound a mem: how many entities it or one of its types holds, how many tokens in all. The `bounds` section of the health reply lists every bound that stands at `notice` or above.
+
+**When to take this step.** Take it when a bound over a mem or a type (`entity_count`, `total_tokens`) stands at `warn` or `over`. When every bound stands below `warn` (none listed, or `notice` only) there is no room to make: propose no removal for room, and say that the bounds ask for none. A bound on one entity (`entity_tokens`, `section_tokens`, `section_share`, `edge_count`) is never a reason to remove other entities: it is answered on that entity, by the split or the trim of Phase 2.
+
+**Read first.** For each type under the bound, call `memstead_schema` (`verbosity: "full"`, `types: ["<name>"]`): its guidance says what the type is for and what it should keep, and its `burial` declaration says whether an entity that others still cite may be buried: freely (`cited: allow`), only on an independent check (`cited: check`, naming the `check_kind`), or not at all (nothing declared, or `refuse`). Then read the mem's `storage` from `memstead_health` with `include: ["config"]`: on `git-branch` a delete buries (the entity stays readable by its id and a create under the same title brings it back), on `folder` a delete is final.
+
+**Propose in this order**, and only as far as it takes to bring the bound below `warn`:
+
+1. **Uncited entities**: those no other entity points at. Take the health `orphans` first, then entities whose read shows no incoming relationship. Among them, start with what the type's guidance values least.
+2. **Entities whose substance a newer entity already carries.** The newer entity is the successor.
+3. **Cited entities that can be condensed**, only where the type's burial declaration lets a cited entity be buried. Several entities that say one thing become one: you write the entity that carries their substance, and the others are buried naming it as their successor. Where the declaration asks for a check, an entity goes only once that check stands, recorded by someone who wrote none of it. The check is a second judgement on your proposal: list the entity as waiting on it, and never record it yourself.
+
+Present the list in that order. For each entity give its id, which of the three it is, the note it would be buried with, and its successor where it has one. Say where the bound would stand afterwards, then ask which items to apply.
+
+**Apply what was approved.** Write a condensing entity first (`memstead_create`). Then bury each approved entity with `memstead_delete`: always with a `note` that says why it leaves, and with `successors` naming the entity that carries it on wherever one does. Every superseded and every condensed entity has one. A delete the engine refuses is reported with its reason and left alone: never cut the citations of an entity to force it out. Re-run the health call and report where the bound stands now.
+
+**On a mem without history** (`storage: folder`) nothing is buried: a delete is final there and the entity cannot be read back. Propose first what loses nothing: shrinking (trim what an entity repeats, fold a thin entity's substance into the neighbour it belongs with) and splitting an overloaded entity where a token bound is the cause. Only then propose removals, each named as **final on this storage**, and never call one a burial. A final delete takes no `successors`: say in its note, and in the entity that takes the substance over, what replaces what.
 
 ## The conformance pass (on request, or when the assess phase suggests it)
 

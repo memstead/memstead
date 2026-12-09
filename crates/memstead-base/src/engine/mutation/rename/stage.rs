@@ -8,7 +8,8 @@
 use std::path::Path;
 
 use super::super::{
-    stage_anchors_rename, stage_proposal_marks_rehash, stage_proposal_marks_rename,
+    stage_anchors_rename, stage_burial_successor_rename, stage_proposal_marks_rehash,
+    stage_proposal_marks_rename,
 };
 use super::{Engine, EngineError, PeerMemPlan, PreparedRename};
 
@@ -30,6 +31,16 @@ impl Engine {
         // resolution finds every anchor under the new id (zero under the
         // old). A no-op when the entity had no anchors (byte-identical).
         stage_anchors_rename(backend, id, new_id)?;
+        // A burial record that names this entity as a successor follows
+        // the slug in the same commit, so a reader of the buried entity
+        // is still led to the one that carries it on.
+        stage_burial_successor_rename(
+            backend,
+            id.mem(),
+            &self.store.burials_naming_successor(id),
+            id.path(),
+            new_id.path(),
+        )?;
         // An adopted body's origin marks follow the slug in the same commit,
         // for the same reason the anchors do: the marks are keyed by slug and
         // a rename moves the id while leaving the contributor's bytes alone.

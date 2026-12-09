@@ -49,7 +49,7 @@ Every command below is one you type. Pick by the job:
 | capture what's in an expert's head, one question at a time | **`/interview`** |
 | build a mem in bulk from a body of source — code, docs, a git history | **`/ingest`** |
 | load what a mem already knows into context before I start working | **`/learn`** |
-| tidy a mem's structure — orphans, stubs, thin or missing links | **`/tidy`** |
+| tidy a mem's structure — orphans, stubs, thin or missing links — and make room where its bounds stand at warn | **`/tidy`** |
 | bring a mem up to date after its source changed | **`/sync`** |
 | measure how faithfully a mem still matches its source | **`/sync --verify`** |
 | take a full stock-take — measure a binding completely, repair until clean | **`/sync --inventory`** |

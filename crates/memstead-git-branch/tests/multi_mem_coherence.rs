@@ -283,6 +283,7 @@ fn delete_args(engine: &Engine, target: &EntityId) -> DeleteEntityArgs {
         expected_hash: memstead_base::ExpectedHash::from_token(
             engine.get_entity(target).map(|e| e.content_hash.clone()),
         ),
+        successors: Vec::new(),
     }
 }
 
@@ -1746,6 +1747,7 @@ fn a_failed_reload_of_the_other_mem_refuses_a_guard_that_would_run_on_the_old_vi
                             DeleteEntityArgs {
                                 id: alpha.clone(),
                                 expected_hash: memstead_base::ExpectedHash::from_token(hash),
+                                successors: Vec::new(),
                             },
                             Actor::Cli,
                             None,
@@ -1821,6 +1823,7 @@ fn a_short_id_is_resolved_under_the_lock_not_from_the_view_before_it() {
                             DeleteEntityArgs {
                                 id: bare.clone(),
                                 expected_hash: memstead_base::ExpectedHash::Missing,
+                                successors: Vec::new(),
                             },
                             Actor::Cli,
                             None,

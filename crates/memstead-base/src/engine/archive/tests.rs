@@ -1674,6 +1674,7 @@ fn export_seals_latest_check_per_entity_and_kind() {
                         .get_entity(&crate::EntityId::new("specs", "gamma"))
                         .map(|e| e.content_hash.clone()),
                 ),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),

@@ -2025,6 +2025,7 @@ fn run_mutation_sequence(seed: u64) {
                                 expected_hash: crate::ExpectedHash::from_token(
                                     engine.get_entity(&id).map(|e| e.content_hash.clone()),
                                 ),
+                                successors: Vec::new(),
                             },
                             crate::vcs::Actor::Cli,
                             None,

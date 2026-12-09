@@ -971,6 +971,111 @@ fn full_memstead_delete_buries_and_the_entity_reads_back_as_buried() {
     );
 }
 
+/// `memstead_delete` with `successors` over the wire: the reply names
+/// what the record holds, the buried read carries the successors with
+/// the live end of their line on both channels, a buried search hit
+/// carries them, and a successor that cannot stand refuses the delete
+/// with the typed envelope while the entity stays.
+#[test]
+fn full_memstead_delete_names_successors_and_the_read_follows_them() {
+    let tmp = TempDir::new().unwrap();
+    seed_full_workspace(tmp.path(), &[("demo", "default@1.0.0")]);
+    let mut harness = WireHarness::start(tmp.path());
+    let (alpha, alpha_hash) = create_and_get_id_hash(&mut harness, "Alpha");
+    let (sigma, sigma_hash) = create_and_get_id_hash(&mut harness, "Sigma");
+    let (tau, _) = create_and_get_id_hash(&mut harness, "Tau");
+    let (gone, gone_hash) = create_and_get_id_hash(&mut harness, "Gone");
+    let del = harness.call_tool(
+        "memstead_delete",
+        json!({ "id": gone, "expected_hash": gone_hash }),
+    );
+    let _ = assert_success_envelope(&del);
+    assert!(
+        del["structuredContent"].get("successors").is_none(),
+        "no successor was named: {del}"
+    );
+
+    // Each successor that cannot stand is named with its reason, and
+    // nothing is deleted.
+    let refused = harness.call_tool(
+        "memstead_delete",
+        json!({
+            "id": alpha,
+            "expected_hash": alpha_hash,
+            "successors": ["demo--nowhere", gone, "elsewhere--thing", alpha],
+        }),
+    );
+    assert_eq!(refused["isError"], json!(true), "{refused}");
+    assert_eq!(
+        refused["structuredContent"]["code"],
+        json!("INVALID_SUCCESSOR"),
+        "{refused}"
+    );
+    assert_eq!(
+        refused["structuredContent"]["details"],
+        json!({
+            "id": alpha,
+            "refused": [
+                { "successor": "demo--nowhere", "reason": "not_found" },
+                { "successor": gone, "reason": "buried" },
+                { "successor": "elsewhere--thing", "reason": "other_mem" },
+                { "successor": alpha, "reason": "self" },
+            ],
+        }),
+        "{refused}"
+    );
+    let still = harness.call_tool("memstead_entity", json!({ "id": alpha }));
+    assert!(
+        still["structuredContent"].get("_buried").is_none(),
+        "Alpha stands: {still}"
+    );
+
+    let del = harness.call_tool(
+        "memstead_delete",
+        json!({
+            "id": alpha,
+            "expected_hash": alpha_hash,
+            "successors": [sigma],
+            "note": "sigma carries it",
+        }),
+    );
+    let _ = assert_success_envelope(&del);
+    assert_eq!(del["structuredContent"]["successors"], json!([sigma]));
+
+    let found = harness.call_tool(
+        "memstead_search",
+        json!({ "query": { "any": ["Alpha"] }, "include_buried": true }),
+    );
+    let hit = found["structuredContent"]["hits"]
+        .as_array()
+        .and_then(|hits| hits.iter().find(|hit| hit["id"] == json!(alpha)))
+        .unwrap_or_else(|| panic!("no buried hit: {found}"))
+        .clone();
+    assert_eq!(hit["layer"], json!("buried"), "{hit}");
+    assert_eq!(hit["successors"], json!([sigma]), "{hit}");
+
+    // Sigma is buried naming Tau: the read of Alpha names Tau as the
+    // live end, on both channels.
+    let del = harness.call_tool(
+        "memstead_delete",
+        json!({ "id": sigma, "expected_hash": sigma_hash, "successors": [tau] }),
+    );
+    let _ = assert_success_envelope(&del);
+    let read = harness.call_tool("memstead_entity", json!({ "id": alpha }));
+    let buried = &read["structuredContent"]["_buried"];
+    assert_eq!(buried["successors"], json!([sigma]), "{read}");
+    assert_eq!(buried["live_end"], json!([tau]), "{read}");
+    assert_eq!(buried["ends_buried"], json!([]), "{read}");
+    let text = read["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains(&format!("_buried_live_end: [{tau}]"))
+            && text.contains(&format!(
+                "The line of successors leads to the live end `{tau}`."
+            )),
+        "{text}"
+    );
+}
+
 /// A relate list that adds two edges to a buried entity says so twice,
 /// real and rehearsed, and calls neither target an auto-stub: the list
 /// route carries the engine's notice as the single-relation route does.

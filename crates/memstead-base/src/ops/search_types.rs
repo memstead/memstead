@@ -233,6 +233,13 @@ pub struct SearchHit {
     /// for the buried layer, and then on every hit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<&'static str>,
+    /// On a buried hit, the successors its burial record names: the
+    /// entities that carry its substance on, as ids of the hit's mem
+    /// (an empty list where the record names none). Absent on a hit
+    /// from the front. Whether a successor is still live, and where a
+    /// buried one leads, is what the entity read of the hit says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successors: Option<Vec<EntityId>>,
 }
 
 /// Lead-section `(heading, value)` for a search/list hit, resolved

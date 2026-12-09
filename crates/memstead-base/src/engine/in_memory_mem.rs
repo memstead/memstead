@@ -246,6 +246,7 @@ fn full_lifecycle_round_trips_in_memory() {
                         .get_entity(&referrer.id)
                         .map(|e| e.content_hash.clone()),
                 ),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),
@@ -266,6 +267,7 @@ fn full_lifecycle_round_trips_in_memory() {
                         .get_entity(&renamed_target)
                         .map(|e| e.content_hash.clone()),
                 ),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),

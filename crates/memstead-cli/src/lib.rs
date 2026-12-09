@@ -243,6 +243,7 @@ impl CliError {
             | StubNotRenamable { .. }
             | EntityBuried { .. }
             | BoundExceeded { .. }
+            | InvalidSuccessor { .. }
             | AlreadyExists { .. }
             | UnknownType { .. }
             | Validation { .. }

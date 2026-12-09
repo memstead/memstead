@@ -605,6 +605,11 @@ impl McpServer {
         let args = memstead_base::DeleteEntityArgs {
             id: id.clone(),
             expected_hash,
+            successors: p
+                .successors
+                .iter()
+                .map(|s| EntityId::canonical(s))
+                .collect(),
         };
         let client = self.client.get().cloned();
         match engine.delete_entity(args, Actor::Agent, client.as_ref(), p.note.as_deref()) {
@@ -636,6 +641,17 @@ impl McpServer {
                     body["cited_by"] = serde_json::json!(
                         outcome
                             .cited_by
+                            .iter()
+                            .map(|i| i.to_string())
+                            .collect::<Vec<_>>()
+                    );
+                }
+                // The successors the burial record holds: present where
+                // the caller named some.
+                if !outcome.successors.is_empty() {
+                    body["successors"] = serde_json::json!(
+                        outcome
+                            .successors
                             .iter()
                             .map(|i| i.to_string())
                             .collect::<Vec<_>>()

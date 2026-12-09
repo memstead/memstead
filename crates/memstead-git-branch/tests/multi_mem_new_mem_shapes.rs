@@ -532,6 +532,7 @@ fn held_verb(verb: &str, by: LinkBy) -> Held {
                 DeleteEntityArgs {
                     id: alpha.clone(),
                     expected_hash: memstead_base::ExpectedHash::from_token(hash),
+                    successors: Vec::new(),
                 },
                 Actor::Cli,
                 None,

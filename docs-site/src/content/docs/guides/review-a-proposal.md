@@ -148,7 +148,10 @@ What lands, per disposition:
   ids and the relations the fork dropped removed. A merged deletion
   leaves what a delete on the target's storage leaves: on a git-branch
   mem the delete buries (the id stays readable and a create under the
-  same title brings it back), on a folder mem the delete is final. An
+  same title brings it back), on a folder mem the delete is final. The
+  successors the proposer named on the delete are kept where they hold
+  in the target: an entity the merge creates, or one that stands there
+  and that the merge does not remove; one you rejected is left out. An
   adopted creation onto a buried id restores it, and the merge's
   `warnings` say so (`BURIED_ID_ADOPTED`);
 - `adopt_with_changes`: the fork's version first, then your final body

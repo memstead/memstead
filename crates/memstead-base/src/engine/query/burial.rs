@@ -14,6 +14,15 @@ pub struct BuriedView {
     /// The record's successors as entity ids of the mem (the record
     /// keeps slugs).
     pub successors: Vec<EntityId>,
+    /// The live entities the successors lead to: a live successor
+    /// itself, and for one that was buried in turn the live entities
+    /// its own successors lead to
+    /// ([`crate::burial::BurialSidecar::successor_line`]).
+    pub live_end: Vec<EntityId>,
+    /// The buried entities the line of successors stops at: named as a
+    /// successor, buried, and naming none of their own. With an empty
+    /// `live_end` the line ends buried.
+    pub ends_buried: Vec<EntityId>,
 }
 
 impl BuriedView {
@@ -25,6 +34,8 @@ impl BuriedView {
             "identity": self.record.identity,
             "last_write": self.record.last_write,
             "successors": self.successors,
+            "live_end": self.live_end,
+            "ends_buried": self.ends_buried,
             "body": self.body.as_wire(),
         })
     }
@@ -34,12 +45,28 @@ impl BuriedView {
     /// reader that trusts the frontmatter and nothing else has the fact
     /// before the first sentence of content, and the notice at the end.
     pub fn mark_markdown(&self, md: &mut String, mem: &str) {
-        let line = format!(
+        let mut line = format!(
             "_buried: {}\n_buried_body: {}\n_buried_last_write: {}\n",
             self.record.buried_at,
             self.body.as_wire(),
             self.record.last_write
         );
+        // Where the record names successors, where they lead stands
+        // beside the fact of the burial: an empty `_buried_live_end`
+        // says that none of them is live.
+        if !self.successors.is_empty() {
+            let ids = |ids: &[EntityId]| {
+                ids.iter()
+                    .map(|id| id.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            line.push_str(&format!(
+                "_buried_successors: [{}]\n_buried_live_end: [{}]\n",
+                ids(&self.successors),
+                ids(&self.live_end)
+            ));
+        }
         let at = md
             .find("\n_hash: ")
             .and_then(|start| md[start + 1..].find('\n').map(|end| start + 1 + end + 1));
@@ -78,18 +105,7 @@ impl BuriedView {
             Some(n) => format!(" Note: \"{n}\"."),
             None => String::new(),
         };
-        let successors = if self.successors.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " Carried on by: {}.",
-                self.successors
-                    .iter()
-                    .map(|s| format!("`{s}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
+        let successors = self.successors_sentence();
         // The way back is a create onto the id, where the mem can be
         // written. An installed archive cannot, so it is not offered.
         let way_back = match self.body {
@@ -104,6 +120,47 @@ impl BuriedView {
              {what}{way_back}\n",
             self.record.buried_at
         )
+    }
+}
+
+impl BuriedView {
+    /// What the notice says of the successors: who was named, and,
+    /// where one of them was buried in turn, where the line leads.
+    /// Empty when the record names none.
+    fn successors_sentence(&self) -> String {
+        if self.successors.is_empty() {
+            return String::new();
+        }
+        let list = |ids: &[EntityId]| {
+            ids.iter()
+                .map(|s| format!("`{s}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut sentence = format!(" Carried on by: {}.", list(&self.successors));
+        // Every named successor is live: it is its own end, and the
+        // sentence above has said all there is.
+        if self.live_end == self.successors {
+            return sentence;
+        }
+        if self.live_end.is_empty() {
+            sentence.push_str(&format!(
+                " None of them is live now: the line of successors ends buried, at {}.",
+                list(&self.ends_buried)
+            ));
+        } else {
+            sentence.push_str(&format!(
+                " The line of successors leads to the live end {}.",
+                list(&self.live_end)
+            ));
+            if !self.ends_buried.is_empty() {
+                sentence.push_str(&format!(
+                    " One branch of it ends buried, at {}.",
+                    list(&self.ends_buried)
+                ));
+            }
+        }
+        sentence
     }
 }
 
@@ -147,17 +204,99 @@ impl Engine {
             });
         };
         let (entity, body) = self.read_buried_body(id, record);
+        let ids = |slugs: &[String]| -> Vec<EntityId> {
+            slugs
+                .iter()
+                .map(|slug| EntityId::new(id.mem(), slug))
+                .collect()
+        };
+        let line = self.store.successor_line(id);
         Some(EntityView {
             entity,
             buried: Some(BuriedView {
                 record: record.clone(),
                 body,
-                successors: record
-                    .successors
-                    .iter()
-                    .map(|slug| EntityId::new(id.mem(), slug))
-                    .collect(),
+                successors: ids(&record.successors),
+                live_end: ids(&line.live_end),
+                ends_buried: ids(&line.ends_buried),
             }),
+        })
+    }
+
+    /// The successors a delete of `id` named, as the slugs its burial
+    /// record keeps: each a live entity of the same mem, other than
+    /// the entity itself, in the order named and without repeats. A
+    /// bare slug is read as a slug of the entity's own mem, and an id
+    /// under another name this workspace mounts the same branch under
+    /// names the same mem.
+    ///
+    /// Refuses [`EngineError::InvalidSuccessor`] naming every successor
+    /// that cannot be recorded, each with its reason. Where the delete
+    /// would bury nothing (the mem's storage keeps one state, or `id`
+    /// is a stub) there is no record to stand on, and every named
+    /// successor is refused for that. Pure read: the delete and its
+    /// preview take the same answer from it.
+    pub fn successors_for_burial(
+        &self,
+        id: &EntityId,
+        named: &[EntityId],
+    ) -> Result<Vec<String>, EngineError> {
+        use crate::burial::successor_reason as reason;
+        if named.is_empty() {
+            return Ok(Vec::new());
+        }
+        let buries = self.delete_would_bury(id);
+        let names = self.mount_names_of_the_branch(id.mem());
+        let mut slugs: Vec<String> = Vec::new();
+        let mut refused: Vec<crate::burial::SuccessorRefusal> = Vec::new();
+        for successor in named {
+            let slug = if successor.mem().is_empty() {
+                successor.0.as_str()
+            } else {
+                successor.path()
+            };
+            let here = EntityId::new(id.mem(), slug);
+            let why = if !buries {
+                Some(reason::NOTHING_BURIED)
+            } else if !successor.mem().is_empty() && !names.iter().any(|n| n == successor.mem()) {
+                Some(reason::OTHER_MEM)
+            } else if slug == id.path() {
+                Some(reason::SELF)
+            } else if self.store.get(&here).is_some_and(|e| !e.stub) {
+                None
+            } else if self.store.is_buried(&here) {
+                Some(reason::BURIED)
+            } else {
+                Some(reason::NOT_FOUND)
+            };
+            match why {
+                Some(reason) => {
+                    if !refused.iter().any(|r| r.successor == successor.0) {
+                        refused.push(crate::burial::SuccessorRefusal {
+                            successor: successor.0.clone(),
+                            reason,
+                        });
+                    }
+                }
+                None => {
+                    if !slugs.iter().any(|s| s == slug) {
+                        slugs.push(slug.to_string());
+                    }
+                }
+            }
+        }
+        if refused.is_empty() {
+            return Ok(slugs);
+        }
+        let shown = refused
+            .iter()
+            .map(|r| format!("`{}` ({})", r.successor, r.reason))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(EngineError::InvalidSuccessor {
+            id: id.to_string(),
+            refused,
+            shown,
         })
     }
 

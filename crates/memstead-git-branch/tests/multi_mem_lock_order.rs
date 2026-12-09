@@ -391,6 +391,7 @@ fn deferred_load_fails(verb: &str, git: bool) -> DeferredLoadOutcome {
                     DeleteEntityArgs {
                         id: id(LEFT, "alpha"),
                         expected_hash: memstead_base::ExpectedHash::Current(hash),
+                        successors: Vec::new(),
                     },
                     Actor::Cli,
                     None,

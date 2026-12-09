@@ -283,6 +283,7 @@ pub fn search(
             matched_terms,
             expansion: None,
             layer: scope.include_buried.then_some("front"),
+            successors: None,
         });
     }
 
@@ -569,6 +570,7 @@ pub fn list(
             matched_terms: None,
             expansion: None,
             layer: None,
+            successors: None,
         });
     }
 
@@ -809,6 +811,25 @@ fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec
                 }
                 score = matched as f32;
             }
+            // The successors the record names ride the hit, so a reader
+            // who finds what was buried also finds what carries it on.
+            let successors: Vec<EntityId> = record
+                .successors
+                .iter()
+                .map(|slug| EntityId::new(mem, slug))
+                .collect();
+            let carried_on = if successors.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; carried on by {}",
+                    successors
+                        .iter()
+                        .map(|id| format!("`{id}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
             hits.push(SearchHit {
                 id: entity_id,
                 title: record.title.clone(),
@@ -822,10 +843,10 @@ fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec
                 summary: Some(SummaryPair {
                     heading: "Buried".to_string(),
                     value: if record.summary.is_empty() {
-                        format!("left the front on {}", record.buried_at)
+                        format!("left the front on {}{carried_on}", record.buried_at)
                     } else {
                         format!(
-                            "{} (left the front on {})",
+                            "{} (left the front on {}{carried_on})",
                             record.summary, record.buried_at
                         )
                     },
@@ -835,6 +856,7 @@ fn buried_hits(store: &Store, scope: &SearchScope, query: Option<&Query>) -> Vec
                 matched_terms: None,
                 expansion: None,
                 layer: Some("buried"),
+                successors: Some(successors),
             });
         }
     }
@@ -994,6 +1016,7 @@ fn expand_hits(
                 via_direction,
             }),
             layer: scope.include_buried.then_some("front"),
+            successors: None,
         });
     }
 }

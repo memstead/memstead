@@ -2088,6 +2088,7 @@ fn an_engine_written_folder_mem_reconciles_clean() {
                 crate::engine::DeleteEntityArgs {
                     id: id.clone(),
                     expected_hash: crate::ExpectedHash::Current(hash),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),

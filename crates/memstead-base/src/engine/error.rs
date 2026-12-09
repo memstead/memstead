@@ -807,6 +807,24 @@ pub enum EngineError {
         buried_at: String,
         note: Option<String>,
     },
+    /// A delete named a successor that cannot stand on the burial
+    /// record: the id names nothing written, names a buried entity,
+    /// lies in another mem or is the entity being deleted, or the
+    /// delete buries nothing at all (a mem whose storage keeps one
+    /// state, a stub). Nothing was deleted. Every refused successor is
+    /// named with its reason ([`crate::burial::successor_reason`]).
+    #[error(
+        "the delete of {id} names a successor that cannot be recorded: {shown}; nothing was \
+         deleted. A successor is a live entity of the same mem, other than the entity itself, \
+         and is recorded where the delete buries (a mem whose storage keeps history)"
+    )]
+    InvalidSuccessor {
+        id: String,
+        refused: Vec<crate::burial::SuccessorRefusal>,
+        /// The refused successors as the message shows them:
+        /// `` `id` (reason) ``, comma-separated.
+        shown: String,
+    },
     /// A write would leave a declared bound above its limit and higher
     /// than it stood before ([`crate::ops::bounds::growth_past_a_limit`]).
     /// Nothing was written. A write that lowers the value or keeps it
@@ -1887,6 +1905,7 @@ impl EngineError {
             EngineError::StubNotRenamable { .. } => "STUB_NOT_RENAMABLE",
             EngineError::EntityBuried { .. } => "ENTITY_BURIED",
             EngineError::BoundExceeded { .. } => "BOUND_EXCEEDED",
+            EngineError::InvalidSuccessor { .. } => "INVALID_SUCCESSOR",
             EngineError::InvalidEntityId { .. } => "INVALID_ENTITY_ID",
             EngineError::EntityIdTooLong { .. } => "INVALID_ENTITY_ID",
             EngineError::InvalidWikiLinkTarget { .. } => "INVALID_WIKI_LINK_TARGET",
@@ -2664,6 +2683,10 @@ impl EngineError {
             | EngineError::StubNotRenamable { id }
             | EngineError::NotConflicted { id } => serde_json::json!({ "id": id }),
             EngineError::BoundExceeded { details, .. } => details.clone(),
+            EngineError::InvalidSuccessor { id, refused, .. } => serde_json::json!({
+                "id": id,
+                "refused": refused,
+            }),
             EngineError::EntityBuried {
                 id,
                 buried_at,

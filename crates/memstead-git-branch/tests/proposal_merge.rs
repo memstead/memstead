@@ -152,6 +152,7 @@ fn delete(engine: &mut memstead_base::Engine, id: (&str, &str)) {
                         .get_entity(&EntityId::new(id.0, id.1))
                         .map(|e| e.content_hash.clone()),
                 ),
+                successors: Vec::new(),
             },
             Actor::Cli,
             None,
@@ -933,6 +934,90 @@ fn a_merged_creation_onto_a_buried_id_restores_it_and_says_so() {
         assert!(
             engine.entity_view(&nu).is_none(),
             "the old id names nothing"
+        );
+    }
+}
+
+/// The successors a proposer named on a delete in the fork are taken
+/// over by the merge where they hold in the target: an entity the merge
+/// creates and one that stands there are kept, one the owner rejected
+/// is not. A rename the merge lands is followed by the target's burial
+/// records that name the renamed entity as a successor.
+#[test]
+fn a_merged_deletion_keeps_the_successors_that_hold_and_a_merged_rename_is_followed() {
+    let (tmp, mut engine) = staged();
+    // The target buries Omicron naming Delta, which the fork renames.
+    engine.set_identity(Some(OWNER.to_string()));
+    create(
+        &mut engine,
+        "specs",
+        "Omicron",
+        sections("omicron stood here", "seed"),
+        Vec::new(),
+    );
+    let naming = |engine: &mut memstead_base::Engine, id: (&str, &str), successors: &[&str]| {
+        let at = EntityId::new(id.0, id.1);
+        let expected_hash = memstead_base::ExpectedHash::from_token(
+            engine.get_entity(&at).map(|e| e.content_hash.clone()),
+        );
+        engine
+            .delete_entity(
+                DeleteEntityArgs {
+                    id: at,
+                    expected_hash,
+                    successors: successors
+                        .iter()
+                        .map(|slug| EntityId::new(id.0, slug))
+                        .collect(),
+                },
+                Actor::Cli,
+                None,
+                Some("condensed"),
+            )
+            .unwrap_or_else(|e| panic!("delete {id:?}: {e:?}"));
+    };
+    naming(&mut engine, ("specs", "omicron"), &["delta"]);
+
+    // The proposer deletes Gamma again, this time naming what carries
+    // it on: Eta (the fork creates it, the owner adopts it), Alpha (it
+    // stands in the target) and Theta (the owner rejects it).
+    engine.set_identity(Some(PROPOSER.to_string()));
+    create(
+        &mut engine,
+        "specs-fork",
+        "Gamma",
+        sections("gamma stands", "seed"),
+        Vec::new(),
+    );
+    naming(
+        &mut engine,
+        ("specs-fork", "gamma"),
+        &["eta", "alpha", "theta"],
+    );
+
+    engine.set_identity(Some(MERGER.to_string()));
+    let file = filled(&mut engine);
+    engine
+        .proposal_merge("specs-fork", &file, Actor::Cli, None, None)
+        .expect("the merge lands");
+    for engine in [&engine, &engine_from_workspace_root(tmp.path()).unwrap()] {
+        assert_eq!(
+            engine
+                .burial(&EntityId::new("specs", "gamma"))
+                .expect("gamma is buried in the target")
+                .successors,
+            ["eta", "alpha"],
+            "kept where they hold in the target; the rejected one is not"
+        );
+        let omicron = engine
+            .entity_view(&EntityId::new("specs", "omicron"))
+            .unwrap()
+            .buried
+            .expect("omicron is buried");
+        assert_eq!(
+            omicron.live_end,
+            [EntityId::new("specs", "delta-prime")],
+            "the record followed the rename the merge landed"
         );
     }
 }

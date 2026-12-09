@@ -55,6 +55,7 @@ fn delete(
         DeleteEntityArgs {
             id: id.clone(),
             expected_hash,
+            successors: Vec::new(),
         },
         Actor::Cli,
         None,
@@ -980,4 +981,353 @@ fn a_buried_entity_is_no_waypoint_and_a_bare_slug_finds_it() {
         )
         .unwrap_err();
     assert_eq!(err.code(), "ENTITY_BURIED", "{err}");
+}
+
+fn delete_naming(
+    engine: &mut Engine,
+    id: &EntityId,
+    note: &str,
+    successors: &[&EntityId],
+) -> Result<memstead_base::DeleteEntityOutcome, EngineError> {
+    let expected_hash = ExpectedHash::from_token(
+        engine
+            .get_entity(id)
+            .map(|entity| entity.content_hash.clone()),
+    );
+    engine.delete_entity(
+        DeleteEntityArgs {
+            id: id.clone(),
+            expected_hash,
+            successors: successors.iter().map(|s| (*s).clone()).collect(),
+        },
+        Actor::Cli,
+        None,
+        Some(note),
+    )
+}
+
+/// What a read of the buried `id` says of its successors: those the
+/// record names, the live end of their line, and where it ends buried.
+fn line(engine: &Engine, id: &EntityId) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let buried = engine
+        .entity_view(id)
+        .expect("the id answers")
+        .buried
+        .expect("as buried");
+    let ids = |ids: &[EntityId]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    (
+        ids(&buried.successors),
+        ids(&buried.live_end),
+        ids(&buried.ends_buried),
+    )
+}
+
+/// Criterion: a delete of A naming the live S records S; the buried
+/// read and a buried search hit show it. After S is buried naming T the
+/// read of A names T as the live end; after T is buried with no
+/// successor it says the line ends buried. Each standing holds in the
+/// engine that wrote it and in one that loads the mem afresh.
+#[test]
+fn a_burial_records_its_successors_and_the_read_follows_them_to_the_live_end() {
+    let (tmp, mut engine) = workspace();
+    let a = create(&mut engine, "Alpha", "alpha identity");
+    let s = create(&mut engine, "Sigma", "sigma identity");
+    let t = create(&mut engine, "Tau", "tau identity");
+    let both = |engine: &Engine, check: &dyn Fn(&Engine)| {
+        check(engine);
+        check(&engine_from_workspace_root(tmp.path()).unwrap());
+    };
+
+    let outcome = delete_naming(&mut engine, &a, "carried by sigma", &[&s]).expect("lands");
+    assert!(outcome.buried);
+    assert_eq!(outcome.successors.as_slice(), std::slice::from_ref(&s));
+    both(&engine, &|engine| {
+        assert_eq!(engine.burial(&a).unwrap().successors, ["sigma"]);
+        assert_eq!(
+            line(engine, &a),
+            (vec![s.to_string()], vec![s.to_string()], vec![])
+        );
+        let notice = engine
+            .entity_view(&a)
+            .unwrap()
+            .buried
+            .unwrap()
+            .notice("specs");
+        assert!(
+            notice.contains("Carried on by: `specs--sigma`."),
+            "{notice}"
+        );
+        assert!(!notice.contains("line of successors"), "{notice}");
+        let hit = engine
+            .search(&SearchScope {
+                query: Some(Query {
+                    any: vec!["Alpha".to_string()],
+                    ..Default::default()
+                }),
+                include_buried: true,
+                ..Default::default()
+            })
+            .unwrap()
+            .hits
+            .into_iter()
+            .find(|hit| hit.id == a)
+            .expect("the buried layer holds it");
+        assert_eq!(hit.successors, Some(vec![s.clone()]));
+        assert!(
+            hit.summary
+                .as_ref()
+                .unwrap()
+                .value
+                .contains("carried on by `specs--sigma`"),
+            "{:?}",
+            hit.summary
+        );
+    });
+
+    delete_naming(&mut engine, &s, "carried by tau", &[&t]).expect("lands");
+    both(&engine, &|engine| {
+        assert_eq!(
+            line(engine, &a),
+            (vec![s.to_string()], vec![t.to_string()], vec![])
+        );
+        let notice = engine
+            .entity_view(&a)
+            .unwrap()
+            .buried
+            .unwrap()
+            .notice("specs");
+        assert!(
+            notice.contains("The line of successors leads to the live end `specs--tau`."),
+            "{notice}"
+        );
+    });
+
+    delete(&mut engine, &t, "nothing carries it").expect("lands");
+    both(&engine, &|engine| {
+        assert_eq!(
+            line(engine, &a),
+            (vec![s.to_string()], vec![], vec![t.to_string()])
+        );
+        let view = engine.entity_view(&a).unwrap().buried.unwrap();
+        let notice = view.notice("specs");
+        assert!(
+            notice.contains("the line of successors ends buried, at `specs--tau`."),
+            "{notice}"
+        );
+        let wire = view.to_json();
+        assert_eq!(wire["successors"], serde_json::json!(["specs--sigma"]));
+        assert_eq!(wire["live_end"], serde_json::json!([]));
+        assert_eq!(wire["ends_buried"], serde_json::json!(["specs--tau"]));
+    });
+
+    // Tau comes back by a create under its title: it is live again, and
+    // the line of Alpha ends at it once more.
+    create(&mut engine, "Tau", "tau identity, again");
+    both(&engine, &|engine| {
+        assert_eq!(
+            line(engine, &a),
+            (vec![s.to_string()], vec![t.to_string()], vec![])
+        );
+    });
+}
+
+/// Refusal complement: a successor that does not exist, is buried, lies
+/// in another mem or is the entity itself refuses with the typed code,
+/// each named with its reason, and nothing is buried: the entity
+/// stands, no record is written and the branch does not move.
+#[test]
+fn a_successor_that_cannot_stand_refuses_the_delete_and_nothing_is_buried() {
+    let tmp = TempDir::new().unwrap();
+    init_real_mem_repo(
+        tmp.path(),
+        &[("specs", "default@1.0.0"), ("other", "default@1.0.0")],
+    );
+    let mut engine = engine_from_workspace_root(tmp.path()).expect("engine boots");
+    let a = create(&mut engine, "Alpha", "alpha identity");
+    let s = create(&mut engine, "Sigma", "sigma identity");
+    let gone = create(&mut engine, "Gone", "gone identity");
+    delete(&mut engine, &gone, "left").expect("lands");
+    let mut elsewhere = create_args("Elsewhere", "another mem");
+    elsewhere.mem = "other".to_string();
+    let elsewhere = engine
+        .create_entity(elsewhere, Actor::Cli, None, Some("made"))
+        .unwrap()
+        .id;
+    // A stub: Sigma points at an id nothing is written at.
+    let stub = EntityId::new("specs", "never-written");
+    engine
+        .relate(&s, &stub, "DEPENDS_ON", false, &CommitContext::internal())
+        .expect("a forward reference lands as a stub");
+    let tip = || {
+        let out = std::process::Command::new("git")
+            .arg("--git-dir")
+            .arg(tmp.path().join("mem-repo/.git"))
+            .args(["rev-parse", "refs/heads/specs"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let tip_before = tip();
+
+    let nowhere = EntityId::new("specs", "nowhere");
+    let cases: [(&EntityId, &str); 5] = [
+        (&nowhere, "not_found"),
+        (&stub, "not_found"),
+        (&gone, "buried"),
+        (&elsewhere, "other_mem"),
+        (&a, "self"),
+    ];
+    let before = engine.get_entity(&a).unwrap().content_hash.clone();
+    for (successor, reason) in cases {
+        let err = delete_naming(&mut engine, &a, "must not land", &[successor]).unwrap_err();
+        assert_eq!(err.code(), "INVALID_SUCCESSOR", "{successor}: {err}");
+        assert_eq!(
+            err.details(),
+            serde_json::json!({
+                "id": "specs--alpha",
+                "refused": [{ "successor": successor.to_string(), "reason": reason }],
+            }),
+            "{successor}"
+        );
+        assert!(err.to_string().contains("nothing was deleted"), "{err}");
+    }
+    // One good successor beside a bad one: the whole delete refuses,
+    // and every bad one is named.
+    let err = delete_naming(&mut engine, &a, "must not land", &[&s, &gone, &nowhere]).unwrap_err();
+    assert_eq!(
+        err.details()["refused"],
+        serde_json::json!([
+            { "successor": "specs--gone", "reason": "buried" },
+            { "successor": "specs--nowhere", "reason": "not_found" },
+        ])
+    );
+    assert_eq!(tip(), tip_before, "no refused delete moved the branch");
+    for engine in [&engine, &engine_from_workspace_root(tmp.path()).unwrap()] {
+        let alpha = engine.get_entity(&a).expect("Alpha stands");
+        assert!(!alpha.stub);
+        assert_eq!(alpha.content_hash, before);
+        assert!(engine.burial(&a).is_none(), "no record was written");
+    }
+
+    // The same call with the live successor alone lands; a bare slug is
+    // read as one of the entity's mem, and a repeat is kept once.
+    let bare = EntityId("sigma".to_string());
+    let outcome = delete_naming(&mut engine, &a, "carried by sigma", &[&s, &bare]).unwrap();
+    assert_eq!(outcome.successors.as_slice(), std::slice::from_ref(&s));
+    assert_eq!(engine.burial(&a).unwrap().successors, ["sigma"]);
+}
+
+/// A delete that buries nothing has no record a successor could stand
+/// on: a stub's delete refuses a named successor and says why.
+#[test]
+fn a_successor_on_a_delete_that_buries_nothing_is_refused() {
+    let (_tmp, mut engine) = workspace();
+    let s = create(&mut engine, "Sigma", "sigma identity");
+    let stub = EntityId::new("specs", "never-written");
+    engine
+        .relate(&s, &stub, "DEPENDS_ON", false, &CommitContext::internal())
+        .expect("a forward reference lands as a stub");
+    let err = engine
+        .delete_entity(
+            DeleteEntityArgs {
+                id: stub.clone(),
+                expected_hash: ExpectedHash::from_token(Some(String::new())),
+                successors: vec![s.clone()],
+            },
+            Actor::Cli,
+            None,
+            Some("must not land"),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), "INVALID_SUCCESSOR", "{err}");
+    assert_eq!(
+        err.details()["refused"],
+        serde_json::json!([{ "successor": "specs--sigma", "reason": "nothing_buried" }])
+    );
+    assert!(engine.get_entity(&stub).is_some(), "the stub stands");
+}
+
+/// A rename of a successor is followed by the records that name it, in
+/// the commit that moves it: the read of the buried entity names the
+/// new id, in this engine and in one that loads afresh.
+#[test]
+fn a_rename_of_a_successor_is_followed_by_the_record_that_names_it() {
+    let (tmp, mut engine) = workspace();
+    let a = create(&mut engine, "Alpha", "alpha identity");
+    let b = create(&mut engine, "Beta", "beta identity");
+    let s = create(&mut engine, "Sigma", "sigma identity");
+    delete_naming(&mut engine, &a, "carried by sigma", &[&s]).expect("lands");
+    delete_naming(&mut engine, &b, "carried by sigma too", &[&s]).expect("lands");
+    let hash = engine.get_entity(&s).unwrap().content_hash.clone();
+    let renamed = engine
+        .rename_entity(
+            RenameEntityArgs {
+                id: s.clone(),
+                new_title: "Sigma moved".to_string(),
+                expected_hash: ExpectedHash::Current(hash),
+            },
+            Actor::Cli,
+            None,
+            Some("moved"),
+        )
+        .expect("rename lands");
+    let moved = EntityId::new("specs", "sigma-moved");
+    assert_eq!(renamed.new_id, moved);
+    for engine in [&engine, &engine_from_workspace_root(tmp.path()).unwrap()] {
+        for buried in [&a, &b] {
+            assert_eq!(
+                line(engine, buried),
+                (vec![moved.to_string()], vec![moved.to_string()], vec![]),
+                "{buried}"
+            );
+        }
+    }
+}
+
+/// An archive seals, for a cited buried entity, the live entities its
+/// successors lead to: entities the archive carries. The buried one on
+/// the way is not named, and the installed mem's read names the live
+/// end as what carries the entity on.
+#[test]
+fn an_archive_seals_the_live_end_of_a_cited_buried_entitys_successors() {
+    let (tmp, mut engine) = workspace();
+    let a = create(&mut engine, "Alpha", "alpha identity");
+    let b = create(&mut engine, "Beta", "beta identity");
+    let s = create(&mut engine, "Sigma", "sigma identity");
+    let t = create(&mut engine, "Tau", "tau identity");
+    delete_naming(&mut engine, &a, "carried by sigma", &[&s]).expect("lands");
+    delete_naming(&mut engine, &s, "carried by tau", &[&t]).expect("lands");
+    engine
+        .relate(&b, &a, "DEPENDS_ON", false, &CommitContext::internal())
+        .expect("beta cites the buried alpha");
+    engine
+        .set_mem_version("specs", semver::Version::new(1, 0, 0), None)
+        .expect("version set");
+    let out = tmp.path().join("specs.mem");
+    engine.export_mem("specs", &out).expect("export");
+    let bytes = std::fs::read(&out).unwrap();
+    let entries = memstead_base::validator::archive::extract_entries(
+        &bytes,
+        &memstead_base::validator::ValidatorLimits::DEFAULT,
+    )
+    .expect("the archive validates");
+    let sealed = memstead_base::burial::BurialSidecar::from_bytes(
+        entries.burials_bytes.as_deref().expect("sealed records"),
+    )
+    .unwrap();
+    assert_eq!(sealed.get("alpha").unwrap().successors, ["tau"]);
+    assert!(sealed.get("sigma").is_none(), "uncited: not sealed");
+
+    let installed = Engine::from_archive_bytes(bytes).expect("the archive mounts");
+    let mem = installed.mounts()[0].mem.clone();
+    let tau = EntityId::new(&mem, "tau").to_string();
+    assert_eq!(
+        line(&installed, &EntityId::new(&mem, "alpha")),
+        (vec![tau.clone()], vec![tau], vec![])
+    );
 }

@@ -31,6 +31,19 @@ pub struct Args {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// An entity that carries this one's substance on: repeatable
+    /// `--successor <id>`. Each names a live entity of the same mem (a
+    /// bare slug is read as one of that mem). The burial record keeps
+    /// them, the buried entity's read and a buried search hit show
+    /// them, and the read follows a successor that was buried in turn
+    /// to the live end of the line. A successor that does not exist, is
+    /// buried, lies in another mem or is the entity itself refuses
+    /// `INVALID_SUCCESSOR` and nothing is deleted; so does any
+    /// successor on a delete that buries nothing (a folder mem, a
+    /// stub), reason `nothing_buried`. `--dry-run` refuses the same way.
+    #[arg(long = "successor", value_name = "ID")]
+    pub successor: Vec<String>,
+
     /// Agent-authored provenance note (≤280 chars). When
     /// `[mutations].require_notes = true` a missing note adds a
     /// `NOTE_MISSING` warning.
@@ -54,6 +67,11 @@ fn run_mem_repo(
 ) -> anyhow::Result<()> {
     let mut engine = memstead_base::OperationScope::begin(engine);
     let lookup_id = crate::setup::preflight_id(&mut engine, &id)?;
+    let successors: Vec<EntityId> = args
+        .successor
+        .iter()
+        .map(|s| EntityId::canonical(s))
+        .collect();
     if args.dry_run {
         let entity = engine
             .get_entity(&lookup_id)
@@ -64,14 +82,22 @@ fn run_mem_repo(
         let cited = referrers
             .is_cited()
             .then(|| engine.cited_burial_verdict(&entity));
+        // The preview takes the successors through the delete's own
+        // check, and refuses as the delete would.
+        let successors = engine
+            .successors_for_burial(&id, &successors)
+            .map_err(CliError::from_engine_op)?;
         return print_dry_run(
             ctx,
             &id,
-            &entity,
-            &referrers,
-            cited,
-            outgoing,
-            engine.delete_would_bury(&id),
+            Preview {
+                entity: &entity,
+                referrers: &referrers,
+                cited,
+                outgoing,
+                would_bury: engine.delete_would_bury(&id),
+                successors: &successors,
+            },
         );
     }
 
@@ -93,6 +119,7 @@ fn run_mem_repo(
         .delete_entity_with_ctx(
             &id,
             memstead_base::ExpectedHash::Current(current_hash),
+            successors,
             &ctx.commit_ctx_with_note(args.note.clone()),
         )
         .map_err(CliError::from_engine_op)?;
@@ -117,6 +144,9 @@ fn run_mem_repo(
         if let Some(line) = cited_by_line(&result.cited_by) {
             body.push_str(&format!("\n{line}"));
         }
+        if let Some(line) = successors_line(&result.successors) {
+            body.push_str(&format!("\n{line}"));
+        }
         // The same warnings line the filesystem branch and the sibling
         // verbs render: a `SHORT_ID_RESOLVED` or `NOTE_MISSING` hint
         // must not be visible only under `--json`.
@@ -137,6 +167,11 @@ fn run_filesystem(
     args: Args,
 ) -> anyhow::Result<()> {
     let lookup_id = crate::setup::preflight_id(&mut engine, &id)?;
+    let successors: Vec<EntityId> = args
+        .successor
+        .iter()
+        .map(|s| EntityId::canonical(s))
+        .collect();
     if args.dry_run {
         let entity = engine
             .get_entity(&lookup_id)
@@ -147,14 +182,22 @@ fn run_filesystem(
         let cited = referrers
             .is_cited()
             .then(|| engine.cited_burial_verdict(&entity));
+        // The preview takes the successors through the delete's own
+        // check, and refuses as the delete would.
+        let successors = engine
+            .successors_for_burial(&id, &successors)
+            .map_err(CliError::from_engine_op)?;
         return print_dry_run(
             ctx,
             &id,
-            &entity,
-            &referrers,
-            cited,
-            outgoing,
-            engine.delete_would_bury(&id),
+            Preview {
+                entity: &entity,
+                referrers: &referrers,
+                cited,
+                outgoing,
+                would_bury: engine.delete_would_bury(&id),
+                successors: &successors,
+            },
         );
     }
 
@@ -169,6 +212,7 @@ fn run_filesystem(
             DeleteEntityArgs {
                 id: id.clone(),
                 expected_hash: memstead_base::ExpectedHash::Current(current_hash),
+                successors,
             },
             Actor::Cli,
             None,
@@ -198,6 +242,9 @@ fn run_filesystem(
         if !outcome.cited_by.is_empty() {
             body["cited_by"] = serde_json::json!(outcome.cited_by);
         }
+        if !outcome.successors.is_empty() {
+            body["successors"] = serde_json::json!(outcome.successors);
+        }
         print_json(&body)?;
     } else {
         let mut body = format!(
@@ -212,6 +259,9 @@ fn run_filesystem(
             body.push_str(&format!("\n{line}"));
         }
         if let Some(line) = cited_by_line(&outcome.cited_by) {
+            body.push_str(&format!("\n{line}"));
+        }
+        if let Some(line) = successors_line(&outcome.successors) {
             body.push_str(&format!("\n{line}"));
         }
         if !outcome.warnings.is_empty() {
@@ -238,6 +288,34 @@ fn cited_by_line(cited_by: &[EntityId]) -> Option<String> {
     })
 }
 
+/// The line a delete prints for the successors its burial record
+/// holds.
+fn successors_line(successors: &[EntityId]) -> Option<String> {
+    (!successors.is_empty()).then(|| {
+        format!(
+            "- Carried on by: {} (recorded on the burial; a read of the buried entity names them)",
+            successors
+                .iter()
+                .map(|id| format!("`{id}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+/// What a delete preview is rendered from: the entity, who cites it and
+/// what the burial policy says of that, its outgoing edge count, what
+/// the delete would leave, and the successors its record would hold
+/// (slugs, already through the delete's own check).
+struct Preview<'a> {
+    entity: &'a memstead_base::Entity,
+    referrers: &'a memstead_base::DeleteReferrers,
+    cited: Option<memstead_base::CitedBurialVerdict>,
+    outgoing: usize,
+    would_bury: bool,
+    successors: &'a [String],
+}
+
 /// Render the dry-run preview, including the would-be verdict. The
 /// referrer classification comes straight from the engine's delete guard
 /// (`classify_delete_referrers`), so the preview's verdict matches what
@@ -246,16 +324,16 @@ fn cited_by_line(cited_by: &[EntityId]) -> Option<String> {
 /// keep the id as their target (the buried entity on a storage with
 /// history, a residual stub otherwise); none would remove cleanly. The agent can
 /// branch on the preview alone without re-encoding the deletion ruleset.
-fn print_dry_run(
-    ctx: &CliContext,
-    id: &EntityId,
-    entity: &memstead_base::Entity,
-    referrers: &memstead_base::DeleteReferrers,
-    cited: Option<memstead_base::CitedBurialVerdict>,
-    outgoing: usize,
-    would_bury: bool,
-) -> anyhow::Result<()> {
+fn print_dry_run(ctx: &CliContext, id: &EntityId, preview: Preview<'_>) -> anyhow::Result<()> {
     use memstead_base::CitedBurialVerdict as Verdict;
+    let Preview {
+        entity,
+        referrers,
+        cited,
+        outgoing,
+        would_bury,
+        successors,
+    } = preview;
     let (title, file_path, stub) = (&entity.title, &entity.file_path, entity.stub);
     let blocking = &referrers.write_referrers;
     let readonly = &referrers.readonly_referrers;
@@ -314,6 +392,12 @@ fn print_dry_run(
             // What the delete would leave, by the storage of the mem:
             // buried (readable from history, restorable) or final.
             "would_bury": would_bury && !would_refuse,
+            // The successors the burial record would hold, as ids of
+            // the mem; empty when none was named.
+            "successors": successors
+                .iter()
+                .map(|slug| EntityId::new(id.mem(), slug).to_string())
+                .collect::<Vec<_>>(),
             "dry_run": true,
         }))?;
     } else {
@@ -381,6 +465,16 @@ fn print_dry_run(
                     .to_string()
             },
         ];
+        if !successors.is_empty() {
+            lines.push(format!(
+                "- Successors: {} (the burial record would name them)",
+                successors
+                    .iter()
+                    .map(|slug| format!("`{}`", EntityId::new(id.mem(), slug)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         if !blocking.is_empty() {
             lines.push(String::new());
             lines.push(

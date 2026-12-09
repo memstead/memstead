@@ -144,6 +144,7 @@ fn delete(engine: &mut memstead_base::Engine, id: (&str, &str)) {
                         .get_entity(&EntityId::new(id.0, id.1))
                         .map(|e| e.content_hash.clone()),
                 ),
+                successors: Vec::new(),
             },
             Actor::Cli,
             None,

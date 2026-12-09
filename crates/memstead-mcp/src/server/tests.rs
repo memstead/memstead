@@ -5262,6 +5262,7 @@ fn test_memstead_delete_via_unified_engine_path() {
         note: None,
         role: None,
         identity: None,
+        successors: Vec::new(),
     }));
     assert!(
         !result.is_error.unwrap_or(false),
@@ -7521,6 +7522,7 @@ fn test_create_update_delete_cycle() {
 
         role: None,
         identity: None,
+        successors: Vec::new(),
     }));
     assert!(
         !result.is_error.unwrap_or(false),
@@ -8560,6 +8562,7 @@ fn delete_rejects_stale_hash() {
 
         role: None,
         identity: None,
+        successors: Vec::new(),
     }));
     assert!(
         result.is_error.unwrap_or(false),
@@ -13978,6 +13981,7 @@ mod f1_drift_on_error_paths {
             memstead_base::DeleteEntityArgs {
                 id: x.clone(),
                 expected_hash: memstead_base::ExpectedHash::Current(x_hash),
+                successors: Vec::new(),
             },
             Actor::Cli,
             Some(&client()),
@@ -14414,6 +14418,7 @@ mod a_bare_slug_resolves_against_the_view_the_verb_locks {
             note: None,
             role: None,
             identity: None,
+            successors: Vec::new(),
         }));
         assert_resolved("delete", &res);
     }
@@ -14669,6 +14674,7 @@ mod an_empty_expected_hash_is_a_missing_one {
                 note: None,
                 role: None,
                 identity: None,
+                successors: Vec::new(),
             })),
         );
         assert_eq!(entity_hash(&server, id), before, "the entity is unchanged");

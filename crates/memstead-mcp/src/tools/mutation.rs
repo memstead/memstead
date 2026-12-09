@@ -398,6 +398,11 @@ pub struct DeleteParams {
     // `required` list; a missing `Option` field parses as `None` anyway.
     #[schemars(required)]
     pub expected_hash: Option<String>,
+    #[schemars(
+        description = "Optional. The entities that carry this one's substance on: ids of live entities of the same mem (a bare slug is read as one of that mem). Kept on the burial record, shown on the buried entity's read (`_buried.successors`, with `live_end` and `ends_buried` following a successor that was buried in turn) and on a buried search hit. A successor that does not exist (`not_found`), is buried (`buried`), lies in another mem (`other_mem`) or is the entity itself (`self`) refuses INVALID_SUCCESSOR with `details.refused[]` of `{successor, reason}`, and nothing is deleted; so does any successor on a delete that buries nothing (a folder mem, a stub): `nothing_buried`."
+    )]
+    #[serde(default)]
+    pub successors: Vec<String>,
     #[schemars(description = NOTE_PARAM_DESCRIPTION)]
     pub note: Option<String>,
     #[schemars(description = ROLE_PARAM_DESCRIPTION)]

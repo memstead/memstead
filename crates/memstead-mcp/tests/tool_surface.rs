@@ -1391,6 +1391,11 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "relations_removed",
             "write_id",
             "warnings",
+            // The successors a delete names: the buried read's key for
+            // where their line leads, and the refusal of one that
+            // cannot stand on the record.
+            "live_end",
+            "INVALID_SUCCESSOR",
             // Error-envelope code + details field referenced literally.
             "EXPECTED_HASH_REQUIRED",
             "HASH_MISMATCH",

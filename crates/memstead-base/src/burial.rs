@@ -121,8 +121,9 @@ impl Default for BurialSidecar {
 }
 
 impl BurialRecord {
-    /// The record as a sealed archive carries it: the title, the type
-    /// and when the entity was buried, and nothing else.
+    /// The record as a sealed archive carries it: the title, the type,
+    /// when the entity was buried and `live_end`, the live entities its
+    /// successors lead to, and nothing else.
     ///
     /// An archive leaves its author's hands. The summary is text of the
     /// body the author removed, the note and the identity are the
@@ -130,7 +131,12 @@ impl BurialRecord {
     /// into a history the archive does not carry. What stays is what a
     /// reader of the archive already sees from the live entity that
     /// cites this one: that it existed, under which title and type.
-    pub fn sealed(&self) -> Self {
+    /// The live end is kept because it names entities the archive
+    /// carries anyway, and on an installed mem, which shows no body of
+    /// a buried entity, it is the one way on from an edge that ends at
+    /// one. A successor that was buried in turn is not named: only the
+    /// live entities its line leads to are.
+    pub fn sealed(&self, live_end: Vec<String>) -> Self {
         Self {
             title: self.title.clone(),
             entity_type: self.entity_type.clone(),
@@ -140,9 +146,50 @@ impl BurialRecord {
             buried_at: self.buried_at.clone(),
             note: None,
             identity: None,
-            successors: Vec::new(),
+            successors: live_end,
         }
     }
+}
+
+/// Where the successors named on a burial record lead: the live
+/// entities at the end of the line, and the buried ones it stops at.
+/// Slugs of one mem, in the order the line reaches them, without
+/// repeats.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SuccessorLine {
+    /// The live entities the line ends at. A successor that is live is
+    /// its own end; one that was buried in turn is followed through the
+    /// successors its own record names.
+    pub live_end: Vec<String>,
+    /// The buried entities the line stops at: each was named as a
+    /// successor (of the entity read or further down the line), is
+    /// buried itself and names no successor of its own.
+    pub ends_buried: Vec<String>,
+}
+
+/// Why a successor named on a delete cannot stand on the burial
+/// record. The closed vocabulary of `details.refused[].reason` on
+/// `INVALID_SUCCESSOR`.
+pub mod successor_reason {
+    /// No entity is written at the id (nothing, or a stub).
+    pub const NOT_FOUND: &str = "not_found";
+    /// The id names a buried entity.
+    pub const BURIED: &str = "buried";
+    /// The id lies in another mem than the entity being deleted.
+    pub const OTHER_MEM: &str = "other_mem";
+    /// The id is the entity being deleted.
+    pub const SELF: &str = "self";
+    /// The delete buries nothing (a mem whose storage keeps one state,
+    /// or a stub), so there is no record a successor could stand on.
+    pub const NOTHING_BURIED: &str = "nothing_buried";
+}
+
+/// One successor a delete named and the engine refused, with the
+/// reason ([`successor_reason`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuccessorRefusal {
+    pub successor: String,
+    pub reason: &'static str,
 }
 
 impl BurialSidecar {
@@ -152,16 +199,67 @@ impl BurialSidecar {
     /// and none for the rest. A buried entity nothing cites is no part
     /// of what the archive publishes: deleting an entity and then
     /// publishing the mem publishes nothing of it.
-    pub fn sealed_for_archive(&self, is_cited: impl Fn(&str) -> bool) -> Self {
+    pub fn sealed_for_archive(
+        &self,
+        is_cited: impl Fn(&str) -> bool,
+        is_live: impl Fn(&str) -> bool,
+    ) -> Self {
         Self {
             version: self.version,
             buried: self
                 .buried
                 .iter()
                 .filter(|(slug, _)| is_cited(slug))
-                .map(|(slug, record)| (slug.clone(), record.sealed()))
+                .map(|(slug, record)| {
+                    (
+                        slug.clone(),
+                        record.sealed(self.successor_line(slug, &is_live).live_end),
+                    )
+                })
                 .collect(),
         }
+    }
+
+    /// Follow the successors named on `slug`'s record to where they
+    /// lead ([`SuccessorLine`]). `is_live` says whether a slug names a
+    /// live entity of the mem. A slug is visited once, so a line that
+    /// came back on itself would end; the engine writes none (a
+    /// successor is live when it is named, and a restore drops the
+    /// record of the entity it brings back).
+    pub fn successor_line(&self, slug: &str, is_live: impl Fn(&str) -> bool) -> SuccessorLine {
+        let mut line = SuccessorLine::default();
+        let Some(record) = self.buried.get(slug) else {
+            return line;
+        };
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::from([slug]);
+        let mut queue: std::collections::VecDeque<&str> =
+            record.successors.iter().map(String::as_str).collect();
+        while let Some(next) = queue.pop_front() {
+            if !seen.insert(next) {
+                continue;
+            }
+            if is_live(next) {
+                line.live_end.push(next.to_string());
+                continue;
+            }
+            match self.buried.get(next) {
+                Some(buried) if !buried.successors.is_empty() => {
+                    queue.extend(buried.successors.iter().map(String::as_str));
+                }
+                _ => line.ends_buried.push(next.to_string()),
+            }
+        }
+        line
+    }
+
+    /// The slugs of the records that name `slug` as a successor, in
+    /// slug order: what a rename of that entity has to rewrite.
+    pub fn naming_as_successor(&self, slug: &str) -> Vec<String> {
+        self.buried
+            .iter()
+            .filter(|(_, record)| record.successors.iter().any(|s| s == slug))
+            .map(|(buried, _)| buried.clone())
+            .collect()
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
@@ -437,7 +535,9 @@ mod tests {
         cited.successors = vec!["other".to_string()];
         s.set("cited", cited);
         s.set("uncited", record("Uncited"));
-        let sealed = s.sealed_for_archive(|slug| slug == "cited");
+        // `other` is no live entity and has no record: the line ends
+        // there, and nothing of it is sealed.
+        let sealed = s.sealed_for_archive(|slug| slug == "cited", |_| false);
         assert_eq!(sealed.buried.len(), 1, "an uncited record is not sealed");
         let r = sealed.get("cited").unwrap();
         assert_eq!(
@@ -454,6 +554,72 @@ mod tests {
                 && r.successors.is_empty(),
             "{r:?}"
         );
+    }
+
+    /// A → S → T: the line of A is followed through the buried S to
+    /// the live T; once T is buried with no successor the line ends
+    /// buried there. A branch that ends buried stands beside one that
+    /// ends live.
+    #[test]
+    fn a_successor_line_is_followed_to_its_live_end_or_to_where_it_ends_buried() {
+        let naming = |title: &str, successors: &[&str]| {
+            let mut r = record(title);
+            r.successors = successors.iter().map(|s| s.to_string()).collect();
+            r
+        };
+        let mut s = BurialSidecar::default();
+        s.set("a", naming("A", &["s"]));
+        let line = s.successor_line("a", |slug| slug == "s");
+        assert_eq!(
+            (line.live_end, line.ends_buried),
+            (vec!["s".to_string()], vec![])
+        );
+
+        s.set("s", naming("S", &["t"]));
+        let line = s.successor_line("a", |slug| slug == "t");
+        assert_eq!(
+            (line.live_end, line.ends_buried),
+            (vec!["t".to_string()], vec![])
+        );
+
+        s.set("t", naming("T", &[]));
+        let line = s.successor_line("a", |_| false);
+        assert_eq!(
+            (line.live_end, line.ends_buried),
+            (vec![], vec!["t".to_string()])
+        );
+
+        s.set("b", naming("B", &["live", "t", "s"]));
+        let line = s.successor_line("b", |slug| slug == "live");
+        assert_eq!(
+            (line.live_end, line.ends_buried),
+            (vec!["live".to_string()], vec!["t".to_string()]),
+            "each slug once, however many ways lead to it"
+        );
+        assert_eq!(
+            s.successor_line("nothing", |_| true),
+            SuccessorLine::default()
+        );
+        assert_eq!(
+            s.naming_as_successor("t"),
+            vec!["b".to_string(), "s".to_string()]
+        );
+    }
+
+    /// A sealed record names the live entities its successors lead to
+    /// and none of the buried ones on the way.
+    #[test]
+    fn the_sealed_form_names_the_live_end_of_the_successors() {
+        let mut s = BurialSidecar::default();
+        let mut a = record("A");
+        a.successors = vec!["s".to_string()];
+        s.set("a", a);
+        let mut mid = record("S");
+        mid.successors = vec!["t".to_string()];
+        s.set("s", mid);
+        let sealed = s.sealed_for_archive(|slug| slug == "a", |slug| slug == "t");
+        assert_eq!(sealed.buried.len(), 1);
+        assert_eq!(sealed.get("a").unwrap().successors, vec!["t".to_string()]);
     }
 
     #[test]

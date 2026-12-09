@@ -375,6 +375,8 @@ A mem has a **front** and a **depth**. The front is what the branch tip holds: t
 
 **The burial record.** One row per buried entity, engine-owned, kept under `.memstead/burials/` on the mem's branch and outside every entity's content hash: the title and type the entity had, one line of its lead section, the path it lived at, the write that last held its body, when it was buried, the caller's note and identity, and the entities named as carrying its substance on. A record never holds a body.
 
+**Successors.** A delete may name the entities that carry the buried one's substance on: live entities of the same mem (`--successor`, `successors`). The record keeps them, the read of the buried entity and a buried search hit show them, and the read follows a successor that was buried in turn through its own record: it names the live entities the line ends at (`live_end`), or says that the line ends buried (`ends_buried`). A rename of a successor is followed by the records that name it. A successor that does not exist, is buried, lies in another mem or is the entity itself refuses the delete (`INVALID_SUCCESSOR`), and so does any successor on a delete that buries nothing. The engine merges nothing and writes no prose: whoever condenses several entities into one writes that one, and names it where the others are buried.
+
 **What a buried entity still is.**
 
 - **Readable.** A read of the id (`memstead entity`, `memstead_entity`) returns the last body from history and says that it is buried, with the record beside it. Loading a mem reads no buried body.
@@ -386,7 +388,7 @@ A mem has a **front** and a **depth**. The front is what the branch tip holds: t
 
 **A cited entity.** Whether an entity that others still cite may be buried is the schema's to say, per type (`burial.cited`). By default the delete refuses until the citations are cut (`HAS_INCOMING_REFS`). A type may allow it, or allow it on a fresh confirming check by an identity that wrote none of the entity. The citing entities are then not rewritten: their edges resolve to the buried entity, and the `vital_signs` health axis counts how much of the front cites the buried layer. An uncited entity is buried freely.
 
-**Where there is no depth.** A folder mem and an in-memory mem hold one state and nothing behind it. A delete there is final, writes no record and says so. A sealed archive carries a reduced record (title, type, when it was buried) for each buried entity a live one still cites, and nothing of the others: an installed mem resolves an edge to a buried entity and says that the body is not carried, and deleting an entity before publishing a mem publishes nothing of it beyond what a citation already shows.
+**Where there is no depth.** A folder mem and an in-memory mem hold one state and nothing behind it. A delete there is final, writes no record and says so. A sealed archive carries a reduced record (title, type, when it was buried, and the live entities its successors lead to) for each buried entity a live one still cites, and nothing of the others: an installed mem resolves an edge to a buried entity and says that the body is not carried, and deleting an entity before publishing a mem publishes nothing of it beyond what a citation already shows.
 
 ### Rationale
 

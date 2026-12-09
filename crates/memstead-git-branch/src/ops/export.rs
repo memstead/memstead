@@ -398,7 +398,16 @@ pub fn export_mem_from_branch_to_bytes(
                 .map(|id| id.path().to_string())
                 .collect()
         };
-        let sealed = sealed.sealed_for_archive(|slug| cited.contains(slug));
+        // A cited record keeps the live entities its successors lead
+        // to: entities this archive carries, and the way on from an
+        // edge that ends at a buried one.
+        let live: std::collections::HashSet<&str> = blobs
+            .iter()
+            .filter(|b| !b.path.starts_with(".memstead/"))
+            .filter_map(|b| b.path.strip_suffix(".md"))
+            .collect();
+        let sealed =
+            sealed.sealed_for_archive(|slug| cited.contains(slug), |slug| live.contains(slug));
         (!sealed.is_empty()).then(|| sealed.to_bytes())
     };
     // A hierarchical mem publishes under its leaf, so every link that

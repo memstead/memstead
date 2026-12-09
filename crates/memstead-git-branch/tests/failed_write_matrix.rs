@@ -1902,6 +1902,7 @@ fn run_verb(verb: Verb, engine: &mut Engine) -> Result<Result<Vec<String>, Strin
             let args = DeleteEntityArgs {
                 id: id("gamma"),
                 expected_hash: memstead_base::ExpectedHash::from_token(hash_of(engine, "gamma")),
+                successors: Vec::new(),
             };
             engine.delete_entity(args, actor, None, note)?.warnings
         }
@@ -1913,6 +1914,7 @@ fn run_verb(verb: Verb, engine: &mut Engine) -> Result<Result<Vec<String>, Strin
             let args = DeleteEntityArgs {
                 id: id("ghost"),
                 expected_hash: memstead_base::ExpectedHash::Current(String::new()),
+                successors: Vec::new(),
             };
             engine.delete_entity(args, actor, None, note)?.warnings
         }

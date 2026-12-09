@@ -551,6 +551,7 @@ fn references_edges_round_trip_across_full_crud_cycle() {
             crate::engine::DeleteEntityArgs {
                 id: renamed.new_id.clone(),
                 expected_hash: crate::ExpectedHash::Current(renamed.content_hash.clone()),
+                successors: Vec::new(),
             },
             actor,
             Some(&client),

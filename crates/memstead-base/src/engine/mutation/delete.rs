@@ -301,6 +301,15 @@ impl Engine {
         let file_path = entity.file_path.clone();
         let entity_is_stub = entity.stub;
 
+        // The successors the caller named, checked before the referrer
+        // guard and before anything is staged: each a live entity of
+        // this mem. One that is not refuses the whole delete, so no
+        // burial lands with a pointer the caller meant and the record
+        // does not hold. What the caller wrote is judged before what
+        // the graph holds, so the answer to a wrong successor does not
+        // depend on who cites the entity.
+        let successors = self.successors_for_burial(id, &args.successors)?;
+
         // Partition incoming refs by the source mem's mount capability
         // (Write-Mem referrers block; ReadOnly trigger the residual-stub
         // demotion). The classification is shared with the CLI
@@ -382,7 +391,7 @@ impl Engine {
                         .filter(|n| !n.is_empty())
                         .map(String::from),
                     identity: self.current_identity().map(String::from),
-                    successors: Vec::new(),
+                    successors: successors.clone(),
                 })
         } else {
             None
@@ -501,22 +510,28 @@ impl Engine {
             orphan_stubs_removed,
             buried,
             cited_by,
+            successors: successors
+                .iter()
+                .map(|slug| EntityId::new(id.mem(), slug))
+                .collect(),
             warnings,
         })
     }
 
     /// Positional + CommitContext wrapper around
-    /// [`Self::delete_entity`]. Bundles `id` + `expected_hash` into
-    /// a [`DeleteEntityArgs`].
+    /// [`Self::delete_entity`]. Bundles `id`, `expected_hash` and the
+    /// named successors into a [`DeleteEntityArgs`].
     pub fn delete_entity_with_ctx(
         &mut self,
         id: &EntityId,
         expected_hash: crate::ExpectedHash,
+        successors: Vec<EntityId>,
         ctx: &CommitContext<'_>,
     ) -> Result<DeleteEntityOutcome, EngineError> {
         let args = DeleteEntityArgs {
             id: id.clone(),
             expected_hash,
+            successors,
         };
         self.delete_entity(args, ctx.actor, ctx.client.as_ref(), ctx.note.as_deref())
     }
@@ -575,6 +590,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: seeded.id.clone(),
                     expected_hash: crate::ExpectedHash::Current(seeded.content_hash.clone()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -618,6 +634,7 @@ mod tests {
                     DeleteEntityArgs {
                         id: made.id.clone(),
                         expected_hash: crate::ExpectedHash::Current(made.content_hash.clone()),
+                        successors: Vec::new(),
                     },
                     actor,
                     Some(&client),
@@ -677,6 +694,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: seeded.id.clone(),
                     expected_hash: crate::ExpectedHash::Current(seeded.content_hash.clone()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -735,6 +753,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: seeded.id.clone(),
                     expected_hash: crate::ExpectedHash::Current(seeded.content_hash.clone()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -762,6 +781,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: seeded.id.clone(),
                     expected_hash: crate::ExpectedHash::Current("nope".to_string()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -839,6 +859,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: stub_id.clone(),
                     expected_hash: crate::ExpectedHash::Current("definitely-non-empty".to_string()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -905,6 +926,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: stub_id.clone(),
                     expected_hash: crate::ExpectedHash::Current(String::new()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -973,6 +995,7 @@ mod tests {
                             .get_entity(&target.id)
                             .map(|e| e.content_hash.clone()),
                     ),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -1036,6 +1059,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: source.id.clone(),
                     expected_hash: crate::ExpectedHash::Current(related.content_hash.clone()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -1090,6 +1114,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: source.id.clone(),
                     expected_hash: crate::ExpectedHash::Current(related.content_hash.clone()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),
@@ -1190,6 +1215,7 @@ mod tests {
                 DeleteEntityArgs {
                     id: target.id.clone(),
                     expected_hash: crate::ExpectedHash::Current(target.content_hash.clone()),
+                    successors: Vec::new(),
                 },
                 actor,
                 Some(&client),

@@ -89,6 +89,20 @@ impl Store {
         self.burial(id).is_some()
     }
 
+    /// Where the successors named on `id`'s burial record lead, by the
+    /// front this store holds ([`crate::burial::BurialSidecar::successor_line`]).
+    /// Empty for an id that is not buried and for a record that names
+    /// no successor.
+    pub fn successor_line(&self, id: &EntityId) -> crate::burial::SuccessorLine {
+        let Some(sidecar) = self.burials.get(id.mem()) else {
+            return crate::burial::SuccessorLine::default();
+        };
+        sidecar.successor_line(id.path(), |slug| {
+            self.get(&EntityId::new(id.mem(), slug))
+                .is_some_and(|e| !e.stub)
+        })
+    }
+
     /// Every burial record of `mem`, by the entity's slug (the part of
     /// its id after the mem), in slug order.
     pub fn burials_of(
@@ -138,6 +152,35 @@ impl Store {
                     entity.stub_kind = Some(crate::entity::StubKind::Buried);
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// The slugs of `id`'s mem whose burial records name `id` as a
+    /// successor: what a rename of `id` rewrites in the same write.
+    pub fn burials_naming_successor(&self, id: &EntityId) -> Vec<String> {
+        self.burials
+            .get(id.mem())
+            .map(|sidecar| sidecar.naming_as_successor(id.path()))
+            .unwrap_or_default()
+    }
+
+    /// Follow a rename in the burial records this store holds: every
+    /// record of `old`'s mem that names `old` as a successor names
+    /// `new_slug` instead (a rename that just landed).
+    pub fn rename_successor(&mut self, old: &EntityId, new_slug: &str) {
+        let Some(sidecar) = self.burials.get_mut(old.mem()) else {
+            return;
+        };
+        if sidecar.naming_as_successor(old.path()).is_empty() {
+            return;
+        }
+        self.generation += 1;
+        for record in std::sync::Arc::make_mut(sidecar).buried.values_mut() {
+            for successor in &mut record.successors {
+                if successor == old.path() {
+                    *successor = new_slug.to_string();
+                }
             }
         }
     }

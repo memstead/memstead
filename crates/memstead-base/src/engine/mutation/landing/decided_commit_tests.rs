@@ -672,6 +672,7 @@ mod a_peer_with_a_cut_off_commit {
                     crate::engine::DeleteEntityArgs {
                         id: id(mem, slug),
                         expected_hash: crate::ExpectedHash::Missing,
+                        successors: Vec::new(),
                     },
                     actor,
                     Some(&client),

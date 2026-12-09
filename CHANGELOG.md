@@ -9,6 +9,53 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **A delete names the successors of what it buries.** `memstead
+  delete --successor <id>` (repeatable) and `successors` on
+  `memstead_delete` take the entities that carry the deleted one's
+  substance on: live entities of the same mem. The burial record keeps
+  them and the delete's reply repeats them (`successors`).
+  - A reader is led on. The read of a buried entity shows them
+    (`_buried.successors`, the lines `_buried_successors` and
+    `_buried_live_end` in the text, and the notice) and follows a
+    successor that was buried in turn through its own record:
+    `live_end` names the live entities the line ends at, `ends_buried`
+    the buried ones it stops at, and with an empty `live_end` the
+    notice says that the line ends buried. A buried search hit carries
+    `successors` and names them in its summary line.
+  - A successor that cannot stand refuses the delete with the new code
+    `INVALID_SUCCESSOR`, before anything is staged. `details.refused`
+    names each with its reason: `not_found` (nothing is written at the
+    id), `buried`, `other_mem`, `self`, and `nothing_buried` for any
+    successor on a delete that buries nothing (a folder mem, a stub).
+    `memstead delete --dry-run` takes the same check and refuses the
+    same way; otherwise its preview lists the successors.
+  - The record follows the mem. A rename of a successor rewrites the
+    records that name it in the commit that moves it. A deletion a
+    proposal merge lands keeps the successors the proposer named where
+    they hold in the target (an entity the merge creates, or one that
+    stands and that the merge does not remove). A sealed archive keeps,
+    for a cited buried entity, the live entities its successors lead
+    to, so an installed mem names what carries it on.
+  - `DeleteEntityArgs` gains the field `successors` and
+    `Engine::delete_entity_with_ctx` a parameter of the same name;
+    `BurialRecord::sealed` and `BurialSidecar::sealed_for_archive` take
+    the live end. Embedders pass an empty list to keep what they had.
+- **The plugin's tidy skill makes room where a mem's bounds call for
+  it.** `/tidy` reads the health axis `bounds` with its other findings.
+  When a bound over a mem or a type (`entity_count`, `total_tokens`)
+  stands at `warn` or above, it takes one more step: it reads the
+  type's guidance and burial declaration, proposes burials in a stated
+  order (uncited entities first, then entities whose substance a newer
+  entity already carries, then cited entities condensed into one where
+  the type's burial declaration allows it), and applies what was
+  approved: every burial with a note, and with `successors` naming the
+  entity that carries the buried one on wherever one does. Where the
+  declaration asks for a check, the entity waits for it and the skill
+  never records that check itself. With every bound below `warn` it
+  proposes no removal for room, and a bound on one entity is answered
+  on that entity. On a folder mem, where a delete is final, it proposes
+  shrinking and splitting first, names every removal as final on that
+  storage and calls none a burial. The skill roster is unchanged.
 - **A schema declares bounds on the front of a mem.** A type, and the
   schema manifest for the whole mem, take a `bounds:` list. The kinds
   are a closed list: `entity_count` and `total_tokens` (of a type or of

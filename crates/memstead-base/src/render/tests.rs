@@ -24,6 +24,7 @@ fn make_hit(id: &str, title: &str, entity_type: &str, sections: &[(&str, &str)])
         matched_terms: None,
         expansion: None,
         layer: None,
+        successors: None,
         // Test fixtures exercise the render-time fallback (default-schema
         // lookup); the engine-precomputed path is set in the search op.
         summary: None,

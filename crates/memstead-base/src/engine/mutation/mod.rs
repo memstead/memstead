@@ -914,6 +914,33 @@ pub(crate) fn stage_burial_sidecar(
     Ok(true)
 }
 
+/// Stage a rename into the burial records that name the renamed
+/// entity as a successor: in each record of `naming` (slugs of buried
+/// entities of `mem`), the successor `old_slug` becomes `new_slug`.
+/// Staged into the commit that moves the entity, so no state exists
+/// in which a record points at a slug nothing carries. A no-op for a
+/// record that does not name `old_slug`.
+pub(crate) fn stage_burial_successor_rename(
+    backend: &dyn crate::backend::MemBackend,
+    mem: &str,
+    naming: &[String],
+    old_slug: &str,
+    new_slug: &str,
+) -> Result<(), EngineError> {
+    for buried in naming {
+        stage_burial_sidecar(backend, mem, buried, |shard| {
+            if let Some(record) = shard.buried.get_mut(buried) {
+                for successor in &mut record.successors {
+                    if successor == old_slug {
+                        *successor = new_slug.to_string();
+                    }
+                }
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// True when `schema` declares `rel_type` as a derivation
 /// (`derivation: true` on the relationship definition) — the
 /// predicate every write path shares, so baseline recording cannot
