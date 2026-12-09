@@ -89,6 +89,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   when the write it names (`checked_write`) is a write of that entity
   in the mem's own history: a record that stands among a mem's rows by
   the mem's name alone, or one that names no write, buries nothing.
+  The newest record under the entity's id decides, and one that cannot
+  be placed refuses.
   Without a confirming check the refusal's `details.burial_check` names the kind and
   the standing, and the message says so. The citing entities are
   not rewritten, their `_hash` stays and their edges resolve to the
@@ -162,6 +164,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     so every mount of a branch reads and writes one set of rows, each
     read under the name the mem has in the workspace that reads it.
   - A rename moves the ref in the transaction that moves the branch.
+  - A fetch reads the rows of a branch's ref under the mem's name as it
+    stands, as a local read does. Rows recorded while the mem carried
+    another name were dropped on the way into another workspace.
   - A delete keeps the rows listed under the mem's name, as before
     (`memstead checks --mem <name>`), and marks them as a deleted
     mem's (`refs/memstead/checks-vanished/<name>`). A fork or a rename

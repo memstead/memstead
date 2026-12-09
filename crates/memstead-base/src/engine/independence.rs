@@ -576,17 +576,20 @@ impl Engine {
     }
 
     /// The standing a burial reads for `entity` under check kind `kind`
-    /// (`burial.cited: check`), from the rows the mem's store holds. It
+    /// (`burial.cited: check`), from the rows this workspace holds for
+    /// the mem (its store and the workspace's ledger file). It
     /// differs from the self-check
     /// transition gate's reading in four ways, each because a burial
     /// asks "may this entry leave the front on this check", which is
     /// about the entry as it stands:
     ///
-    /// - A row is read only when the write it names
+    /// - A row confirms only when the write it names
     ///   ([`CheckRecord::checked_write`]) is a write of this entity in
     ///   this mem's history. A row is filed under a mem's name, a name
     ///   can pass to another mem, and a row that names a write of
-    ///   another history (or none) is no check of this entry.
+    ///   another history (or none) is no check of this entry. The
+    ///   newest row under the entity's id still decides: one that
+    ///   cannot be placed refuses.
     /// - The checker is compared with the entity's own writers and with
     ///   no one else. The gate compares the checker of an entity that
     ///   verifies a plan with the plan's executors, which answers "was
@@ -604,20 +607,15 @@ impl Engine {
         entity: &crate::entity::Entity,
         kind: &str,
     ) -> CheckStanding {
-        // A burial exists only on a mem whose storage keeps history, and
-        // such a mem's check rows live in its store. The rows a
-        // workspace keeps in its own ledger file are keyed by a mem
-        // name and nothing else (a folder mem's rows, mostly), so a
-        // git-branch mem that comes to answer to such a name would read
-        // another mem's rows there. The burial reads the store alone.
         let never_checked = CheckStanding {
             state: CheckState::NeverChecked,
             independence: None,
             role: crate::vcs::Role::Unspecified,
         };
-        let Some(gitdir) = self.checks_store_gitdir(&entity.mem) else {
+        // A burial exists only on a mem whose storage keeps history.
+        if self.checks_store_gitdir(&entity.mem).is_none() {
             return never_checked;
-        };
+        }
         let touches = self.mem_touches(&entity.mem);
         let story = touches.story(&entity.id.0);
         // The notes name the entities a write was about. The storage
@@ -661,25 +659,43 @@ impl Engine {
         // write whose result the checker saw. It is a check of this
         // entity when that write is one of the entity's own in this
         // mem's history, and of nothing here otherwise. The name a row
-        // is filed under decides nothing: a name can pass from one mem
+        // is filed under places nothing: a name can pass from one mem
         // to another (a rename, a fork, a mount under another name, a
         // mem made anew under a name that was given up), and rows can
-        // reach a store by name (a workspace's ledger file moved in, a
+        // reach a mem's rows by name (a workspace's ledger file, a
         // fetch from a remote whose branch of this name is another
         // mem). A row that names no write (one an engine older than the
-        // field recorded, or one on an entity no write names) cannot be
-        // placed and is no check a burial reads.
-        let rows: Vec<CheckRecord> = self
-            .store_check_rows(&gitdir, &entity.mem)
-            .iter()
-            .filter(|row| {
-                row.checked_write
-                    .as_deref()
-                    .is_some_and(|seen| writes.iter().any(|t| t.reference == seen))
-            })
-            .cloned()
-            .collect();
-        let latest = CheckLedger::composed(None, rows).latest_for_wire_kind(&entity.id.0, kind);
+        // field recorded) cannot be placed.
+        let placed = |row: &CheckRecord| {
+            row.checked_write
+                .as_deref()
+                .is_some_and(|seen| writes.iter().any(|t| t.reference == seen))
+        };
+        // Every row this workspace holds under the entity's id is read,
+        // from the mem's store and from the workspace's ledger file, and
+        // the newest decides, as at every gate. Only a placed row can
+        // confirm. A newest row that cannot be placed never does: it
+        // keeps its own refusing state, or reads `unconfirmable` where
+        // it would have confirmed. So a row filed here by name can stand
+        // in the way of a burial until the entity is checked again, and
+        // can never open one; and a refusing row whose write has left
+        // the history (a branch reset) still refuses. With no placed row
+        // at all the entity was never checked.
+        let all = self.check_ledger_for_mem(&entity.mem);
+        let any_placed = CheckLedger::composed(
+            None,
+            all.rows_for_mem(&entity.mem)
+                .into_iter()
+                .filter(|row| placed(row))
+                .collect(),
+        )
+        .latest_for_wire_kind(&entity.id.0, kind)
+        .is_some();
+        if !any_placed {
+            return never_checked;
+        }
+        let latest = all.latest_for_wire_kind(&entity.id.0, kind);
+        let latest_is_placed = latest.as_ref().is_some_and(placed);
         let current_pin = self.schema_pin(&entity.mem).map(|s| s.as_display());
         let state = crate::check::derive_state_pinned(
             latest.as_ref(),
@@ -710,8 +726,9 @@ impl Engine {
                 ..standing
             };
         };
-        // The history could not be read: nothing can be compared.
-        if history_unreadable {
+        // The newest row is no check of a write of this entity, or the
+        // history could not be read: nothing can be compared.
+        if !latest_is_placed || history_unreadable {
             return CheckStanding {
                 independence: Some(Independence::Unconfirmable),
                 ..standing

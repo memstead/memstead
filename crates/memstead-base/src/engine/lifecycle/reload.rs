@@ -71,6 +71,7 @@ impl Engine {
                     self.load_warnings.retain(|w| match w {
                         crate::ops::WarningHint::SuspiciousNestedPrefix { resolved_id, .. } => {
                             store.get(resolved_id).is_none_or(|e| e.stub)
+                                && !store.is_buried(resolved_id)
                         }
                         _ => true,
                     });

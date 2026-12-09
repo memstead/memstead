@@ -875,8 +875,33 @@ pub struct BurialPolicy {
     /// The check kind `cited: check` reads: `verification`,
     /// `conformance`, or an `x-<name>` kind. Required under `check`,
     /// refused under the other two values.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kind_as_written"
+    )]
     pub check_kind: Option<String>,
+}
+
+/// Take whatever stands under `check_kind` as text, as
+/// [`cited_as_written`] does for `cited`: nothing for an empty value, a
+/// scalar as written, a list or a map in its YAML form on one line, so
+/// the loader refuses a malformed kind by name.
+fn kind_as_written<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_yaml_ng::Value::deserialize(deserializer)? {
+        serde_yaml_ng::Value::Null => None,
+        serde_yaml_ng::Value::String(text) => Some(text),
+        other => Some(
+            serde_yaml_ng::to_string(&other)
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+    })
 }
 
 /// Take whatever stands under `cited` as text: a scalar as written, a

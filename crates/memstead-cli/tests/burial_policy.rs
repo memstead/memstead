@@ -952,6 +952,187 @@ fn a_mem_made_anew_under_a_deleted_mems_name_starts_unchecked() {
     refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
 }
 
+/// The newest record under the entity's id decides, also when it can no
+/// longer be placed: a failed check of a write that a branch reset took
+/// out of the history still refuses, and the older confirming record
+/// does not come back to decide.
+#[test]
+fn a_failed_check_whose_write_left_the_history_still_refuses() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    note(&ws, "kept", "Alpha", "The cited one.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites by an edge.", "writer-a");
+    let cite = json(
+        &ws,
+        &[
+            "relate",
+            "kept--beta",
+            "RELATES_TO",
+            "kept--alpha",
+            "--note",
+            "cite",
+        ],
+    );
+    let before = cite["write_id"].as_str().expect("a write id").to_string();
+    check(&ws, "kept--alpha", "ok", "checker-b");
+    // A write of Alpha that leaves its content hash as it was.
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--alpha",
+            "--anchor",
+            r#"{"artifact":"widgets/schema.yaml","grain":"file","class":"informed-by"}"#,
+            "--identity",
+            "writer-d",
+            "--role",
+            "author",
+        ],
+    );
+    check(&ws, "kept--alpha", "failed", "checker-c");
+    let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`check_failed`"), "{stderr}");
+
+    ok(&ws, &["branch-reset", "kept", &before]);
+    let preview = json(&ws, &["delete", "kept--alpha", "--dry-run"]);
+    assert_eq!(
+        preview["cited_burial"]["standing"], "check_failed",
+        "{preview}"
+    );
+    let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`check_failed`"), "{stderr}");
+}
+
+/// A row recorded while the mem carried another name is the mem's row in
+/// every workspace that fetches the mem's rows, as it is where it was
+/// recorded.
+#[test]
+fn a_fetch_brings_the_rows_recorded_under_an_earlier_name() {
+    let declaration = "burial:\n  cited: check\n  check_kind: x-burial\n";
+    let root = TempDir::new().unwrap();
+    let a = store(root.path(), declaration);
+    note(&a, "kept", "Alpha", "No links.", "writer-a");
+    note(&a, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    check(&a, "kept--alpha", "ok", "checker-b");
+    ok(&a, &["workspace", "allow-delete", "*"]);
+    ok(&a, &["mem", "rename", "kept", "tmp", "--identity", "op"]);
+    check(&a, "tmp--alpha", "failed", "checker-c");
+    ok(&a, &["mem", "rename", "tmp", "kept", "--identity", "op"]);
+    let stderr = refused(&a, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`check_failed`"), "{stderr}");
+
+    let b = root.path().join("b");
+    fs::create_dir_all(&b).unwrap();
+    ok(&b, &["mem-repo", "init", "."]);
+    ok(&b, &["workspace", "allow-create", "--schema", "*", "*"]);
+    ok(&b, &["workspace", "allow-delete", "*"]);
+    package(&b, declaration);
+    ok(&b, &["schema", "install", "widgets"]);
+    let gitdir = a.join("mem-repo/.git");
+    ok(
+        &b,
+        &["mem-repo", "remote-add", "src", gitdir.to_str().unwrap()],
+    );
+    ok(
+        &b,
+        &[
+            "mem",
+            "mount",
+            "kept",
+            "--remote",
+            "src",
+            "--capability",
+            "write",
+            "--schema",
+            "widgets@0.1.0",
+            "--operator-mode",
+        ],
+    );
+    let listed = ok(&b, &["checks", "--mem", "kept", "--json"]);
+    assert!(
+        listed.contains("checker-b") && listed.contains("checker-c"),
+        "both rows arrived: {listed}"
+    );
+    let stderr = refused(&b, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`check_failed`"), "{stderr}");
+}
+
+/// A citation from another mem keeps resolving after the burial,
+/// whatever the order the two mems were mounted in and however the
+/// target's mem is loaded: health raises no warning about the link, and
+/// the plain entity read marks the buried target also when the
+/// target's mem is loaded on first use.
+#[test]
+fn a_citation_from_another_mem_resolves_whatever_the_mount_order_and_lifecycle() {
+    let root = TempDir::new().unwrap();
+    let ws = root.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["mem-repo", "init", "."]);
+    ok(&ws, &["workspace", "allow-create", "--schema", "*", "*"]);
+    package(&ws, "burial:\n  cited: allow\n");
+    ok(&ws, &["schema", "install", "widgets"]);
+    // The citing mem is mounted before the mem it cites into.
+    ok(&ws, &["mem", "init", "citing", "--schema", "widgets@0.1.0"]);
+    ok(&ws, &["mem", "init", "target", "--schema", "widgets@0.1.0"]);
+    let policy = ws.join(".memstead/workspace.toml");
+    let mut toml = fs::read_to_string(&policy).unwrap();
+    toml.push_str("\n[cross_mem_links]\nciting = [\"target\"]\n");
+    fs::write(&policy, toml).unwrap();
+
+    note(&ws, "target", "A", "The cited one.", "writer-a");
+    note(&ws, "target", "Stays", "Another.", "writer-a");
+    note(&ws, "citing", "B", "Cites by an edge.", "writer-b");
+    note(
+        &ws,
+        "citing",
+        "C",
+        "Cites [[target--a]] in its body.",
+        "writer-b",
+    );
+    ok(
+        &ws,
+        &[
+            "relate",
+            "citing--b",
+            "RELATES_TO",
+            "target--a",
+            "--note",
+            "cite",
+        ],
+    );
+    let quiet = ok(&ws, &["health", "--json"]);
+    assert!(!quiet.contains("SUSPICIOUS_NESTED_PREFIX"), "{quiet}");
+    ok(&ws, &["delete", "target--a", "--note", "gone"]);
+
+    let health = ok(&ws, &["health", "--json"]);
+    assert!(
+        !health.contains("SUSPICIOUS_NESTED_PREFIX") && !health.contains("target missing"),
+        "a link to a buried entity resolves: {health}"
+    );
+
+    let mounts = ws.join(".memstead/state/mounts.json");
+    let mut roster: Value = serde_json::from_str(&fs::read_to_string(&mounts).unwrap()).unwrap();
+    for mount in roster["mounts"].as_array_mut().unwrap() {
+        if mount["mem"] == "target" {
+            mount["lifecycle"] = "lazy".into();
+        }
+    }
+    fs::write(&mounts, roster.to_string()).unwrap();
+    for citer in ["citing--b", "citing--c"] {
+        let read = json(&ws, &["entity", citer]);
+        let edge = read["relationships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["target"] == "target--a")
+            .unwrap_or_else(|| panic!("{read}"));
+        assert_eq!(edge["target_buried"], true, "{citer}: {read}");
+    }
+}
+
 fn git_in(repo: &Path, index: Option<&Path>, args: &[&str]) -> String {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(repo).args(args);
@@ -1061,6 +1242,11 @@ fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
             "x-burial",
         ),
         ("burial:\n  cited: check\n  check_kind: Burial\n", "Burial"),
+        // A kind that is no scalar: the declaration's refusal as well.
+        (
+            "burial:\n  cited: check\n  check_kind: [x-burial]\n",
+            "- x-burial",
+        ),
     ] {
         let root = TempDir::new().unwrap();
         let ws = root.path().join("ws");
@@ -1079,7 +1265,7 @@ fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
                 printed.contains("burial declaration is invalid") && printed.contains(names),
                 "`schema {verb}` names the defect of `{declaration}`: {printed}"
             );
-            if !declaration.contains("Burial") {
+            if !declaration.contains("Burial") && !declaration.contains("[x-burial]") {
                 assert!(
                     printed.contains("refuse, allow, check"),
                     "`schema {verb}` names the allowed values: {printed}"

@@ -118,7 +118,11 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         buried,
         buried_targets,
     ) = match engine_handle {
-        CliEngine::MemRepo(engine) => {
+        CliEngine::MemRepo(mut engine) => {
+            // The read marks the targets that are buried, and that is a
+            // fact of each target's mem: a mem this entity cites into is
+            // loaded where it was still deferred.
+            let _ = engine.reload_cited_mems_if_stale(&id);
             let view = engine.entity_view(&id).ok_or_else(|| miss(&engine))?;
             let (entity, buried) = (view.entity, view.buried);
             let signals = engine.computed_signals(&entity);
@@ -175,7 +179,11 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                 buried_targets,
             )
         }
-        CliEngine::Filesystem(engine) => {
+        CliEngine::Filesystem(mut engine) => {
+            // The read marks the targets that are buried, and that is a
+            // fact of each target's mem: a mem this entity cites into is
+            // loaded where it was still deferred.
+            let _ = engine.reload_cited_mems_if_stale(&id);
             let view = engine.entity_view(&id).ok_or_else(|| miss(&engine))?;
             let (entity, buried) = (view.entity, view.buried);
             let signals = engine.computed_signals(&entity);

@@ -100,14 +100,29 @@ impl Engine {
 
     /// Unite rows of `mem` (in the transport form) into where the mem's
     /// rows live, refusing the rows dated beyond the clock skew ahead.
+    ///
+    /// `of_the_branch` says the rows come from the checks ref of the
+    /// mem's own branch: every row there speaks of an entity of this
+    /// mem, whatever name the mem had when the row was recorded (the ref
+    /// moves with a rename and keeps the rows as written), so each is
+    /// read under the mem's name as it stands, as the local reader does.
+    /// A member of the old single transport branch is cut by name.
     fn unite_imported_rows(
         &self,
         mem: &str,
         bytes: &[u8],
+        of_the_branch: bool,
         merged: &mut crate::check::MergedRows,
     ) -> Result<(), EngineError> {
         let ledger = self.check_ledger_for_mem(mem);
         let prefix = format!("{mem}--");
+        let under_the_name;
+        let bytes = if of_the_branch {
+            under_the_name = rows_under_the_mems_name(mem, bytes);
+            under_the_name.as_slice()
+        } else {
+            bytes
+        };
         let (fresh, refused) = ledger.new_transport_rows(bytes, now_secs());
         // Only this mem's rows: a member never brings another mem's.
         let fresh: Vec<_> = fresh
@@ -184,7 +199,7 @@ impl Engine {
                         &mut merged,
                     )?
                 {
-                    self.unite_imported_rows(mem, &bytes, &mut merged)?;
+                    self.unite_imported_rows(mem, &bytes, true, &mut merged)?;
                 }
             }
             if legacy_fetched
@@ -194,7 +209,7 @@ impl Engine {
                     &crate::checks_ref_member_path(mem),
                 )?
             {
-                self.unite_imported_rows(mem, &bytes, &mut merged)?;
+                self.unite_imported_rows(mem, &bytes, false, &mut merged)?;
             }
         }
         Ok(merged)
@@ -241,10 +256,13 @@ impl Engine {
         {
             return Ok(false);
         }
+        // The ref is the branch's own: every row on it is this mem's,
+        // under whatever name it was recorded, and the local reader
+        // reads each under the mem's name as it stands.
         let ledger = self.check_ledger_for_mem(mem);
-        let prefix = format!("{mem}--");
-        let (fresh, refused) = ledger.new_transport_rows(bytes, now_secs());
-        if !refused.is_empty() || fresh.iter().any(|r| !r.entity.starts_with(&prefix)) {
+        let under_the_name = rows_under_the_mems_name(mem, bytes);
+        let (fresh, refused) = ledger.new_transport_rows(&under_the_name, now_secs());
+        if !refused.is_empty() {
             return Ok(false);
         }
         let previous = match &local_tip {
@@ -425,4 +443,25 @@ impl Engine {
             .map_err(EngineError::Backend)?;
         Ok(())
     }
+}
+
+/// The rows of a branch's own checks ref, each under `mem`: the name the
+/// mem has in the workspace that reads them. A row keeps the id it was
+/// recorded under, and a mem that was renamed since carries rows under
+/// its earlier name.
+fn rows_under_the_mems_name(mem: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for mut row in CheckLedger::parse_lines(bytes) {
+        let id = crate::EntityId(std::mem::take(&mut row.entity));
+        row.entity = if id.mem() == mem || id.mem().is_empty() {
+            id.0
+        } else {
+            crate::EntityId::new(mem, id.path()).0
+        };
+        if let Ok(line) = serde_json::to_string(&row) {
+            out.extend_from_slice(line.as_bytes());
+            out.push(b'\n');
+        }
+    }
+    out
 }

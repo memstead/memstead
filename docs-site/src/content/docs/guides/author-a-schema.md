@@ -401,16 +401,23 @@ burial:
   such an entity carries a confirming record from the merge itself.
   A check counts as a check of the entity when the write it names
   (`checked_write`, stamped by the engine when the check is recorded)
-  is a write of that entity in the mem's own history. The name a record
-  is kept under decides nothing: a record that came to stand among a
-  mem's rows by the mem's name (a mem that took over a name another one
-  gave up, a workspace's older ledger file moved into the store) names
-  a write of another history and is no check of this entity, whatever
-  id and content hash it carries. A record that names no write (one an
-  engine before 0.26.0 made) confirms no burial either: the entity is
-  checked again. A fork shares its source's history up to the fork, so
-  a check of a write from before the fork is a check of the same bytes
-  in both.
+  is a write of that entity in the mem's own history, and only such a
+  record confirms. The name a record is kept under places nothing: a
+  record that came to stand among a mem's rows by the mem's name (a mem
+  that took over a name another one gave up, a workspace's older ledger
+  file) names a write of another history and is no check of this
+  entity, whatever id and content hash it carries; an entity with no
+  record of its own reads `never_checked`. A record that names no write
+  (one an engine before 0.26.0 made) confirms no burial either. The
+  newest record under the entity's id still decides, among all the
+  workspace holds for the mem: where it cannot be placed it keeps its
+  own refusing standing, or reads `unconfirmable` where it would have
+  confirmed, and the entity is checked again. So a failed check stays
+  in the way also after its write left the history (a branch reset).
+  A fork shares its source's history up to the fork, so a check of a
+  write from before the fork is a check of the same bytes in both. The
+  burial reads the records this workspace holds: one another workspace
+  made and this one has not fetched is not known here.
 
 An uncited entity is buried freely under every value. "Cited" means what
 the delete guard has always counted: a referrer in a writable mem, the
