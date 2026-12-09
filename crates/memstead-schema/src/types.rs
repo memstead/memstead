@@ -143,7 +143,11 @@ pub struct TypeDefinition {
     /// Absent means the referrer guard stands as it always did: a delete
     /// of a cited entity refuses. A schema without any `burial:` behaves
     /// byte-identically to before the key existed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "burial_as_written"
+    )]
     pub burial: Option<BurialPolicy>,
     // Populated by loader from schema-level defaults merged with
     // edge_weight_overrides. Skipped during serialization so the on-disk
@@ -872,6 +876,13 @@ pub struct BurialPolicy {
     /// `refuse` | `allow` | `check`.
     #[serde(deserialize_with = "cited_as_written")]
     pub cited: String,
+    /// Set by the reader when a value stood on the `burial` key itself
+    /// (`burial: allow`) where the block with `cited` belongs: the
+    /// loader refuses it by name. Never written, never part of the
+    /// declaration.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub written_on_the_key: bool,
     /// The check kind `cited: check` reads: `verification`,
     /// `conformance`, or an `x-<name>` kind. Required under `check`,
     /// refused under the other two values.
@@ -881,6 +892,42 @@ pub struct BurialPolicy {
         deserialize_with = "kind_as_written"
     )]
     pub check_kind: Option<String>,
+}
+
+/// Read the `burial` key: nothing for an empty value, the block as
+/// declared, and for a value written on the key itself (a scalar, a
+/// list) that value as text, marked, so the loader refuses it by name
+/// with the allowed values instead of the parser naming a type.
+fn burial_as_written<'de, D>(deserializer: D) -> Result<Option<BurialPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match serde_yaml_ng::Value::deserialize(deserializer)? {
+        serde_yaml_ng::Value::Null => Ok(None),
+        serde_yaml_ng::Value::Mapping(mut block) => {
+            // A block without `cited` reads as an empty value, which
+            // the loader refuses with the allowed set.
+            let cited = serde_yaml_ng::Value::String("cited".to_string());
+            if !block.contains_key(&cited) {
+                block.insert(cited, serde_yaml_ng::Value::String(String::new()));
+            }
+            serde_yaml_ng::from_value(serde_yaml_ng::Value::Mapping(block))
+                .map(Some)
+                .map_err(serde::de::Error::custom)
+        }
+        other => Ok(Some(BurialPolicy {
+            cited: match other {
+                serde_yaml_ng::Value::String(text) => text,
+                other => serde_yaml_ng::to_string(&other)
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            },
+            check_kind: None,
+            written_on_the_key: true,
+        })),
+    }
 }
 
 /// Take whatever stands under `check_kind` as text, as

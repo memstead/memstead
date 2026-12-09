@@ -1434,6 +1434,18 @@ fn a_citation_through_another_mount_name_of_the_branch_counts() {
         // A citer on the branch itself that names the entity under the
         // other mount's id: counted once, through either name.
         note(&ws, "kept", "Near", "Cites [[alias--lone]].", "writer-a");
+        // An entity that names itself under its other id cites nothing.
+        note(
+            &ws,
+            "kept",
+            "Selfish",
+            "Names [[alias--selfish]].",
+            "writer-a",
+        );
+        for id in ["kept--selfish", "alias--selfish"] {
+            let preview = json(&ws, &["delete", id, "--dry-run"]);
+            assert_eq!(preview["blocking_referrers"], 0, "{id}: {preview}");
+        }
         for (id, citer) in [
             ("kept--alpha", "other--gamma"),
             ("alias--alpha", "other--gamma"),
@@ -1467,6 +1479,10 @@ fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
             "x-burial",
         ),
         ("burial:\n  cited: check\n  check_kind: Burial\n", "Burial"),
+        // A value on the key itself, and a block without `cited`.
+        ("burial: allow\n", "allow"),
+        ("burial: [allow]\n", "- allow"),
+        ("burial:\n  check_kind: x-burial\n", "offending value: ''"),
         // A kind that is no scalar: the declaration's refusal as well.
         (
             "burial:\n  cited: check\n  check_kind: [x-burial]\n",

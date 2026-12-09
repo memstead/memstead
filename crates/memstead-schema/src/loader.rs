@@ -2613,6 +2613,17 @@ fn validate_resolution(td: &TypeDefinition, errors: &mut Vec<SchemaLoadError>) {
 fn validate_burial(td: &TypeDefinition, errors: &mut Vec<SchemaLoadError>) {
     let Some(policy) = &td.burial else { return };
     let allowed = crate::types::CITED_BURIAL_VALUES.join(", ");
+    if policy.written_on_the_key {
+        errors.push(SchemaLoadError::InvalidBurialPolicy {
+            type_name: td.name.clone(),
+            offender: policy.cited.clone(),
+            reason: format!(
+                "`burial` takes a block whose `cited` is one of: {allowed}; a value stands on \
+                 the key itself"
+            ),
+        });
+        return;
+    }
     if !crate::types::CITED_BURIAL_VALUES.contains(&policy.cited.as_str()) {
         errors.push(SchemaLoadError::InvalidBurialPolicy {
             type_name: td.name.clone(),

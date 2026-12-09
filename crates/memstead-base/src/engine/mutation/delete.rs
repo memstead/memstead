@@ -119,6 +119,18 @@ impl Engine {
             .iter()
             .flat_map(|target| self.store.incoming(target).iter())
         {
+            // A body link by which an entity names itself is no
+            // citation, under whichever of its ids it does so: under its
+            // own id the engine emits no edge for it at all, and under
+            // another mount's id the edge is only that same link seen
+            // through the other mount. (A relation an entity declares
+            // to itself is counted, as it always was.)
+            if matches!(edge.source, crate::store::EdgeSource::BodyLink)
+                && edge.from.path() == id.path()
+                && names.iter().any(|name| name == edge.from.mem())
+            {
+                continue;
+            }
             let from = if names.iter().any(|name| name == edge.from.mem()) {
                 EntityId::new(id.mem(), edge.from.path())
             } else {
