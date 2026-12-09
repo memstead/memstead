@@ -4571,6 +4571,23 @@ fn declared_bounds_read_the_same_over_the_wire() {
         )),
         "{related}"
     );
+    // The list form of a relate, with more than one entry.
+    let _ = create(&mut server, "C", "One line.");
+    let listed = server.call_tool(
+        "memstead_relate",
+        json!({ "relations": [
+            { "from": "kept--b", "to": "kept--a", "rel_type": "RELATES_TO" },
+            { "from": "kept--b", "to": "kept--c", "rel_type": "RELATES_TO" },
+        ], "note": "cite" }),
+    );
+    assert!(
+        approaching(&listed).contains(&(
+            "edge_count".to_string(),
+            "notice".to_string(),
+            "2".to_string()
+        )),
+        "a relate of several edges says what it left: {listed}"
+    );
     let hash = server.call_tool("memstead_entity", json!({ "id": "kept--b" }))["structuredContent"]
         ["_hash"]
         .as_str()
@@ -4615,18 +4632,33 @@ fn declared_bounds_read_the_same_over_the_wire() {
     let overview = server.call_tool("memstead_overview", json!({}));
     let text = overview["content"][0]["text"].as_str().unwrap_or_default();
     for line in [
-        "- **Bound:** entity_count of kept: 2 (notice from 3), step none",
-        "- **Bound:** entity_count of type note in kept: 2 (notice from 2, warn from 4), step notice",
+        "- **Bound:** entity_count of kept: 3 (notice from 3), step notice",
+        "- **Bound:** entity_count of type note in kept: 3 (notice from 2, warn from 4), step notice",
     ] {
         assert!(text.contains(line), "the overview says `{line}`: {text}");
         assert!(run(&["overview"]).contains(line), "and so does the CLI's");
     }
     let health = server.call_tool("memstead_health", json!({ "include": ["bounds"] }));
     let axis = &health["structuredContent"]["bounds"];
-    assert_eq!(axis["counts"]["notice"], json!(3), "{health}");
+    assert_eq!(axis["counts"]["notice"], json!(5), "{health}");
     let from_cli: Value =
         serde_json::from_str(&run(&["health", "--include", "bounds", "--json"])).unwrap();
     assert_eq!(axis, &from_cli["bounds"], "one axis on both surfaces");
+
+    // The text channel carries the axis too, also where the reply goes
+    // to markdown (a chunked read).
+    let chunked = server.call_tool(
+        "memstead_health",
+        json!({ "include": ["bounds"], "chunk": 1 }),
+    );
+    let text = chunked["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("## Bounds (notice 5, warn 0)")
+            && text.contains(
+                "- entity_count of type note in kept: 3 (notice from 2, warn from 4), step notice"
+            ),
+        "the health text lists the bounds: {text}"
+    );
 }
 
 /// A running server reads a mem's check rows again when anything they

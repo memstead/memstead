@@ -148,6 +148,17 @@ fn a_malformed_bound_declaration_refuses_at_load() {
                 "vocabulary",
             ],
         ),
+        // The definitions block's fallback weight is no relationship.
+        (
+            on_type(
+                "bounds:\n  - kind: edge_count\n    relationships: [_default]\n    direction: out\n    thresholds:\n      - { at_least: 2, level: notice }\n",
+            ),
+            vec![
+                "bound `edge_count`",
+                "relationship `_default`",
+                "vocabulary",
+            ],
+        ),
         (
             on_type(
                 "bounds:\n  - kind: section_share\n    section: summary\n    min_entity_tokens: 30\n    thresholds:\n      - { at_least: 1.5, level: notice }\n",
@@ -719,4 +730,206 @@ fn the_guides_worked_example_declares_each_kind_and_validates() {
     ok(&ws, &["schema", "validate", "widgets"]);
     ok(&ws, &["schema", "install", "widgets"]);
     ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+}
+
+/// An edge a create or an update adds touches both its ends: the bound
+/// on the incoming edges of the entity it points at is announced as a
+/// relate announces it.
+#[test]
+fn an_edge_a_create_or_an_update_adds_announces_the_bound_at_its_other_end() {
+    let root = TempDir::new().unwrap();
+    let ws = scaffold(root.path());
+    append(
+        &ws.join("widgets/types/note.yaml"),
+        "bounds:
+  - kind: edge_count
+    relationships: [RELATES_TO]
+    direction: in
+    thresholds:
+      - { at_least: 1, level: notice }
+      - { at_least: 2, level: warn }
+",
+    );
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    assert!(approaching(&create(&ws, "A")).is_empty());
+    assert!(approaching(&create(&ws, "B")).is_empty());
+    let at_the_target = |reply: &Value, step: &str, value: u64| {
+        let hit = reply["warnings"].as_array().into_iter().flatten().any(|w| {
+            w["code"] == "BOUND_APPROACHING"
+                && w["details"]["kind"] == "edge_count"
+                && w["details"]["scope"]["entity"] == "kept--a"
+                && w["details"]["step"] == step
+                && w["details"]["value"] == value
+        });
+        assert!(hit, "A's incoming edges at {step} ({value}): {reply}");
+    };
+    let reply = json(
+        &ws,
+        &[
+            "create",
+            "--mem",
+            "kept",
+            "--type",
+            "note",
+            "--title",
+            "C",
+            "--section",
+            "summary=One line.",
+            "--relation",
+            "RELATES_TO:kept--a",
+            "--note",
+            "seed",
+        ],
+    );
+    at_the_target(&reply, "notice", 1);
+    let reply = json(
+        &ws,
+        &[
+            "update",
+            "kept--b",
+            "--declare-relations",
+            "RELATES_TO:kept--a",
+            "--auto-hash",
+            "--note",
+            "cite",
+        ],
+    );
+    at_the_target(&reply, "warn", 2);
+    // An update that changes no edge says nothing about the other end.
+    let reply = json(
+        &ws,
+        &[
+            "update",
+            "kept--b",
+            "--section",
+            "summary=Another line.",
+            "--auto-hash",
+            "--note",
+            "edit",
+        ],
+    );
+    assert!(approaching(&reply).is_empty(), "{reply}");
+}
+
+/// A bound on one entity at warn fails the strict run as `BOUND_WARN`,
+/// and no acknowledgement waves a bound through: the check that would
+/// carry one refuses.
+#[test]
+fn a_bound_at_warn_on_one_entity_fails_the_strict_run_and_cannot_be_acknowledged() {
+    let root = TempDir::new().unwrap();
+    let ws = scaffold(root.path());
+    append(
+        &ws.join("widgets/types/note.yaml"),
+        "bounds:
+  - kind: entity_tokens
+    thresholds:
+      - { at_least: 30, level: warn }
+",
+    );
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    create(&ws, "A");
+    create(&ws, "B");
+    assert!(run(&ws, &["health", "--strict"]).status.success());
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--a",
+            "--section",
+            LONG,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+    );
+    let out = run(&ws, &["health", "--strict"]);
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !out.status.success()
+            && printed.contains("BOUND_WARN")
+            && printed.contains("entity_tokens on kept--a: "),
+        "{printed}"
+    );
+    for code in ["BOUND_WARN", "MEM_BOUND_WARN"] {
+        let finding = format!(r#"{{"code":"{code}","message":"accepted"}}"#);
+        let out = run(
+            &ws,
+            &[
+                "check",
+                "kept--a",
+                "--verdict",
+                "failed",
+                "--finding",
+                &finding,
+                "--method",
+                "looked",
+                "--identity",
+                "checker-c",
+                "--role",
+                "checker",
+            ],
+        );
+        assert!(
+            !out.status.success(),
+            "`{code}` names no finding a check may acknowledge"
+        );
+    }
+    assert!(!run(&ws, &["health", "--strict"]).status.success());
+}
+
+/// A write reports on the mem it went into. With one branch mounted
+/// under two names, a relate through the one name to an id of the other
+/// says nothing about the other mount, whose view this write did not
+/// bring up to date.
+#[test]
+fn a_write_reports_on_the_mem_it_went_into_and_on_no_other_mount() {
+    let root = TempDir::new().unwrap();
+    let ws = small_bounds(root.path());
+    create(&ws, "A");
+    create(&ws, "B");
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "twin",
+            "--branch",
+            "kept",
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    let policy = ws.join(".memstead/workspace.toml");
+    let mut toml = fs::read_to_string(&policy).unwrap();
+    toml.push_str("\n[cross_mem_links]\ntwin = [\"kept\"]\nkept = [\"twin\"]\n");
+    fs::write(&policy, toml).unwrap();
+    let reply = json(
+        &ws,
+        &[
+            "relate",
+            "twin--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    let scopes: Vec<String> = reply["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["code"] == "BOUND_APPROACHING")
+        .map(|w| w["details"]["scope"]["mem"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        !scopes.is_empty() && scopes.iter().all(|mem| mem == "twin"),
+        "the write speaks of `twin` alone: {reply}"
+    );
 }

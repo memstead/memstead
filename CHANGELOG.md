@@ -29,8 +29,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     (`scope`), the value, the thresholds and the step. It is announced
     after every such write, not only when a step is crossed, and
     nothing is refused on it. A write touches the bounds of the mem and
-    of the types it wrote entities of, and the own bounds of each
-    entity written (for a relate, both ends).
+    of the types it wrote entities of, the own bounds of each entity
+    written, and those of the entity at the other end of each edge it
+    added or removed, where that end lies in the same mem.
   - One unit. A bound's token figure for an entity is the figure a read
     of it states in the `_tokens` line of its text; a section's figure
     is that of a read narrowed to the section. Only live entities
@@ -46,9 +47,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     text).
   - `memstead health --include bounds` lists every bound at `notice` or
     above with per-step counts. A bound at `warn` fails `health
-    --strict`: `BOUND_WARN` for a bound on one entity (acknowledgeable
-    as every entity finding), `MEM_BOUND_WARN` for one over a mem or a
-    type. One at `notice` never does. The strict run evaluates the axis
+    --strict`: `BOUND_WARN` for a bound on one entity, `MEM_BOUND_WARN`
+    for one over a mem or a type, neither acknowledgeable. One at
+    `notice` never does. The strict run evaluates the axis
     on every workspace, so its report and the coverage line of every
     health report name `bounds` whatever the schema declares.
   - No built-in schema declares a bound, and a schema that declares

@@ -466,7 +466,18 @@ impl Engine {
         self.invalidate_communities();
         self.invalidate_search_indexes();
 
-        let written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        // Each new entity, and the other end of each edge it carries.
+        let written: Vec<EntityId> = prepared
+            .iter()
+            .flat_map(|p| {
+                std::iter::once(p.id.clone()).chain(
+                    p.relation_targets
+                        .iter()
+                        .filter(|target| target.mem() == p.id.mem())
+                        .cloned(),
+                )
+            })
+            .collect();
         batch_warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,

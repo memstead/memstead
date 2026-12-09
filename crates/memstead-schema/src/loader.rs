@@ -2719,7 +2719,9 @@ pub(crate) fn validate_bounds(
                 fault("needs a `direction`: in or out".to_string());
             }
             for name in &bound.relationships {
-                if !rel_names.contains(name) {
+                // `_default` is the definitions block's fallback
+                // weight, no relationship an edge can carry.
+                if name == "_default" || !rel_names.contains(name) {
                     fault(format!(
                         "relationship `{name}` is not in the schema's vocabulary"
                     ));

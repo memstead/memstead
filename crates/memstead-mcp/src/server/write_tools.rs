@@ -544,7 +544,7 @@ impl McpServer {
             result
                 .warnings
                 .iter()
-                .filter(|w| w.code() == "EDGE_TARGET_BURIED")
+                .filter(|w| matches!(w.code(), "EDGE_TARGET_BURIED" | "BOUND_APPROACHING"))
                 .cloned(),
         );
         let mut body = serde_json::json!({

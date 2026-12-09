@@ -442,6 +442,19 @@ impl Engine {
         // Store application per item, now that the commits landed.
         // `record_self_write` marks the commit as engine-self so drift
         // detection ignores it.
+        // The edges each updated entity carries before the store takes
+        // the batch: the other end of one the batch adds or removes is
+        // touched as well, for the bounds announced below.
+        let edges_of = |engine: &Self, id: &EntityId| -> Vec<(String, EntityId)> {
+            engine
+                .store
+                .outgoing(id)
+                .iter()
+                .map(|e| (e.rel_type.clone(), e.target.clone()))
+                .collect()
+        };
+        let edges_before: Vec<Vec<(String, EntityId)>> =
+            prepared.iter().map(|p| edges_of(self, &p.id)).collect();
         for (m, write_id) in &mount_commits {
             self.record_self_write(*m, write_id);
             batch_warnings.extend(self.stamp_mutation_versions(*m));
@@ -462,7 +475,18 @@ impl Engine {
         self.invalidate_communities();
         self.invalidate_search_indexes();
 
-        let written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        let mut written: Vec<EntityId> = prepared.iter().map(|p| p.id.clone()).collect();
+        for (p, before) in prepared.iter().zip(&edges_before) {
+            let after = edges_of(self, &p.id);
+            written.extend(
+                before
+                    .iter()
+                    .filter(|edge| !after.contains(edge))
+                    .chain(after.iter().filter(|edge| !before.contains(edge)))
+                    .map(|(_, other)| other.clone())
+                    .filter(|other| other.mem() == p.id.mem()),
+            );
+        }
         batch_warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,

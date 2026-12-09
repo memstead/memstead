@@ -42,6 +42,15 @@ impl Engine {
         // `neighbour_field` value the write changes (covered by the
         // same pre-write counterpart set). Captured before disk or
         // store mutate, diffed after the store applies.
+        // The edges the entity carries before the write: the other end
+        // of one the write adds or removes is touched as well, for the
+        // bounds announced below.
+        let edges_before: Vec<(String, EntityId)> = self
+            .store
+            .outgoing(&prepared.id)
+            .iter()
+            .map(|e| (e.rel_type.clone(), e.target.clone()))
+            .collect();
         let signal_snapshot = {
             let mut candidates: Vec<EntityId> = vec![prepared.id.clone()];
             candidates.extend(
@@ -138,10 +147,29 @@ impl Engine {
             &self.schemas,
             &signal_snapshot,
         ));
+        let edges_after: Vec<(String, EntityId)> = self
+            .store
+            .outgoing(&prepared.id)
+            .iter()
+            .map(|e| (e.rel_type.clone(), e.target.clone()))
+            .collect();
+        let mut touched = vec![prepared.id.clone()];
+        touched.extend(
+            edges_before
+                .iter()
+                .filter(|edge| !edges_after.contains(edge))
+                .chain(
+                    edges_after
+                        .iter()
+                        .filter(|edge| !edges_before.contains(edge)),
+                )
+                .map(|(_, other)| other.clone())
+                .filter(|other| other.mem() == prepared.id.mem()),
+        );
         warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
-            std::slice::from_ref(&prepared.id),
+            &touched,
         ));
         if let Some(w) = self.note_missing_warning("update_entity", note) {
             warnings.push(w);

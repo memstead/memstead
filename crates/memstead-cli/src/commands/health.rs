@@ -110,14 +110,14 @@ pub struct Args {
     /// `DANGLING_LINK_NOT_RELATED`, `DANGLING_RELATION_TARGET_MISSING`,
     /// `UNRESOLVED_STUB`, `CROSS_MEM_EDGE_UNGRANTED`,
     /// `MISSING_REQUIRED_OUTGOING`, `CONSTRAINT_UNSATISFIED`,
-    /// `SECTION_FORMAT_VIOLATION`, `SIGNAL_WARN`, `BOUND_WARN` (a
-    /// bound on one entity at `warn`) — on any configuration
+    /// `SECTION_FORMAT_VIOLATION`, `SIGNAL_WARN` — on any configuration
     /// defect, never acknowledgeable (`SCHEMA_PIN_MISMATCH`,
     /// `SCHEMA_UNSTAMPED_SOURCE_ROT`, `SCHEMA_AUTHORING_SOURCE_MISSING`
     /// / `_DIVERGED`, `MOUNT_UNBACKED`, `MEM_QUARANTINED` for a mem
     /// that is out of service, `ANCHORS_SIDECAR_UNREADABLE`,
-    /// `SCHEMA_FORMAT_DEFECT`, `MEM_BOUND_WARN` for a bound over a mem
-    /// or a type at `warn`), and on any `STALE_ACKNOWLEDGEMENT`: an
+    /// `SCHEMA_FORMAT_DEFECT`, `MEM_BOUND_WARN` for a declared bound
+    /// over a mem or a type at `warn` and `BOUND_WARN` for one on a
+    /// single entity), and on any `STALE_ACKNOWLEDGEMENT`: an
     /// acknowledgement that still stands while its finding no longer
     /// occurs. An acknowledgement is a check record on the finding's
     /// entity (`memstead check <id> --verdict failed --finding

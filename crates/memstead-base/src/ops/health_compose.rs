@@ -940,6 +940,20 @@ pub fn render_health_markdown(v: &serde_json::Value) -> String {
     }
 
     // Due axis — the due brief's rows, overdue first.
+    // The declared bounds at notice or above, every one of them: the
+    // text a cold agent reads must not be shorter than the structured
+    // axis beside it.
+    if let Some(axis) = v.get("bounds") {
+        let _ = writeln!(
+            s,
+            "\n## Bounds (notice {}, warn {})",
+            axis["counts"]["notice"].as_u64().unwrap_or(0),
+            axis["counts"]["warn"].as_u64().unwrap_or(0),
+        );
+        for bound in axis["bounds"].as_array().into_iter().flatten() {
+            let _ = writeln!(s, "- {}", crate::ops::bounds::line_of_json(bound));
+        }
+    }
     if let Some(due) = v.get("due").and_then(|x| x.as_object()) {
         let rows = |key: &str| -> Vec<&serde_json::Value> {
             due.get(key)

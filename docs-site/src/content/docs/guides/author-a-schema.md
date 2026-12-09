@@ -539,7 +539,8 @@ not measured.
 - `memstead health --include bounds` lists every bound at `notice` or
   above. One at `warn` fails `health --strict` (`BOUND_WARN` for a bound
   on one entity, `MEM_BOUND_WARN` for one over a mem or a type); one at
-  `notice` never does.
+  `notice` never does. Neither can be acknowledged: the way out of a
+  bound is to make room or to declare other numbers.
 
 A schema that declares no bound changes nothing on any of these
 surfaces. Bounds are declared in the schema and nowhere else: a mem that

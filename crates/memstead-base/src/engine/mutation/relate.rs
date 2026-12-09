@@ -529,11 +529,18 @@ impl Engine {
             &signal_snapshot,
         ));
         // Both ends of the edge: its count on either, and the size of
-        // the entity that carries it.
+        // the entity that carries it. The far end counts where it lies
+        // in the mem the write went into: an edge into another mem is
+        // no edge of any bound, and that mem's view is not this write's
+        // to report on.
+        let mut touched = vec![from.clone()];
+        if to.mem() == from.mem() {
+            touched.push(to.clone());
+        }
         warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
             &self.schemas,
-            &[from.clone(), to.clone()],
+            &touched,
         ));
 
         // `require_notes` provenance nudge — single engine-level
@@ -1017,7 +1024,10 @@ impl Engine {
 
         let written: Vec<EntityId> = prepared
             .iter()
-            .flat_map(|p| [p.from.clone(), p.to.clone()])
+            .flat_map(|p| {
+                std::iter::once(p.from.clone())
+                    .chain((p.to.mem() == p.from.mem()).then(|| p.to.clone()))
+            })
             .collect();
         batch_warnings.extend(crate::ops::bounds::approaching_warnings(
             &self.store,
