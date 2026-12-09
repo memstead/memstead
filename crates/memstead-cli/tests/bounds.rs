@@ -1002,3 +1002,91 @@ fn a_new_entity_touches_every_end_of_its_edges() {
         "A's outgoing edges: {reply}"
     );
 }
+
+/// A bound is measured where it can be acted on. A mem the workspace
+/// serves read-only (here: the branch under a second, read-only name)
+/// shows no value on any surface and fails no strict run, while the
+/// writable name of the same branch shows them all.
+#[test]
+fn a_mem_served_read_only_reports_no_bound() {
+    let root = TempDir::new().unwrap();
+    let ws = small_bounds(root.path());
+    json(
+        &ws,
+        &[
+            "create",
+            "--mem",
+            "kept",
+            "--type",
+            "note",
+            "--title",
+            "A",
+            "--section",
+            LONG,
+            "--note",
+            "seed",
+        ],
+    );
+    for title in ["B", "C", "D"] {
+        create(&ws, title);
+    }
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "quoted",
+            "--branch",
+            "kept",
+            "--capability",
+            "read-only",
+            "--operator-mode",
+        ],
+    );
+
+    let overview = ok(&ws, &["overview"]);
+    assert!(
+        overview.contains("**Bound:** entity_count of type note in kept: 4"),
+        "the writable name shows its count: {overview}"
+    );
+    assert!(
+        !overview
+            .lines()
+            .any(|l| l.contains("**Bound:**") && l.contains("quoted")),
+        "the read-only name shows no bound: {overview}"
+    );
+
+    let own = ok(&ws, &["entity", "kept--a"]);
+    assert!(
+        own.contains("entity_tokens on kept--a"),
+        "the writable read closes with its bound: {own}"
+    );
+    let quoted = ok(&ws, &["entity", "quoted--a"]);
+    assert!(
+        !quoted.contains("entity_tokens on"),
+        "the quoted read names no bound: {quoted}"
+    );
+    assert!(
+        json(&ws, &["entity", "quoted--a"])["_bounds"].is_null(),
+        "nor does its structured reply"
+    );
+
+    let readings = standing(&ws);
+    assert!(
+        readings.iter().any(|r| r["scope"]["mem"] == "kept"),
+        "the axis lists the writable name: {readings:?}"
+    );
+    assert!(
+        readings.iter().all(|r| r["scope"]["mem"] != "quoted"),
+        "and not the read-only one: {readings:?}"
+    );
+
+    let strict = run(&ws, &["health", "--strict", "--json"]);
+    assert!(!strict.status.success(), "the count at warn fails the run");
+    let report = String::from_utf8_lossy(&strict.stdout).to_string()
+        + &String::from_utf8_lossy(&strict.stderr);
+    assert!(
+        report.contains("\"violations_by_code\":{\"MEM_BOUND_WARN\":1}"),
+        "one row, for `kept`; the read-only name of the branch adds none: {report}"
+    );
+}

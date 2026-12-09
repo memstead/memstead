@@ -363,11 +363,22 @@ pub const ENTITY_BOUND_KINDS: [&str; 4] = [
     "edge_count",
 ];
 
+/// A threshold as the value surfaces spell it: a whole number without a
+/// fraction (`4`, not `4.0`), a share as written.
+fn whole_as_integer<S: serde::Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if value.fract() == 0.0 && *value >= 0.0 && *value <= u64::MAX as f64 {
+        serializer.serialize_u64(*value as u64)
+    } else {
+        serializer.serialize_f64(*value)
+    }
+}
+
 /// One step of a bound's upper end: the value at or above which the
 /// bound stands at `level`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoundStep {
+    #[serde(serialize_with = "whole_as_integer")]
     pub at_least: f64,
     pub level: SignalLevel,
 }
@@ -377,6 +388,7 @@ pub struct BoundStep {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoundLowerStep {
+    #[serde(serialize_with = "whole_as_integer")]
     pub at_most: f64,
     pub level: SignalLevel,
 }

@@ -4531,6 +4531,11 @@ fn declared_bounds_read_the_same_over_the_wire() {
             json!("entity_count"),
             "{verbosity}: the mem's bounds ride the reply: {reply}"
         );
+        assert_eq!(
+            body["bounds"][0]["thresholds"][0]["at_least"].to_string(),
+            "3",
+            "{verbosity}: a whole threshold is spelled as the value surfaces spell it: {reply}"
+        );
         let types = if body["types"].is_null() {
             &body["types_summary"]
         } else {

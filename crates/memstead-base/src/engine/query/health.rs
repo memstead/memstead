@@ -345,12 +345,17 @@ impl Engine {
 
     /// The bounds an entity itself stands at `notice` or above on (its
     /// tokens, a section's tokens, a section's share, an edge count),
-    /// for an entity read. Empty for a stub and where the type declares
-    /// none.
+    /// for an entity read. Empty for a stub, where the type declares
+    /// none, and for an entity of a mem the workspace serves read-only
+    /// (a bound is measured where it can be acted on, and there every
+    /// figure is the figure a read of the entity states).
     pub fn standing_bounds_of(
         &self,
         entity: &crate::entity::Entity,
     ) -> Vec<crate::ops::bounds::BoundReading> {
+        if !self.mem_router().is_writable(entity.mem.as_str()) {
+            return Vec::new();
+        }
         let Some(td) = self
             .schemas
             .get(entity.mem.as_str())
@@ -371,7 +376,8 @@ impl Engine {
     /// at `notice` or above, the bounds over a mem or a type first and
     /// each entity's own after them, with per-step counts. One composer
     /// for the CLI and the MCP server. Mems whose schema declares no
-    /// bound contribute nothing.
+    /// bound contribute nothing, and neither does a mem the workspace
+    /// serves read-only.
     pub fn health_bounds_axis(&self, mem_filter: Option<&str>) -> serde_json::Value {
         use memstead_schema::SignalLevel;
         let mut mems: Vec<&str> = self
@@ -379,6 +385,7 @@ impl Engine {
             .iter()
             .map(|m| m.mount.mem.as_str())
             .filter(|m| mem_filter.is_none_or(|f| f == *m))
+            .filter(|m| self.mem_router().is_writable(m))
             .collect();
         mems.sort_unstable();
         let mut readings = Vec::new();

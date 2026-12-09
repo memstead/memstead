@@ -27,8 +27,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     `notice` or at `warn`, the reply carries the warning
     `BOUND_APPROACHING` with the kind, what the bound is about
     (`scope`), the value, the thresholds and the step. It is announced
-    after every such write, not only when a step is crossed, and
-    nothing is refused on it. A write touches the bounds of the mem and
+    in the reply of every such write that succeeds, not only when a
+    step is crossed, and nothing is refused on it. A write touches the bounds of the mem and
     of the types it wrote entities of, the own bounds of each entity
     written, and the own bounds of the entity at the other end of each
     edge it added, removed or made count (an edge to an id that only
@@ -38,6 +38,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     is that of a read narrowed to the section. Only live entities
     count: a buried entity takes part in no bound, and an edge counts
     when both its ends are live entities of the mem.
+  - Measured where it can be acted on. A bound has a value for a mem
+    the workspace can write. A mem it serves read-only (an installed
+    archive, a branch mounted read-only) shows its declarations in the
+    schema reply and no value on the overview, on an entity read or on
+    the health axis, and it fails no strict run: its reader can change
+    nothing of it, and its fill is read in the workspace that writes
+    it.
   - Where a writer sees it. The overview's entry for a mem lists every
     count and total bound, the mem's and each type's, with value,
     thresholds and step, also below the first step. `memstead_schema`

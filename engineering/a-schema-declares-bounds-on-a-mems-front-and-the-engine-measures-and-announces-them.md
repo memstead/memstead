@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T12:25:34Z
-last_modified: 2026-12-09T12:45:29Z
+last_modified: 2026-12-09T14:03:09Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -25,6 +25,8 @@ A mem that agents keep filling grows without end. A schema could say what types 
 - The strict run evaluates the axis on every workspace, so every surface that enumerates the health axes by name names `bounds` whatever the schema declares. Everything a bound could have written is absent on a schema that declares none.
 - A malformed declaration refuses at load by a typed error that names the declaration and the fault.
 - No built-in schema declares a bound.
+- A bound has a value where it can be acted on: for a mem the workspace can write. A mem it serves read-only (an installed archive, a branch mounted read-only) shows its declarations in the schema reply and no value on the overview, on an entity read or on the health axis, and it fails no strict run. Two facts decided it: a read of quoted data wraps the body in its quote frame and counts it, so no read there states the figure a bound would use, and the ids a mount renders carry its own name, so one branch measures a few tokens apart under names of other length. A reader can change nothing of such a mem; its fill is read in the workspace that writes it. A branch under two writable names is measured under each name by itself, and each figure is the one a read under that name states.
+- The warning rides the reply of a write that succeeds. A batch over several mems that lands in part answers with its failure report, which carries no warning.
 
 ## Relationships
 - **MOTIVATED_BY**: [[a-delete-on-a-mem-with-history-buries-a-mem-has-a-front-and-a-depth]]
@@ -39,3 +41,4 @@ A mem that agents keep filling grows without end. A schema could say what types 
 - Announcing only in the refusal: rejected by the operator. A writer has to know before it writes.
 - Announcing only a crossing, as signals do: rejected. A writer that arrives after the crossing would never hear of it; the warning says how full the mem stands after every write that touched the bound.
 - Showing the fill in the overview only above the first step: rejected. A writer planning a large write needs the distance to the limit.
+- Reporting a bound on a read-only mem with the quote frame counted in, so that the read confirms it: rejected. The frame is the price of that read and no part of the mem; a small entity would double, and a schema's numbers would mean something else in every workspace that installs the mem.

@@ -517,7 +517,11 @@ narrowed to the section (`memstead entity <id> --section <key>`). A
 share is the one divided by the other. Only live entities count: a
 buried entity takes part in no bound, and an edge counts when both its
 ends are live entities of the mem. A section an entity does not carry is
-not measured.
+not measured. A bound is measured where it can be acted on: for a mem
+the workspace can write. A mem it serves read-only (an installed
+archive, a branch mounted read-only) shows its declarations in the
+schema reply and no value on any surface; its fill is read in the
+workspace that writes it.
 
 **Where a writer sees it.**
 
@@ -534,8 +538,10 @@ not measured.
 - A create, an update, a relate and their batch forms answer with the
   warning `BOUND_APPROACHING` for every bound the write touched that
   stands at `notice` or `warn` afterwards, with `kind`, `scope`,
-  `value`, `thresholds` and `step`. It is said after every such write,
-  not only when a step is crossed.
+  `value`, `thresholds` and `step`. It is said in the reply of every such
+  write that succeeds, not only when a step is crossed; a batch over
+  several mems that lands in part answers with its failure report,
+  which carries no warning.
 - `memstead health --include bounds` lists every bound at `notice` or
   above. One at `warn` fails `health --strict` (`BOUND_WARN` for a bound
   on one entity, `MEM_BOUND_WARN` for one over a mem or a type); one at

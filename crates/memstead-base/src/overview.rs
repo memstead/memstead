@@ -613,8 +613,10 @@ pub fn compose_overview(
         // The bounds the schema declares over this mem and over its
         // types, each with its value, its thresholds and its step: a
         // writer sees the distance to the next step before it writes.
-        // Absent where the schema declares none.
-        if let Some(schema) = engine.schema_for(name) {
+        // Absent where the schema declares none, and for a mem the
+        // workspace serves read-only: a bound addresses whoever can
+        // write, and a reader of quoted data can change nothing of it.
+        if writable && let Some(schema) = engine.schema_for(name) {
             let set = crate::ops::bounds::set_bounds(engine.store(), &schema, name);
             if !set.is_empty() {
                 let rows: Vec<serde_json::Value> = set.iter().map(|r| r.to_json()).collect();
