@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T02:59:54Z
-last_modified: 2026-12-09T03:14:44Z
+last_modified: 2026-12-09T11:15:38Z
 status: accepted
 decided_on: 2026-12-09
 deciders: session memstead-9f
@@ -34,3 +34,14 @@ Seven independent grades of one acceptance criterion of the burial policy ([[eng
 - Removing a mem's rows when the mem is deleted: built and taken back the same hour. The check ledger is the verification record that outlives a mem, and an existing test holds the engine to listing a deleted mem's rows.
 - Binding a check row to the history position it saw: rejected as the fix for the rows. It tells a row of another history apart, and it does not find a later row that sits under another name.
 - Reading writers from the storage's history for every reader of the independence reading: not done in this step. The burial check does; the transition gates and the checks axis still read the notes alone.
+
+## Notes
+
+2026-12-09 amendment, settled by the tenth to the seventeenth grade of the burial policy's check. Four things were added to this decision.
+
+- One branch mounted under two names is one entity under two ids, for everything a gate reads: its check rows (one set, read through every mount), its writers, and its citers. The delete guard counted the citations of the id the delete named, as the released engine does; it now counts the citations of the entity under every name its branch is mounted under and counts each citing entity once.
+- What this engine reads of the rows an earlier release left behind is a closed list: the rows on the ref named after the branch, the rows on a ref named after any name this workspace mounts the branch under now, and the rows the workspace's ledger file holds under any such name. Where a branch of the mount's name stands in the store and keeps its own rows on the same ref, the rows that name a write of this mem's record are this mem's. Not read: rows left under a name no mount of the branch carries now, and rows a delete marked.
+- A running engine reads a mem's rows again whenever anything they were read from differs: every ref it looked at, the refs that decide whose such a ref is, and the names the branch is mounted under. The first cache watched the branch-named ref alone.
+- A mem made anew under a deleted mem's name reads none of the rows the delete marked, and the importer of a branch's rows reads them under the mem's name as it stands.
+
+Open beside it, in the backlog: the transition gates and the checks axis still attribute a row by the name it is filed under.
