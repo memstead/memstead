@@ -105,7 +105,8 @@ pub enum MemAction {
     /// Rename a mem: `<old> <new>`, complete across every surface
     /// that carries the name — entity-id prefixes, cross-mem edges and
     /// wiki-links in every writable mem, anchors, workspace grants,
-    /// bindings, sync-state, findings store — with the mem's commit
+    /// bindings, sync-state, findings store, and on a git-branch mem
+    /// the check rows its store holds — with the mem's commit
     /// history preserved (a branch move, never a fresh seed). Agent
     /// mode requires the old name to pass `[[mem_management.delete]]`
     /// AND the new name to pass `[[mem_management.create]]` (schema

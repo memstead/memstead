@@ -144,6 +144,17 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **A mem rename takes the mem's check rows along.** A git-branch
+  mem keeps its check rows on a ref named after the mem, and
+  `memstead mem rename` moved the branch and left that ref behind. The
+  renamed mem read as never checked, and whichever mem carried the old
+  name next read the old rows: after a rename away and back, an older
+  confirming record stood where a later failed one had been recorded,
+  and a fork created under the old name started with rows where a fork
+  starts with none. The ref now moves in the transaction that moves
+  the branch, the rows are read under the mem's name as it stands, and
+  a rename onto a name that already holds check rows of another mem
+  refuses and names them.
 - **A fork or a mem rename no longer cuts an entity's writers off.**
   The independence reading of a check compares the checker with the
   identities that wrote the entity, read from the mem's own record. A

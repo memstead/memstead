@@ -1430,8 +1430,16 @@ pub(crate) fn prune_mem_storage_pinned(
 /// `__MEMSTEAD`) land in one ref-edit transaction, so a crash cannot
 /// leave the branch half-moved.
 ///
+/// The mem's check rows move with it: its checks ref
+/// (`refs/memstead/checks/<old_leaf>`) becomes
+/// `refs/memstead/checks/<new_leaf>` in the same transaction. Left
+/// behind, the rows would be lost to the renamed mem and would attach to
+/// whatever mem carries the old name next.
+///
 /// Refusals (no mutation on any): `refs/heads/<old_leaf>` missing,
-/// `refs/heads/<new_leaf>` already present.
+/// `refs/heads/<new_leaf>` already present, a checks ref already
+/// standing under the new name (rows of another mem of that name; they
+/// are not the renamed mem's to take over or to overwrite).
 /// The path a mem-owned blob takes after a rename: the leaf segment
 /// swapped, the rest of the path kept (`mems/<leaf>/config.json`,
 /// `pipeline/<kind>/<leaf>/<name>.json`).
@@ -1481,6 +1489,30 @@ pub fn rename_mem_artifacts_at_gitdir(
     {
         return Err(MemRepoWriteError::GitTree(format!(
             "rename target branch {new_ref} already exists"
+        )));
+    }
+
+    // ---- Step 0b: the mem's checks ref, which moves with it ----
+    let old_checks = format!("refs/memstead/checks/{old_leaf}");
+    let new_checks = format!("refs/memstead/checks/{new_leaf}");
+    let checks_tip: Option<gix::ObjectId> = repo
+        .fresh_ref(&old_checks)
+        .map_err(|e| MemRepoWriteError::GitTree(e.to_string()))?
+        .map(|r| {
+            r.into_fully_peeled_id()
+                .map(|id| id.detach())
+                .map_err(|e| MemRepoWriteError::GitTree(format!("peel {old_checks}: {e}")))
+        })
+        .transpose()?;
+    if repo
+        .fresh_ref(&new_checks)
+        .map_err(|e| MemRepoWriteError::GitTree(e.to_string()))?
+        .is_some()
+    {
+        return Err(MemRepoWriteError::GitTree(format!(
+            "check rows already stand under the new name ({new_checks}): they belong to \
+             another mem of that name and are neither taken over nor overwritten; pick \
+             another name"
         )));
     }
 
@@ -1573,7 +1605,7 @@ pub fn rename_mem_artifacts_at_gitdir(
     }
 
     // ---- Step 2: one ref-edit transaction for all three changes ----
-    let mut edits: Vec<RefEdit> = Vec::with_capacity(3);
+    let mut edits: Vec<RefEdit> = Vec::with_capacity(5);
 
     let new_full: FullName = new_ref.as_str().try_into().map_err(|e| {
         MemRepoWriteError::RefTransaction(format!("invalid branch ref {new_ref:?}: {e}"))
@@ -1623,6 +1655,37 @@ pub fn rename_mem_artifacts_at_gitdir(
                 new: Target::Object(new_commit),
             },
             name: memstead_full,
+            deref: false,
+        });
+    }
+
+    if let Some(checks_tip) = checks_tip {
+        let message = format!("memstead: rename mem `{old_leaf}` → `{new_leaf}` (check rows)");
+        let new_checks_full: FullName = new_checks.as_str().try_into().map_err(|e| {
+            MemRepoWriteError::RefTransaction(format!("invalid checks ref {new_checks:?}: {e}"))
+        })?;
+        edits.push(RefEdit {
+            change: Change::Update {
+                log: LogChange {
+                    mode: RefLog::AndReference,
+                    force_create_reflog: false,
+                    message: message.as_str().into(),
+                },
+                expected: PreviousValue::MustNotExist,
+                new: Target::Object(checks_tip),
+            },
+            name: new_checks_full,
+            deref: false,
+        });
+        let old_checks_full: FullName = old_checks.as_str().try_into().map_err(|e| {
+            MemRepoWriteError::RefTransaction(format!("invalid checks ref {old_checks:?}: {e}"))
+        })?;
+        edits.push(RefEdit {
+            change: Change::Delete {
+                expected: PreviousValue::MustExistAndMatch(Target::Object(checks_tip)),
+                log: RefLog::AndReference,
+            },
+            name: old_checks_full,
             deref: false,
         });
     }

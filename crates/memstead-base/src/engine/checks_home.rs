@@ -164,7 +164,7 @@ impl Engine {
         {
             return rows.clone();
         }
-        let rows = match tip {
+        let mut rows = match tip {
             None => Vec::new(),
             Some(_) => backend
                 .read_entity(Path::new(crate::workspace::CHECKS_REF_FILE))
@@ -173,6 +173,19 @@ impl Engine {
                 .map(|bytes| CheckLedger::parse_lines(&bytes))
                 .unwrap_or_default(),
         };
+        // Every row of a mem's own checks ref speaks of an entity of that
+        // mem, whatever name the mem had when the row was recorded: the
+        // ref moves with a mem rename and keeps the rows as they were
+        // written. Each is read under the mem's name as it stands, so a
+        // check recorded before a rename is still the entity's check.
+        for row in &mut rows {
+            let id = crate::EntityId(std::mem::take(&mut row.entity));
+            row.entity = if id.mem() == mem || id.mem().is_empty() {
+                id.0
+            } else {
+                crate::EntityId::new(mem, id.path()).0
+            };
+        }
         let rows = Arc::new(rows);
         if let Ok(mut cache) = self.checks_cache.lock() {
             cache.rows.insert(key, (tip, rows.clone()));

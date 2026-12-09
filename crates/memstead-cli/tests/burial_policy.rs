@@ -676,6 +676,51 @@ fn a_write_that_rewrote_the_entrys_links_counts_as_a_write_of_it() {
     assert_eq!(deleted["buried"], true);
 }
 
+/// A mem's check rows are the mem's under whatever name it has. They
+/// move with a mem rename, so the newest record of a kind stays the
+/// newest when the mem is renamed away and back, and a mem that takes
+/// a name another one had inherits none of that one's rows.
+#[test]
+fn the_check_rows_follow_a_mem_through_its_renames() {
+    let declaration = "burial:\n  cited: check\n  check_kind: x-burial\n";
+    let seed = |ws: &Path| {
+        note(ws, "kept", "Alpha", "No links.", "writer-a");
+        note(ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+        ok(ws, &["workspace", "allow-delete", "*"]);
+        check(ws, "kept--alpha", "ok", "checker-c");
+        ok(ws, &["mem", "rename", "kept", "kept2", "--identity", "op"]);
+        // The later record is made under the other name.
+        check(ws, "kept2--alpha", "failed", "checker-d");
+        let stderr = refused(ws, &["delete", "kept2--alpha"], "HAS_INCOMING_REFS");
+        assert!(stderr.contains("`check_failed`"), "{stderr}");
+    };
+
+    // Renamed away and back: the failed record is still the newest.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    seed(&ws);
+    ok(&ws, &["mem", "rename", "kept2", "kept", "--identity", "op"]);
+    let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`check_failed`"),
+        "the newest record decides after the rename back: {stderr}"
+    );
+
+    // A fork under the name the mem had: it starts with no check rows.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    seed(&ws);
+    ok(
+        &ws,
+        &["mem", "fork", "kept2", "kept", "--identity", "proposer-p"],
+    );
+    let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`never_checked`"),
+        "a fork inherits no rows through a reused name: {stderr}"
+    );
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [
