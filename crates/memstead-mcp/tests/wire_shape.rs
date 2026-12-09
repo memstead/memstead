@@ -8068,9 +8068,21 @@ fn each_shape_reading_reports_the_figures_its_fixture_was_built_with() {
             "count": 2,
             "items": [
                 // N3 is the one note a PART_OF edge points at.
-                { "type": "note", "relationships": ["PART_OF"], "uncited": 4, "of": 5, "share": 0.8 },
+                {
+                    "type": "note", "relationships": ["PART_OF"], "uncited": 4, "of": 5, "share": 0.8,
+                    "uncited_entities": {
+                        "count": 4,
+                        "items": ["shape--n1", "shape--n2", "shape--n4", "shape--n5"],
+                    },
+                },
                 // T2 is the one task anything points at.
-                { "type": "task", "relationships": [], "uncited": 4, "of": 5, "share": 0.8 },
+                {
+                    "type": "task", "relationships": [], "uncited": 4, "of": 5, "share": 0.8,
+                    "uncited_entities": {
+                        "count": 4,
+                        "items": ["shape--t1", "shape--t3", "shape--t4", "shape--t5"],
+                    },
+                },
             ],
             "standing": [step(
                 "share",
@@ -8491,8 +8503,131 @@ fn the_readings_of_a_mem_do_not_depend_on_what_stands_beside_it() {
         "edges into another mem and back move no figure of the mem"
     );
     assert_eq!(under("twin"), alone);
+
     // The other mem holds one entity and no edge of its own.
     let other = readings_of(&ws, "other");
     assert_eq!(other["clusters"]["count"], json!(1));
     assert_eq!(other["hub_degree"]["items"][0]["highest"], json!(0));
+
+    // A burial in the other mem: `shape--t3` now cites a buried entity,
+    // but one of another mem. The buried layer a reading counts is the
+    // mem's own, so the count stays at one (T5, which cites `Gone`).
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "relate",
+            "other--far",
+            "RELATES_TO",
+            "shape--t4",
+            "--remove",
+            "--note",
+            "fixture",
+        ],
+    );
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "relate",
+            "other--far",
+            "RELATES_TO",
+            "shape--n1",
+            "--remove",
+            "--note",
+            "fixture",
+        ],
+    );
+    // The scaffolded type refuses the burial of a cited entity, so the
+    // citation is cut, the entity buried, and the citation set again.
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "relate",
+            "shape--t3",
+            "RELATES_TO",
+            "other--far",
+            "--remove",
+            "--note",
+            "fixture",
+        ],
+    );
+    cli_lands(&cli, &ws, &["delete", "other--far", "--note", "fixture"]);
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "relate",
+            "shape--t3",
+            "RELATES_TO",
+            "other--far",
+            "--note",
+            "fixture",
+        ],
+    );
+    // An edge to the mem's own branch under its other name is an edge
+    // within the mem, under either name: T4, which stood alone, now
+    // hangs on the pair T1 and T2.
+    cli_lands(
+        &cli,
+        &ws,
+        &["workspace", "grant-cross-link", "shape", "twin"],
+    );
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "relate",
+            "shape--t4",
+            "RELATES_TO",
+            "twin--t1",
+            "--note",
+            "fixture",
+        ],
+    );
+    let joined = under("shape");
+    assert_eq!(
+        (&joined["components"]["count"], &joined["clusters"]["count"]),
+        (&json!(4), &json!(5)),
+        "one connected part and one cluster fewer: {joined}"
+    );
+    assert_eq!(under("twin"), joined, "and the same under the other name");
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "relate",
+            "shape--t4",
+            "RELATES_TO",
+            "twin--t1",
+            "--remove",
+            "--note",
+            "fixture",
+        ],
+    );
+    let after_the_burial = under("shape");
+    assert_eq!(
+        after_the_burial, alone,
+        "a burial in another mem moves no figure of this mem"
+    );
+    assert_eq!(after_the_burial["citing_buried"]["count"], json!(1));
+    assert_eq!(under("twin"), alone);
+    // The signal beside the readings does list that citation.
+    let text = cli_lands(
+        &cli,
+        &ws,
+        &[
+            "health",
+            "--mem",
+            "shape",
+            "--include",
+            "vital_signs",
+            "--json",
+        ],
+    );
+    assert!(
+        text.contains("other--far"),
+        "the signal lists the citation into the other mem's buried layer"
+    );
 }

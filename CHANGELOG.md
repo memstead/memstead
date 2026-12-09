@@ -16,7 +16,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - `type_share`: the share of a declared type among the live entities
     (cure: the remodel skill).
   - `uncited_share`: per declared type and relation set, the share of
-    entities no such edge points at (the tidy skill).
+    entities no such edge points at, with those entities listed (the
+    tidy skill).
   - `hub_degree`: per type, the highest and the ninetieth-percentile
     degree, with the top entities listed (the remodel skill).
   - `depth`: from the declared entry types, the hops to every entity as
@@ -29,12 +30,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     shows; an entity without an edge is a cluster of one.
   - `components`: the count of connected parts and the largest one's
     share (relating entities).
-  - `citing_buried`: the count of live entities that cite a buried one
-    (relating entities).
+  - `citing_buried`: the count of live entities that cite a buried
+    entity of the same mem (relating entities).
   The readings walk the live entities of the one mem and the edges
   between two of them, and report the same figures for the same state,
   whatever stands beside the mem and under whichever name it is
-  mounted.
+  mounted: a reading reads the mem's own entities, edges, burial
+  records and pinned schema, and nothing else.
   `type_share`, `uncited_share` and `depth` read `not_declared` on a
   schema that declares none, never zero. They are computed when the
   axis is asked for, with every list capped as the axis caps its lists.

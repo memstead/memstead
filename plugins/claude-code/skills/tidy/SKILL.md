@@ -29,7 +29,7 @@ Group what health returns into the hygiene findings:
 | `stubs` | Wiki-link targets that resolve to nothing — a link pointing at an entity that was never written |
 | `missing_fields` | Entities missing a field their type requires to be healthy |
 | `stale` | Entities untouched past their type's staleness threshold |
-| `vital_signs` → `readings.uncited_share` | Where the schema declares it: per type, the share of entities nothing points at. A figure listed under its `standing` at `notice` or `warn` is a finding, and this skill is its cure: link those entities where they belong, as for an orphan |
+| `vital_signs` → `readings.uncited_share` | Where the schema declares it: per type, the share of entities nothing points at. A figure listed under its `standing` at `notice` or `warn` is a finding, and this skill is its cure: the reading lists the entities (`uncited_entities`); link them where they belong, as for an orphan |
 | `bounds` | Bounds the schema declares on the mem, a type or one entity that stand at `notice` or above, each with its `step` (see "Making room") |
 
 Then call `memstead_overview` and read the community structure: a cluster whose members read as an unrelated grab-bag signals a too-broad grouping or missing links — record it as a finding too.

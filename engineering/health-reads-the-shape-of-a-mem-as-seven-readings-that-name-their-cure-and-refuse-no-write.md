@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T19:30:39Z
-last_modified: 2026-12-09T19:58:54Z
+last_modified: 2026-12-09T20:18:34Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -47,3 +47,6 @@ The bundle bounds a mem's size ([[a-schema-declares-bounds-on-a-mems-front-and-t
 2026-12-09 amendment, after the first grade of the build. The cluster reading first rested on the workspace's community partition, the one the overview shows. A grade refuted it in two states: a workspace whose graph has no edge fell into one cluster (the partition's own shortcut for a graph without edges), and one branch under two mount names read different cluster figures, because the partition is cut over every mem at once and an edge into another mem moved this mem's clusters. Both contradicted what the decision says of the graph a reading walks. The reading now runs the partition on the mem's own front, with the resolution and the seed the mem's schema declares, and an entity without an edge is a cluster of one. The consequence above that names the workspace partition is replaced by this: the cluster figures of a mem do not depend on what stands beside it, and they are not the overview's clusters.
 
 Settled with the same commit: the strict run lists `readings` among what it evaluated where a schema in scope declares a step on a reading, and only then, so its report is unchanged everywhere else. The two skills named as cures read the readings they cure: remodel takes `type_share`, `hub_degree` and `clusters` at a declared step as candidates beside its signals, tidy takes `uncited_share` as a finding. A cure that named a skill which did not read the reading was a pointer into nothing.
+
+
+2026-12-09 amendment, after the second grade. A third state of the same class was found: `citing_buried` counted a live entity's citation of a buried entity in another mem, so a burial there moved this mem's count while the mem stood still. The class is now closed by a rule, not by one more case. What a reading reads is a closed list, and all of it is the mem's own: its live entities with their types, the edges between two of them with their relationship names, its burial records, and the schema it is pinned to (the declarations on the readings, the weights of the relationships, the resolution and the seed of the partition). Nothing beside the mem moves a figure: not another mem, not an edge into or out of one, not a burial there, not a second name the branch is mounted under. `citing_buried` therefore counts citations of the mem's own buried entities; the older signal `citing_buried_entities` beside the readings keeps listing every citation of a buried entity, another mem's included, and is no reading. `uncited_share` now lists the entities it counts (`uncited_entities`, capped as the axis caps its lists), because its cure, the tidy skill, works on entities and the share alone named none.

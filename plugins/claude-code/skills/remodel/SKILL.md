@@ -66,8 +66,8 @@ around.
    and `clusters` (how its clusters are sized). Their thresholds live
    in the SCHEMA, not here: where the schema declares steps, a figure
    listed under a reading's `standing` at `notice` or `warn` is a
-   candidate like any signal above, with the entities the reading
-   names (`hub_degree` lists its top entities); a reading without
+   candidate like any signal above (`hub_degree` names its top
+   entities; the other two name a type or the mem); a reading without
    declared steps is context for the ranking and crosses nothing.
    Repeat-repair hotspots come from `health --include
    checks` (the same call may carry both includes). Rank candidates

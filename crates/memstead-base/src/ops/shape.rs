@@ -23,6 +23,15 @@
 //! The graph a reading walks is the front of the one mem: its live
 //! entities, and the edges between two of them. An edge to a stub, to a
 //! buried entity or into another mem is no part of it.
+//!
+//! What a reading reads is a closed list, and all of it is the mem's
+//! own: its live entities with their types, the edges between two of
+//! them with their relationship names, its burial records, and the
+//! schema it is pinned to (the declarations, the weights of the
+//! relationships, the resolution and the seed of the partition).
+//! Nothing that stands beside the mem moves a figure: not another mem,
+//! not an edge into or out of one, not a burial there, not a second
+//! name the branch is mounted under.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -162,9 +171,23 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
     // partition: the weights of the relationships between the two,
     // summed, as the workspace's own partition weighs them.
     let mut pair_weight: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    // One branch may be mounted under more than one name, and an
+    // entity may cite its own branch under another of them. Such an
+    // edge is an edge within the mem, whichever name the mem is read
+    // under: the target is taken under this mem's name.
+    let names = engine.mount_names_of_the_branch(mem);
+    let within = |target: &EntityId| -> Option<EntityId> {
+        if target.mem() == mem {
+            Some(target.clone())
+        } else if names.iter().any(|name| name == target.mem()) {
+            Some(EntityId::new(mem, target.path()))
+        } else {
+            None
+        }
+    };
     for (i, id) in ids.iter().enumerate() {
         for edge in store.outgoing(id) {
-            let Some(&j) = index.get(&edge.target) else {
+            let Some(&j) = within(&edge.target).and_then(|target| index.get(&target)) else {
                 continue;
             };
             if i == j {
@@ -247,7 +270,9 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
             for decl in sorted {
                 let name = decl.entity_type.clone().unwrap_or_default();
                 let of_type: Vec<usize> = (0..total).filter(|i| type_of[*i] == name).collect();
-                let uncited = of_type
+                // The entities themselves, in id order: what the cure
+                // works on.
+                let uncited_entities: Vec<Value> = of_type
                     .iter()
                     .filter(|i| {
                         !incoming_rels[**i].iter().any(|rel| {
@@ -255,7 +280,9 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
                                 || decl.relationships.iter().any(|r| r == rel)
                         })
                     })
-                    .count();
+                    .map(|i| json!(ids[*i].to_string()))
+                    .collect();
+                let uncited = uncited_entities.len();
                 let value = share(uncited, of_type.len());
                 let about = json!({ "type": name, "relationships": decl.relationships });
                 rows.push(json!({
@@ -264,6 +291,7 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
                     "uncited": uncited,
                     "of": of_type.len(),
                     "share": value,
+                    "uncited_entities": capped(uncited_entities, cap),
                 }));
                 stand.extend(standings(
                     "uncited_share",
@@ -505,12 +533,19 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
 
     // --- citing_buried: the front that leans on the buried layer ---
     {
+        // The mem's own buried layer. A buried entity of another mem
+        // is that mem's: a burial there would move this count while
+        // this mem stood still. The signal `citing_buried_entities`
+        // beside the readings lists the citations of either.
         let count = ids
             .iter()
             .filter(|id| {
-                store
-                    .get(id)
-                    .is_some_and(|e| !engine.buried_targets_of(e).is_empty())
+                store.get(id).is_some_and(|e| {
+                    e.relationships
+                        .iter()
+                        .filter_map(|r| within(&r.target))
+                        .any(|target| store.is_buried(&target) && !index.contains_key(&target))
+                })
             })
             .count();
         let decl = of_kind("citing_buried").first().copied();
