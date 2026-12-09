@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-08T21:52:55Z
-last_modified: 2026-12-08T23:57:41Z
+last_modified: 2026-12-09T18:33:22Z
 status: accepted
 decided_on: 2026-12-08
 deciders: operator; session memstead-9f
@@ -32,6 +32,7 @@ Removal was treated as a loss to prevent or repair, by the engine and by every a
 - **MOTIVATED_BY**: [[engine:delete-mutation]]
 - **REFERENCES**: [[engine:delete-mutation]]
 - **REFERENCES**: [[engine:per-entity-history-narrative-query]]
+- **REFERENCES**: [[a-burial-names-its-successors-and-the-read-follows-them-to-the-live-end]]
 
 ## Options
 
@@ -54,3 +55,6 @@ Removal was treated as a loss to prevent or repair, by the engine and by every a
 - Nothing an archive publishes carries the note of a burial. The provenance member holds one record per carried entity and never a delete's note. The burial record of a deletion that a proposal merge lands carries a pointer to the proposal and repeats none of its words: the merge's note and the disposition's reason have one home, the proposal record, which an archive seals by its own design.
 - Under read-only referrers the id of a deleted entity stays their target: the buried entity on a mem with history, a residual stub on a mem that holds one state. The warning keeps its code and says both.
 - The cold-boot cost held at 1.06 to 1.10 times the baseline across four independent measurements at 2,000 live and 20,000 buried entities (bound: 2.0).
+
+
+2026-12-09 amendment, with the successors decision ([[a-burial-names-its-successors-and-the-read-follows-them-to-the-live-end]]): the reduced record an archive seals for a cited buried entity also keeps the live entities its successors lead to. They are entities the archive carries anyway; a buried entity on the way is not named. The summary, the note, the identity and every uncited record stay behind as before.
