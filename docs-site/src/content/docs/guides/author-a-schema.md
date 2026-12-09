@@ -378,9 +378,13 @@ burial:
   constraint reads it, with the checker compared with the entity's own
   writers whatever else the entity is: whoever wrote any of it cannot be
   the one whose check buries it, a write of it without an identity
-  leaves nothing to compare, and any other identity confirms. The newest
-  record of the kind decides, and it is fresh while the entity's content
-  hash is the one it was recorded against. Without a confirming
+  leaves nothing to compare, and any other identity confirms. Every
+  write of the entity counts, up to its current state. The newest record
+  of the kind decides, and it is fresh while the entity's content hash
+  is the one it was recorded against. A record the engine carried across
+  a gated transition (a type may gate a status on the same kind) is no
+  check of what stands now and reads `check_stale`: the entity is
+  checked again after the transition. Without a confirming
   standing the delete refuses `HAS_INCOMING_REFS`, and
   `details.burial_check` names the kind and the standing:
   `never_checked`, `check_stale` (the entity changed after the check),

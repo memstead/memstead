@@ -511,34 +511,27 @@ impl Engine {
                 (reading, Some(executors))
             }
             None => (
-                self.writer_independence_of(entity, check, checker, touches),
+                // Not a criterion: every identity that wrote the entity up
+                // to the write the check saw.
+                self.independence_over(&touches.writes_seen_by(&entity.id.0, check), checker),
                 None,
             ),
         }
     }
 
-    /// The reading over the entity's own writers: every identity that
-    /// wrote the entity up to the write the check saw. A writer among
+    /// The reading of a checker against a list of writes. A writer among
     /// them is the checker checking its own content; a write without an
-    /// identity leaves nothing to compare. What [`Self::independence_of`]
-    /// reads for an entity that verifies no plan, and what a burial
-    /// asks of every entity ([`Self::burial_check_standing`]).
-    fn writer_independence_of(
-        &self,
-        entity: &crate::entity::Entity,
-        check: &CheckRecord,
-        checker: &str,
-        touches: &MemTouches,
-    ) -> Independence {
-        let seen = touches.writes_seen_by(&entity.id.0, check);
+    /// identity leaves nothing to compare; no write at all is no story
+    /// to compare with.
+    fn independence_over(&self, writes: &[&Touch], checker: &str) -> Independence {
         let policy = &self.settings.checks;
-        if seen.iter().any(|t| {
+        if writes.iter().any(|t| {
             t.identity
                 .as_deref()
                 .is_some_and(|i| policy.same_party(i, checker))
         }) {
             Independence::SelfChecked
-        } else if seen.is_empty() || seen.iter().any(|t| t.identity.is_none()) {
+        } else if writes.is_empty() || writes.iter().any(|t| t.identity.is_none()) {
             Independence::Unconfirmable
         } else {
             Independence::ConfirmedIndependent
@@ -546,16 +539,23 @@ impl Engine {
     }
 
     /// The standing a burial reads for `entity` under check kind `kind`
-    /// (`burial.cited: check`): the state and the role as the self-check
-    /// transition gate derives them, and the independence read over the
-    /// entity's own writers, whatever else the entity is. The gate
-    /// compares the checker of an entity that verifies a plan with the
-    /// plan's executors, which answers "was the work checked by another
-    /// party". A burial asks "may this entry leave the front on this
-    /// check", and that is about the entry: whoever wrote any of it
-    /// cannot be the one whose check buries it, a write of it without
-    /// an identity leaves nothing to compare, and an identity that
-    /// wrote none of it confirms, executor of some plan or not.
+    /// (`burial.cited: check`). It differs from the self-check
+    /// transition gate's reading in three ways, each because a burial
+    /// asks "may this entry leave the front on this check", which is
+    /// about the entry as it stands:
+    ///
+    /// - The checker is compared with the entity's own writers and with
+    ///   no one else. The gate compares the checker of an entity that
+    ///   verifies a plan with the plan's executors, which answers "was
+    ///   the work checked by another party".
+    /// - Every write of the entity counts, up to the tip, not only the
+    ///   writes the check saw. Whoever wrote any of it cannot be the one
+    ///   whose check buries it, and a write of it without an identity
+    ///   leaves nothing to compare.
+    /// - A record the engine carried across a gated transition
+    ///   ([`CheckRecord::carried_from`]) is no check of the current
+    ///   content: the checker saw the entity before the transition, and
+    ///   the standing reads `check_stale`.
     pub(crate) fn burial_check_standing(
         &self,
         entity: &crate::entity::Entity,
@@ -568,6 +568,13 @@ impl Engine {
         let Some(check) = self.latest_check_record(&entity.mem, &entity.id.0, kind) else {
             return standing;
         };
+        if check.carried_from.is_some() {
+            return CheckStanding {
+                state: CheckState::CheckStale,
+                independence: None,
+                role: crate::vcs::Role::Unspecified,
+            };
+        }
         let Some(checker) = check.identity.as_deref() else {
             return CheckStanding {
                 independence: Some(Independence::Unconfirmable),
@@ -575,8 +582,9 @@ impl Engine {
             };
         };
         let touches = self.mem_touches(&entity.mem);
+        let writes: Vec<&Touch> = touches.story(&entity.id.0).iter().collect();
         CheckStanding {
-            independence: Some(self.writer_independence_of(entity, &check, checker, &touches)),
+            independence: Some(self.independence_over(&writes, checker)),
             ..standing
         }
     }

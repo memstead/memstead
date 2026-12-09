@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T00:21:19Z
-last_modified: 2026-12-09T01:03:51Z
+last_modified: 2026-12-09T01:29:22Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -50,3 +50,6 @@ The delete guard refuses any delete while an entity in a writable mem refers to 
 
 
 2026-12-09, second amendment, settled by the second grade: the checker is compared with the entity's own writers and with no one else. The first amendment kept the transition gate's comparison with a plan's executors beside it; that refused an identity that wrote none of the entry, which no surface said and which answers another question than a burial asks. Accepted: a check stays fresh while the entity's content hash is the one it was recorded against, so an edit reverted to identical bytes inside the second of the last write does not stale it.
+
+
+2026-12-09, third amendment, settled by the third grade: the burial's reading takes the state, the role and the freshness rule from the self-check transition gate and makes the comparison its own. The checker is compared with every write of the entity up to the tip, and a record the gate carried across a gated transition is no check of the current content (`check_stale`). Before, a type that gates a status on the same check kind let the checker make the gated transition itself and bury the entity on the carried record.

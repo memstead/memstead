@@ -466,6 +466,53 @@ fn the_burial_check_is_held_to_the_entitys_own_writers() {
     assert_eq!(deleted["buried"], true);
 }
 
+/// A type that gates a status on the same check kind: the write that
+/// reaches the gated value carries the licensing record to the new
+/// content, so the transition gate keeps reading satisfied. For a burial
+/// that carried record is no check of what stands now, and whoever made
+/// the transition write is a writer of the entry like any other.
+#[test]
+fn a_check_carried_across_a_gated_transition_buries_nothing() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\nconstraints:\n  - kind: transition_requires_self_check\n    field: status\n    to_value: archived\n    check_kind: x-burial\n    severity: block\n",
+    );
+    cited_trio(&ws);
+    let refuses = |standing: &str| {
+        let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+        assert!(stderr.contains(&format!("`{standing}`")), "{stderr}");
+    };
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    // The checker itself makes the gated transition on its own check.
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--alpha",
+            "--metadata",
+            "status=archived",
+            "--auto-hash",
+            "--identity",
+            "checker-c",
+            "--role",
+            "author",
+            "--note",
+            "flip",
+        ],
+    );
+    // The gate carried the record; the burial does not take it.
+    refuses("check_stale");
+    // A new check by the identity that made the transition write is a
+    // check by one of the entry's writers.
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    refuses("self_checked");
+    // An identity that wrote none of it checks what stands now.
+    check(&ws, "kept--alpha", "ok", "checker-d");
+    let deleted = json(&ws, &["delete", "kept--alpha", "--note", "checked"]);
+    assert_eq!(deleted["buried"], true);
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [
