@@ -82,8 +82,9 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   kind or an `x-` kind) buries it only when it carries a fresh
   confirming check of that kind on its current content by an identity
   that wrote none of it, the standing the self-check transition gate
-  reads; without it the refusal's `details.burial_check` names the kind
-  and the standing, and the message says so. The citing entities are
+  reads, held to the entity's own writers whatever else the entity is;
+  without it the refusal's `details.burial_check` names the kind and
+  the standing, and the message says so. The citing entities are
   not rewritten, their `_hash` stays and their edges resolve to the
   buried entity. An uncited entity is buried freely under every value,
   a deletion that a proposal merge lands follows the same declaration,
@@ -92,7 +93,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     buried under `cited_by` (omitted when empty), and the CLI prints
     them. `memstead delete --dry-run` says what the declaration comes
     to (`cited_burial` in JSON: the policy, and under `check` the kind
-    and the standing).
+    and the standing), and that a delete it would refuse leaves the
+    entity as it is.
   - The declaration rides `memstead_schema` at lite and at full
     verbosity (`burial` on the type), and `memstead type` says it.
   - `memstead health --include vital_signs` gains
@@ -139,6 +141,16 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **A running server no longer serves a citing entity as if its target
+  in another mem were untouched.** `memstead_entity` probed only the
+  read entity's own mem for writes by other processes, and a
+  mem-scoped `memstead_health` only the scoped mem, so a target that a
+  sibling process had buried (or created, or deleted) in another mem
+  was read from the view taken earlier: no buried mark on the edge, a
+  count of zero for the front that cites the buried layer, and in the
+  older case a link reported dangling whose target had arrived. The
+  entity read now probes the mems its own edges point into, and health
+  probes every mem.
 - **The `memstead_delete` description no longer promises that PART_OF
   children survive a delete of their parent.** The engine has always
   refused that delete with `HAS_INCOMING_REFS`, a child's edge being an

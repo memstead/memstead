@@ -75,11 +75,29 @@ fn package(ws: &Path, declaration: &str) {
 /// A workspace whose mem `kept` is pinned to `widgets@0.1.0` carrying
 /// `declaration` on its type.
 fn store(root: &Path, declaration: &str) -> PathBuf {
+    store_with(root, declaration, &[])
+}
+
+/// The same, with further relationship names declared in the schema.
+fn store_with(root: &Path, declaration: &str, relationships: &[&str]) -> PathBuf {
     let ws = root.join("ws");
     fs::create_dir_all(&ws).unwrap();
     ok(&ws, &["mem-repo", "init", "."]);
     ok(&ws, &["workspace", "allow-create", "--schema", "*", "*"]);
     package(&ws, declaration);
+    if !relationships.is_empty() {
+        let manifest = ws.join("widgets/schema.yaml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        let anchor = "  definitions:\n";
+        assert_eq!(text.matches(anchor).count(), 1, "{text}");
+        let added: String = relationships
+            .iter()
+            .map(|name| {
+                format!("    - name: {name}\n      description: d\n      default_weight: 1.0\n")
+            })
+            .collect();
+        fs::write(&manifest, text.replace(anchor, &format!("{anchor}{added}"))).unwrap();
+    }
     ok(&ws, &["schema", "install", "widgets"]);
     ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
     ws
@@ -353,6 +371,90 @@ fn a_cited_entity_whose_writes_carry_no_identity_is_unconfirmable() {
         stderr.contains("`x-burial`") && stderr.contains("`unconfirmable`"),
         "{stderr}"
     );
+}
+
+/// The check that buries is held to the entity's own writers, whatever
+/// else the entity is. An entity that verifies a plan is compared with
+/// the plan's executors by the transition gate; a burial also asks who
+/// wrote the entry itself.
+#[test]
+fn the_burial_check_is_held_to_the_entitys_own_writers() {
+    let root = TempDir::new().unwrap();
+    let ws = store_with(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+        &["VERIFIES"],
+    );
+    let refuses = |id: &str, standing: &str| {
+        let stderr = refused(&ws, &["delete", id], "HAS_INCOMING_REFS");
+        assert!(
+            stderr.contains(&format!("`{standing}`")),
+            "`{id}` reads `{standing}`: {stderr}"
+        );
+    };
+    let verifier = |title: &str, identity: &str| {
+        let mut args = vec![
+            "create",
+            "--mem",
+            "kept",
+            "--title",
+            title,
+            "--type",
+            "note",
+            "--section",
+            "summary=Verifies the plan.",
+            "--relation",
+            "VERIFIES:kept--plan",
+            "--note",
+            "seed",
+        ];
+        if !identity.is_empty() {
+            args.extend(["--identity", identity, "--role", "author"]);
+        }
+        ok(&ws, &args);
+    };
+    note(&ws, "kept", "Plan", "A plan.", "writer-z");
+
+    // Written without an identity: nothing to compare the checker with.
+    verifier("Anon", "");
+    note(&ws, "kept", "Cites anon", "Cites [[anon]].", "writer-b");
+    check(&ws, "kept--anon", "ok", "checker-c");
+    refuses("kept--anon", "unconfirmable");
+
+    // Checked by its own writer.
+    verifier("Own", "writer-a");
+    note(&ws, "kept", "Cites own", "Cites [[own]].", "writer-b");
+    check(&ws, "kept--own", "ok", "writer-a");
+    refuses("kept--own", "self_checked");
+
+    // An independent identity's check counts only in a checking role.
+    ok(
+        &ws,
+        &[
+            "check",
+            "kept--own",
+            "--kind",
+            "x-burial",
+            "--verdict",
+            "ok",
+            "--method",
+            "read it",
+            "--identity",
+            "checker-c",
+            "--role",
+            "author",
+        ],
+    );
+    let stderr = refused(&ws, &["delete", "kept--own"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`role_author`") && stderr.contains("`checker` or `verifier`"),
+        "{stderr}"
+    );
+
+    // Written by one identity, checked by another in a checking role.
+    check(&ws, "kept--own", "ok", "checker-c");
+    let deleted = json(&ws, &["delete", "kept--own", "--note", "checked"]);
+    assert_eq!(deleted["buried"], true);
 }
 
 #[test]

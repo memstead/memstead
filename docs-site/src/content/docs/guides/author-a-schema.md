@@ -373,12 +373,20 @@ burial:
   lists them under `cited_by`.
 - `check`: the delete buries the cited entity only when it carries a
   fresh confirming check of `check_kind` on its current content,
-  recorded by an identity that wrote none of it. This is the standing
-  the `transition_requires_self_check` constraint reads. Without it the
-  delete refuses `HAS_INCOMING_REFS`, and `details.burial_check` names
-  the kind and the standing (`never_checked`, `check_stale`,
-  `check_failed`, `self_checked`, `unconfirmable`). Recording the check
-  is then a second way out beside cutting the citations.
+  recorded in the role `checker` or `verifier` by an identity that wrote
+  none of it. This is the standing the `transition_requires_self_check`
+  constraint reads, held to the entity's own writers whatever else the
+  entity is: whoever wrote any of it cannot be the one whose check
+  buries it, and a write of it without an identity leaves nothing to
+  compare. The newest record of the kind decides. Without a confirming
+  standing the delete refuses `HAS_INCOMING_REFS`, and
+  `details.burial_check` names the kind and the standing:
+  `never_checked`, `check_stale` (the entity changed after the check),
+  `check_failed`, `self_checked` (the checker wrote some of it),
+  `unconfirmable` (a write of it carries no identity), or `role_author`
+  / `role_unspecified` (the record was not made in a checking role).
+  Recording the check is then a second way out beside cutting the
+  citations.
 
 An uncited entity is buried freely under every value. "Cited" means what
 the delete guard has always counted: a referrer in a writable mem, the

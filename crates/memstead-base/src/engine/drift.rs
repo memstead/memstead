@@ -111,6 +111,42 @@ impl Engine {
         warnings
     }
 
+    /// Bring the mems `id`'s outgoing edges point into up to date, the
+    /// entity's own mem excepted (the caller reloaded that one). A read
+    /// of one entity says things about its targets in other mems (that
+    /// one is buried, that one is a stub), and those are facts of the
+    /// target's mem: served from a view taken before a sibling process
+    /// buried the target, the read would show the edge as if nothing had
+    /// happened. Costs one head probe per mem the entity cites into,
+    /// and the first read of such an entity loads a cited mem that was
+    /// still deferred: the mark cannot be served without it.
+    pub fn reload_cited_mems_if_stale(
+        &mut self,
+        id: &crate::entity::EntityId,
+    ) -> Vec<crate::ops::WarningHint> {
+        let mut mems: Vec<String> = self
+            .store
+            .get(id)
+            .map(|entity| {
+                entity
+                    .relationships
+                    .iter()
+                    .map(|r| r.target.mem().to_string())
+                    .filter(|mem| mem != id.mem())
+                    .collect()
+            })
+            .unwrap_or_default();
+        mems.sort();
+        mems.dedup();
+        let mut warnings = Vec::new();
+        for mem in mems {
+            if self.mounts.iter().any(|m| m.mount.mem == mem) {
+                warnings.extend(self.reload_if_stale_content_only(Some(&mem)));
+            }
+        }
+        warnings
+    }
+
     /// The membership half of [`Self::reload_if_stale`]: the roster is
     /// probed before content, because a mem that left must not be loaded
     /// or served and a mem that arrived must be there for the operation

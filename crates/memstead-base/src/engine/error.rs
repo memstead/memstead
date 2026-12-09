@@ -1698,8 +1698,9 @@ pub struct ReferrerInfo {
 /// The check a type asks for before a cited entity of it is buried
 /// (`burial.cited: check`), and the standing the entity has under it:
 /// one of the labels the self-check gate reports (`never_checked`,
-/// `check_stale`, `check_failed`, `self_checked`, `unconfirmable`, or a
-/// role label). Rides [`EngineError::HasIncomingRefs`].
+/// `check_stale`, `check_failed`, `self_checked`, `unconfirmable`, or
+/// `role_author` / `role_unspecified` for a record that was not made in
+/// a checking role). Rides [`EngineError::HasIncomingRefs`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BurialCheckRefusal {
     pub check_kind: String,
@@ -1712,8 +1713,8 @@ fn burial_check_clause(check: Option<&BurialCheckRefusal>) -> String {
     match check {
         Some(check) => format!(
             ", or have an identity that wrote none of it record a confirming `{}` check on its \
-             current content: this type buries a cited entity on that check, and its standing \
-             is `{}`",
+             current content in the role `checker` or `verifier`: this type buries a cited \
+             entity on that check, and its standing is `{}`",
             check.check_kind, check.standing
         ),
         None => String::new(),

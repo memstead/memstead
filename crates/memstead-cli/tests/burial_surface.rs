@@ -2,8 +2,9 @@
 //!
 //! `memstead delete --dry-run` says what the delete would leave, and
 //! names the right reason: a burial record on a storage with history,
-//! nothing on a storage that holds one state, and nothing for a stub on
-//! either, because a stub has no body. And every reader that prints an
+//! nothing on a storage that holds one state, nothing for a stub on
+//! either, because a stub has no body, and the entity as it is where the
+//! delete would refuse. And every reader that prints an
 //! entity's outgoing edges marks the one whose target is buried.
 
 use std::path::Path;
@@ -62,7 +63,8 @@ fn would_bury(ws: &Path, id: &str) -> bool {
 }
 
 #[test]
-fn the_preview_on_a_storage_with_history_names_the_record_and_a_stub_names_itself() {
+fn the_preview_on_a_storage_with_history_names_the_record_and_a_refusal_leaves_things_as_they_are()
+{
     let tmp = TempDir::new().unwrap();
     let ws = tmp.path();
     ok(ws, &["mem-repo", "init", "."]);
@@ -84,14 +86,14 @@ fn the_preview_on_a_storage_with_history_names_the_record_and_a_stub_names_itsel
     assert!(real.contains("- Leaves: a burial record."), "{real}");
     assert!(would_bury(ws, "kept--alpha-note"));
 
-    // The stub: nothing is left, and the reason is the stub. This mem's
-    // storage keeps history, so the storage is no reason here.
+    // The stub is cited from a writable mem, so its delete would refuse:
+    // the preview says that the entity stays as it is, and names neither
+    // a burial nor the storage as what the delete would leave.
     let stub = ok(ws, &["delete", "kept--ghost-note", "--dry-run"]);
-    assert!(
-        stub.contains("- Leaves: nothing. A stub has no body"),
-        "{stub}"
-    );
+    assert!(stub.contains("would REFUSE"), "{stub}");
+    assert!(stub.contains("- Leaves: the entity as it is."), "{stub}");
     assert!(!stub.contains("keeps no history"), "{stub}");
+    assert!(!stub.contains("a burial record"), "{stub}");
     assert!(!would_bury(ws, "kept--ghost-note"));
 }
 

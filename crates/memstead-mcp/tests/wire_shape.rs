@@ -4320,3 +4320,97 @@ fn ledger_text(root: &std::path::Path, mem: &str) -> std::io::Result<String> {
         )),
     }
 }
+
+/// A read says things about its targets in other mems, and those are
+/// facts of the target's mem: a server that was running while another
+/// process buried a target must not serve the citing entity as if
+/// nothing had happened. The entity read probes the mems its edges
+/// point into, and a mem-scoped health probes every mem, before
+/// either answers. Before, both read the target's mem from the view
+/// taken at boot: the edge carried no buried mark and the count of
+/// entities citing the buried layer read zero.
+#[test]
+fn full_reads_see_a_target_another_process_buried_in_another_mem() {
+    let tmp = TempDir::new().unwrap();
+    let toml = format!("{WORKSPACE_TOML_BODY}\n[cross_mem_links]\nlinker = [\"target\"]\n");
+    seed_full_workspace_with_toml(
+        tmp.path(),
+        &[("linker", "default@1.0.0"), ("target", "default@1.0.0")],
+        &toml,
+    );
+    let create = |h: &mut WireHarness, mem: &str, title: &str| -> (String, String) {
+        let r = h.call_tool(
+            "memstead_create",
+            json!({
+                "mem": mem,
+                "title": title,
+                "entity_type": "spec",
+                "sections": { "identity": "seed", "purpose": "seed" },
+            }),
+        );
+        let body = &r["structuredContent"];
+        (
+            body["id"].as_str().expect("create returns id").to_string(),
+            body["_hash"].as_str().expect("a hash").to_string(),
+        )
+    };
+    // The writer buries a target and then cites it from the other mem.
+    let bury_and_cite = |writer: &mut WireHarness, from: &str, to: &(String, String)| {
+        let del = writer.call_tool(
+            "memstead_delete",
+            json!({ "id": to.0, "expected_hash": to.1 }),
+        );
+        assert_eq!(del["structuredContent"]["buried"], json!(true), "{del}");
+        let rel = writer.call_tool(
+            "memstead_relate",
+            json!({ "relations": [{ "from": from, "to": to.0, "rel_type": "USES" }] }),
+        );
+        assert!(
+            rel["structuredContent"]["results"][0]["to"].is_string(),
+            "the edge to the buried entity lands: {rel}"
+        );
+    };
+
+    let mut reader = WireHarness::start(tmp.path());
+    let mut writer = WireHarness::start(tmp.path());
+    let first = create(&mut writer, "target", "First goal");
+    let second = create(&mut writer, "target", "Second goal");
+    let (citer_one, _) = create(&mut writer, "linker", "Citer one");
+    let (citer_two, _) = create(&mut writer, "linker", "Citer two");
+
+    // The reader holds a view of both mems with every entity live.
+    for id in [&first.0, &second.0, &citer_one, &citer_two] {
+        let r = reader.call_tool("memstead_entity", json!({ "id": id }));
+        let _ = assert_success_envelope(&r);
+    }
+
+    // The entity read.
+    bury_and_cite(&mut writer, &citer_one, &first);
+    let read = reader.call_tool("memstead_entity", json!({ "id": citer_one }));
+    let _ = assert_success_envelope(&read);
+    let row = read["structuredContent"]["relationships"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["target"] == json!(first.0)))
+        .unwrap_or_else(|| panic!("the edge is listed: {read}"));
+    assert_eq!(
+        row["target_buried"],
+        json!(true),
+        "the reader marks a target a sibling process buried in another mem: {read}"
+    );
+
+    // The mem-scoped health reading.
+    bury_and_cite(&mut writer, &citer_two, &second);
+    let health = reader.call_tool(
+        "memstead_health",
+        json!({ "mem": "linker", "include": ["vital_signs", "dangling_links", "stubs"] }),
+    );
+    let _ = assert_success_envelope(&health);
+    let body = &health["structuredContent"];
+    assert_eq!(
+        body["vital_signs"]["linker"]["citing_buried_entities"]["count"],
+        json!(2),
+        "both citers lean on the buried layer: {health}"
+    );
+    assert_eq!(body["dangling_links"], json!([]), "{health}");
+    assert_eq!(body["stubs"], json!([]), "{health}");
+}

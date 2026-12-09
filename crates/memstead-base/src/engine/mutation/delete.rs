@@ -135,9 +135,9 @@ impl Engine {
 
     /// What the burial policy says about deleting `entity` while
     /// write-mem referrers cite it. The check standing is the one the
-    /// self-check transition gate reads
-    /// ([`Self::check_standing_provider`]), against the entity's current
-    /// content. Pure read.
+    /// self-check transition gate reads, held to the entity's own
+    /// writers ([`Self::burial_check_standing`]), against the entity's
+    /// current content. Pure read.
     pub fn cited_burial_verdict(&self, entity: &crate::entity::Entity) -> CitedBurialVerdict {
         let keeps_history = self
             .mounts
@@ -158,7 +158,7 @@ impl Engine {
             memstead_schema::CitedBurial::Refuse => CitedBurialVerdict::Refuse,
             memstead_schema::CitedBurial::Allow => CitedBurialVerdict::Allow,
             memstead_schema::CitedBurial::Check(kind) => {
-                let standing = self.check_standing_provider()(entity, kind);
+                let standing = self.burial_check_standing(entity, kind);
                 if standing.confirms() {
                     CitedBurialVerdict::CheckConfirmed {
                         check_kind: kind.to_string(),

@@ -138,7 +138,7 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
     // Mirror the MCP handler: the full lazy-mount load, then the drift
     // pass whose warnings ride in the report.
     engine.ensure_mems_loaded(None);
-    let drift_warnings = engine.reload_if_stale(args.mem.as_deref());
+    let drift_warnings = engine.reload_if_stale(None);
 
     let (mutations, plugin) =
         memstead_base::ops::health::config_projection_from_settings(engine.settings());

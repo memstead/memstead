@@ -309,7 +309,7 @@ fn print_dry_run(
             "cited_burial": cited_burial,
             // What the delete would leave, by the storage of the mem:
             // buried (readable from history, restorable) or final.
-            "would_bury": would_bury,
+            "would_bury": would_bury && !would_refuse,
             "dry_run": true,
         }))?;
     } else {
@@ -362,7 +362,9 @@ fn print_dry_run(
             format!("- Relations in: {incoming}"),
             format!("- Relations out: {outgoing}"),
             format!("- Verdict: {verdict}"),
-            if would_bury {
+            if would_refuse {
+                "- Leaves: the entity as it is. A refused delete changes nothing".to_string()
+            } else if would_bury {
                 "- Leaves: a burial record. The entity stays readable from the mem's history \
                  and a create under the same title brings it back"
                     .to_string()

@@ -510,26 +510,72 @@ impl Engine {
                 };
                 (reading, Some(executors))
             }
-            None => {
-                // Not a criterion: every identity that wrote the entity up
-                // to the write the check saw. A writer among them is the
-                // checker checking its own content; a write without an
-                // identity leaves nothing to compare.
-                let seen = touches.writes_seen_by(&entity.id.0, check);
-                let policy = &self.settings.checks;
-                let reading = if seen.iter().any(|t| {
-                    t.identity
-                        .as_deref()
-                        .is_some_and(|i| policy.same_party(i, checker))
-                }) {
-                    Independence::SelfChecked
-                } else if seen.is_empty() || seen.iter().any(|t| t.identity.is_none()) {
-                    Independence::Unconfirmable
-                } else {
-                    Independence::ConfirmedIndependent
-                };
-                (reading, None)
-            }
+            None => (
+                self.writer_independence_of(entity, check, checker, touches),
+                None,
+            ),
+        }
+    }
+
+    /// The reading over the entity's own writers: every identity that
+    /// wrote the entity up to the write the check saw. A writer among
+    /// them is the checker checking its own content; a write without an
+    /// identity leaves nothing to compare. What [`Self::independence_of`]
+    /// reads for an entity that verifies no plan, and what a burial
+    /// asks of every entity ([`Self::burial_check_standing`]).
+    fn writer_independence_of(
+        &self,
+        entity: &crate::entity::Entity,
+        check: &CheckRecord,
+        checker: &str,
+        touches: &MemTouches,
+    ) -> Independence {
+        let seen = touches.writes_seen_by(&entity.id.0, check);
+        let policy = &self.settings.checks;
+        if seen.iter().any(|t| {
+            t.identity
+                .as_deref()
+                .is_some_and(|i| policy.same_party(i, checker))
+        }) {
+            Independence::SelfChecked
+        } else if seen.is_empty() || seen.iter().any(|t| t.identity.is_none()) {
+            Independence::Unconfirmable
+        } else {
+            Independence::ConfirmedIndependent
+        }
+    }
+
+    /// The standing a burial reads for `entity` under check kind `kind`
+    /// (`burial.cited: check`): the one the self-check transition gate
+    /// derives, and never weaker than the reading over the entity's own
+    /// writers. The two differ for an entity that verifies a plan: the
+    /// gate then compares the checker with the plan's executors, which
+    /// is the right question for "was the work checked by another
+    /// party" and the wrong one for "may this entry leave the front on
+    /// this check". A burial is about the entry, so whoever wrote any
+    /// of it cannot be the one whose check buries it, and a write of it
+    /// without an identity leaves nothing to compare.
+    pub(crate) fn burial_check_standing(
+        &self,
+        entity: &crate::entity::Entity,
+        kind: &str,
+    ) -> CheckStanding {
+        let standing = self.check_standing_provider()(entity, kind);
+        if standing.independence != Some(Independence::ConfirmedIndependent)
+            || self.is_archive_mount(&entity.mem)
+        {
+            return standing;
+        }
+        let Some(check) = self.latest_check_record(&entity.mem, &entity.id.0, kind) else {
+            return standing;
+        };
+        let Some(checker) = check.identity.as_deref() else {
+            return standing;
+        };
+        let touches = self.mem_touches(&entity.mem);
+        CheckStanding {
+            independence: Some(self.writer_independence_of(entity, &check, checker, &touches)),
+            ..standing
         }
     }
 

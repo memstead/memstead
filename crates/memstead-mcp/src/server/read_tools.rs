@@ -39,8 +39,9 @@ impl McpServer {
         // and the labelling view counts the cross-mem edges it excludes),
         // so a mem whose schema declares either also takes the full
         // load. The plain read against a schema declaring neither stays
-        // scoped to the target mem (the reload below), preserving the
-        // lazy win.
+        // scoped to the target mem and the mems its own edges point
+        // into (the reloads below), preserving the lazy win for every
+        // other mem.
         let declares_cross_mem_serving = engine.schema_for(id.mem()).is_some_and(|s| {
             s.manifest.relationships.labelling.is_some()
                 || s.types.values().any(|td| !td.signals.is_empty())
@@ -51,7 +52,10 @@ impl McpServer {
         {
             engine.ensure_mems_loaded(None);
         }
-        let drift_warnings = engine.reload_if_stale(Some(id.mem()));
+        let mut drift_warnings = engine.reload_if_stale(Some(id.mem()));
+        // The read marks targets in other mems (buried, stub): those
+        // are facts of the target's mem, so that mem is probed too.
+        drift_warnings.extend(engine.reload_cited_mems_if_stale(&id));
         // Drain the stashed structured notices: attached to the
         // response's `structured_content` below (and the markdown
         // `MEM_RELOADED` warning still rides the text channel).
@@ -766,7 +770,11 @@ impl McpServer {
         // partial-store count presented as truth is the
         // forbidden rendering.
         engine.ensure_mems_loaded(None);
-        let drift_warnings = engine.reload_if_stale(p.mem.as_deref());
+        // The staleness probe is workspace-wide for the same reason: a
+        // mem-scoped answer reads other mems (a link's target, a buried
+        // target), and a view of those taken before a sibling process
+        // wrote there is as untruthful as an unloaded one.
+        let drift_warnings = engine.reload_if_stale(None);
         let (mut engine, mem_changed_notices) = engine.finish();
 
         let include = p.include.unwrap_or_default();

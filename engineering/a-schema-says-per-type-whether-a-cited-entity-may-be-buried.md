@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T00:21:19Z
-last_modified: 2026-12-09T00:21:19Z
+last_modified: 2026-12-09T00:45:08Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -39,3 +39,11 @@ The delete guard refuses any delete while an entity in a writable mem refers to 
 - A new refusal code for the unsatisfied check: rejected. The delete is refused because the entity is cited; the check is a second way out of the same refusal, and one code keeps every caller's handling.
 - Counting a check by the entity's own author: rejected. An author approving the burial of their own entry is no second look.
 - Applying the declaration on a mem without history: rejected. A delete there is final, and a final delete of a cited entity would leave its citations dangling.
+
+## Notes
+
+2026-12-09 amendment, settled by the first independent grade of the build:
+
+- The check that buries is the standing the self-check transition gate derives, held to the entity's own writers whatever else the entity is. The gate compares the checker of an entity that verifies a plan with the plan's executors, which answers whether the work was checked by another party. A burial asks about the entry itself, so whoever wrote any of it cannot be the one whose check buries it, and a write of it without an identity leaves nothing to compare.
+- The confirming check is one recorded in a checking role (`checker` or `verifier`), and the newest record of the kind decides.
+- A read that says something about a target in another mem reads that mem fresh. The entity read over MCP probes the mems its edges point into, and health probes every mem, before answering.
