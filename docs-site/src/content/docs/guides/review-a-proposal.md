@@ -53,7 +53,8 @@ target entity the fork did not touch is absent. Each block carries:
 - the mechanics precheck: would this body pass the target's write gate
   as it stands. The brief rehearses the create or update the merge would
   run, through the gate's own dry run (required sections and fields, enum
-  values, constraints, relationship shapes, cross-mem grants), and reports
+  values, constraints, relationship shapes, cross-mem grants, the limit
+  of a declared bound), and reports
   `clean`, `failed` with the gate's typed code (an `INVALID_ENUM_VALUE`
   reads exactly as it would on a write), or `not_run` where no write
   applies (a deletion is judged against the referrers; a conflict is the

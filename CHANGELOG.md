@@ -67,7 +67,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     `value_after` and `exits`, the ways out from the closed vocabulary
     `remove_entities`, `shrink_content`, `split_entity`, `remove_edges`
     (only those the engine would itself take). An entity read shows
-    every bound of the entity that declares a limit, whatever its step.
+    every bound that declares a limit and measures something on the
+    entity, whatever its step.
     The rule is growth: a write that lowers a value or keeps it passes
     however far above the limit the mem stands, so a full mem can be
     worked on and worked down, and the engine never chooses what leaves.

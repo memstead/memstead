@@ -536,8 +536,11 @@ workspace that writes it.
   (`bounds` on the schema and on each type), and `memstead type` states
   a type's in words.
 - An entity read shows the entity's own bounds that stand at `notice`
-  or above, and every one that declares a limit whatever its step
-  (`_bounds` on the structured reply, closing lines in the text).
+  or above, and every measured one that declares a limit whatever its
+  step (`_bounds` on the structured reply, closing lines in the text).
+  A bound that measures nothing on the entity has no line: one on a
+  section the entity does not carry, and a share on an entity below the
+  declared size.
 - A create, an update, a relate and their batch forms answer with the
   warning `BOUND_APPROACHING` for every bound the write touched that
   stands at `notice` or `warn` afterwards, with `kind`, `scope`,
@@ -559,11 +562,16 @@ limit is within it. The details carry `kind`, `scope`, `limit`,
 `value_before`, `value_after` and `exits`: the ways out, from the closed
 vocabulary `remove_entities`, `shrink_content`, `split_entity` and
 `remove_edges`. Only exits the engine would itself take are named: the
-split of an entity where a second entity of its size would fit under
-every count and token total, the removal of an edge where no blocking
-`required_outgoing` holds it in place (a type that requires as many
-edges as it allows names none, and its edge is moved by one batch that
-removes and adds). The engine never chooses what leaves.
+removal of entities where one the bound counts can leave by a write of
+its own (a cited entity leaves only where its type's burial policy
+lets it); the split of an entity where a second entity of its size
+would fit under every count and token total, under every name the
+branch is mounted under; the removal of an edge where no blocking
+`required_outgoing` holds it in place. Where none holds the list is
+empty and the message says what opens one: a citation removed first, or
+for a type that requires as many edges as it allows, one batch that
+removes an edge and adds the other. The engine never chooses what
+leaves.
 
 - The rule is growth. A write that lowers a value or keeps it passes,
   however far above the limit the mem stands, so a full mem can always
@@ -587,10 +595,12 @@ removes and adds). The engine never chooses what leaves.
   another. The refusal's `scope.mem` says under which.
 - The standing is read beforehand: counts and totals in the overview's
   entry for the mem, whatever their step; an entity's own bounds on its
-  read, from `notice` on and always where they declare a limit; and the
-  declared numbers in the schema reply (`memstead type` in words for a
-  type's). A new entity has no read yet: its limits are the declared
-  ones. The health axis lists what stands at `notice` or above.
+  read, from `notice` on and always where they declare a limit and
+  measure something; and every declared number in the schema reply
+  (`memstead type` in words for a type's). A new entity has no read
+  yet, and neither has a section an entity does not carry yet: their
+  limits are the declared ones. The health axis lists what stands at
+  `notice` or above.
 - Declare a limit where an oversize front costs every reader, and leave
   room between `warn` and the limit: the warning is what lets a writer
   make room before it is refused.

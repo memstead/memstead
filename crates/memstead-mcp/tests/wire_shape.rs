@@ -5411,6 +5411,25 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             .trim_start_matches("- ")
             .to_string()
     };
+    // A line a surface shows, held against the value and the step the
+    // mem stands at: a line that is there and says something else is
+    // no announcement found.
+    let expect = |line: String, value: u64, step: &str| -> String {
+        assert!(
+            line.contains(&format!(": {value} (")) && line.ends_with(&format!("step {step}")),
+            "the surface shows {value} at step {step}: {line}"
+        );
+        line
+    };
+    // The value a write reply announced for a kind.
+    let value_said = |said: &[String], kind: &str| -> u64 {
+        said.iter()
+            .find(|s| s.starts_with(kind))
+            .and_then(|s| s.split(' ').nth(1))
+            .unwrap_or_else(|| panic!("no {kind} in {said:?}"))
+            .parse()
+            .unwrap()
+    };
     let overview_line = |server: &mut WireHarness| -> String {
         let cli_line = bound_line(&run(&["overview", "--mem", "big"]), "entity_count of big");
         let wire = tool(server, "memstead_overview", json!({ "mem": "big" }));
@@ -5460,7 +5479,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     // ---- Before any write: the standing and the limit ----
     say(format!(
         "overview (CLI = MCP): {}",
-        overview_line(&mut server)
+        expect(overview_line(&mut server), 3000, "none")
     ));
     let schema = tool(
         &mut server,
@@ -5498,6 +5517,26 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "memstead_schema: the task's bounds {}",
         declared_on("task")
     ));
+    let full = tool(
+        &mut server,
+        "memstead_schema",
+        json!({ "name": "widgets@0.1.0", "verbosity": "full" }),
+    );
+    assert_eq!(
+        full["structuredContent"]["bounds"], schema["structuredContent"]["bounds"],
+        "{full}"
+    );
+    for kind in ["note", "task"] {
+        let at_full = full["structuredContent"]["types"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{full}"))
+            .iter()
+            .find(|t| t["name"] == json!(kind))
+            .map(|t| t["bounds"].clone())
+            .unwrap_or_default();
+        assert_eq!(at_full, declared_on(kind), "{kind} at full verbosity");
+    }
+    say("memstead_schema at full verbosity: the same declarations".into());
     let note_words = run(&["type", "note", "--mem", "big"]);
     say(format!(
         "memstead type note: {}; {}",
@@ -5513,10 +5552,17 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let body = batch("more.json", generated_batch("log", 301, 10, |_| None));
     assert_eq!(announced(&body), ["entity_count 3010 notice"], "{body}");
     say(format!("CLI batch-create of 10: {:?}", announced(&body)));
-    say(format!("overview: {}", overview_line(&mut server)));
+    say(format!(
+        "overview: {}",
+        expect(overview_line(&mut server), 3010, "notice")
+    ));
     say(format!(
         "health axis: {}",
-        axis_line(&mut server, "entity_count of big")
+        expect(
+            axis_line(&mut server, "entity_count of big"),
+            3010,
+            "notice"
+        )
     ));
     let mut last = Value::Null;
     for n in 311..=320 {
@@ -5543,10 +5589,13 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "MCP memstead_create, the tenth of 10: {:?}",
         announced(&last["structuredContent"])
     ));
-    say(format!("overview: {}", overview_line(&mut server)));
+    say(format!(
+        "overview: {}",
+        expect(overview_line(&mut server), 3020, "warn")
+    ));
     say(format!(
         "health axis: {}",
-        axis_line(&mut server, "entity_count of big")
+        expect(axis_line(&mut server, "entity_count of big"), 3020, "warn")
     ));
     let body = batch("more.json", generated_batch("log", 321, 10, |_| None));
     assert_eq!(announced(&body), ["entity_count 3030 warn"], "{body}");
@@ -5554,10 +5603,13 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "CLI batch-create of 10, to the limit: {:?}",
         announced(&body)
     ));
-    say(format!("overview: {}", overview_line(&mut server)));
+    say(format!(
+        "overview: {}",
+        expect(overview_line(&mut server), 3030, "warn")
+    ));
     say(format!(
         "health axis: {}",
-        axis_line(&mut server, "entity_count of big")
+        expect(axis_line(&mut server, "entity_count of big"), 3030, "warn")
     ));
 
     // ---- Refused at the limit, on both surfaces, rehearsed and real ----
@@ -5655,7 +5707,11 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     say(format!("MCP memstead_update of a task: {said:?}"));
     say(format!(
         "health axis: {}",
-        axis_line(&mut server, "entity_tokens on big--task-0001")
+        expect(
+            axis_line(&mut server, "entity_tokens on big--task-0001"),
+            value_said(&said, "entity_tokens"),
+            "notice"
+        )
     ));
     let read = tool(
         &mut server,
@@ -5667,9 +5723,25 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         json!("notice"),
         "{read}"
     );
+    assert_eq!(
+        read["structuredContent"]["_bounds"][0]["value"],
+        json!(value_said(&said, "entity_tokens")),
+        "{read}"
+    );
     say(format!(
         "MCP memstead_entity `_bounds`: {}",
         read["structuredContent"]["_bounds"]
+    ));
+    say(format!(
+        "CLI entity read, closing line: {}",
+        expect(
+            bound_line(
+                &run(&["entity", "big--task-0001"]),
+                "entity_tokens on big--task-0001"
+            ),
+            value_said(&said, "entity_tokens"),
+            "notice"
+        )
     ));
     let (landed, body) = reply(&[
         "update",
@@ -5690,14 +5762,36 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     say(format!("CLI update of the task: {said:?}"));
     say(format!(
         "CLI entity read, closing line: {}",
-        bound_line(
-            &run(&["entity", "big--task-0001"]),
-            "entity_tokens on big--task-0001"
+        expect(
+            bound_line(
+                &run(&["entity", "big--task-0001"]),
+                "entity_tokens on big--task-0001"
+            ),
+            value_said(&said, "entity_tokens"),
+            "warn"
         )
     ));
+    let read = tool(
+        &mut server,
+        "memstead_entity",
+        json!({ "id": "big--task-0001" }),
+    );
+    assert_eq!(
+        (
+            &read["structuredContent"]["_bounds"][0]["step"],
+            &read["structuredContent"]["_bounds"][0]["value"]
+        ),
+        (&json!("warn"), &json!(value_said(&said, "entity_tokens"))),
+        "{read}"
+    );
+    say("MCP memstead_entity `_bounds`: the same value at step warn".into());
     say(format!(
         "health axis: {}",
-        axis_line(&mut server, "entity_tokens on big--task-0001")
+        expect(
+            axis_line(&mut server, "entity_tokens on big--task-0001"),
+            value_said(&said, "entity_tokens"),
+            "warn"
+        )
     ));
     let (landed, body) = reply(&[
         "update",
@@ -5777,9 +5871,13 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     ));
     say(format!(
         "health axis: {}",
-        axis_line(
-            &mut server,
-            "edge_count of RELATES_TO out on big--note-0002"
+        expect(
+            axis_line(
+                &mut server,
+                "edge_count of RELATES_TO out on big--note-0002"
+            ),
+            2,
+            "notice"
         )
     ));
     let wire = tool(
@@ -5796,9 +5894,13 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     ));
     say(format!(
         "health axis: {}",
-        axis_line(
-            &mut server,
-            "edge_count of RELATES_TO out on big--note-0002"
+        expect(
+            axis_line(
+                &mut server,
+                "edge_count of RELATES_TO out on big--note-0002"
+            ),
+            3,
+            "warn"
         )
     ));
     let (landed, body) = relate("big--note-0002", 6);
@@ -5814,6 +5916,17 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     say(format!(
         "entity read (CLI = MCP): {}",
         edges_read(&mut server, "warn")
+    ));
+    say(format!(
+        "health axis: {}",
+        expect(
+            axis_line(
+                &mut server,
+                "edge_count of RELATES_TO out on big--note-0002"
+            ),
+            4,
+            "warn"
+        )
     ));
     let (landed, body) = relate("big--note-0002", 7);
     assert!(!landed);
@@ -5838,7 +5951,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     }
     say(format!(
         "buried 2 uncited logs; overview: {}",
-        overview_line(&mut server)
+        expect(overview_line(&mut server), 3028, "warn")
     ));
     let (landed, body) = reply(&one_more);
     assert!(landed, "{body}");
@@ -5853,7 +5966,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let _ = assert_success_envelope(&wire);
     say(format!(
         "one create over the CLI and one over MCP land; overview: {}",
-        overview_line(&mut server)
+        expect(overview_line(&mut server), 3030, "warn")
     ));
 
     // ---- A cited note under the check policy ----
@@ -5986,7 +6099,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(landed, "{body}");
     say(format!(
         "after one uncited log is buried the restore lands; overview: {}",
-        overview_line(&mut server)
+        expect(overview_line(&mut server), 3030, "warn")
     ));
     assert!(run(&["entity", "big--note-0011"]).contains("brought back"));
 

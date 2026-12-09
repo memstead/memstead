@@ -999,12 +999,14 @@ fn concurrent_writers_at_the_limit_land_exactly_as_many_as_fit() {
         let status = Command::new("git")
             .arg("--git-dir")
             .arg(&gitdir)
-            .args(["fsck", "--no-dangling"])
+            .args(["fsck", "--unreachable", "--no-reflogs"])
             .output()
             .unwrap();
+        // Clean, and no object that nothing reaches: a loser wrote none.
         assert!(
-            status.status.success() && status.stderr.is_empty(),
-            "round {round}: fsck: {}",
+            status.status.success() && status.stderr.is_empty() && status.stdout.is_empty(),
+            "round {round}: fsck: {}{}",
+            String::from_utf8_lossy(&status.stdout),
             String::from_utf8_lossy(&status.stderr)
         );
         // Nothing left behind: the working area holds no stray entity
@@ -1724,4 +1726,208 @@ fn an_entity_read_shows_every_bound_with_a_limit_whatever_its_step() {
     let axis: Value =
         serde_json::from_str(&ok(&ws, &["health", "--include", "bounds", "--json"])).unwrap();
     assert_eq!(axis["bounds"]["bounds"], serde_json::json!([]), "{axis}");
+}
+
+/// The exits hold under every name of the branch as the judgement does:
+/// a split is not named where the other mount name's token total has no
+/// room for it, whichever name the write addresses.
+#[test]
+fn a_split_is_named_only_with_room_under_every_mount_name_of_the_branch() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 60\n  - kind: total_tokens\n    limit: 4000\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "X", LONG);
+    create(&ws, "note", "F", SHORT);
+    for n in 1..=6 {
+        let title = format!("T{n}");
+        let mut args = create_args("note", &title, SHORT);
+        args.extend(["--relation", "RELATES_TO:kept--f"]);
+        ok(&ws, &args);
+        let from = format!("kept--t{n}");
+        ok(
+            &ws,
+            &["relate", "kept--f", "RELATES_TO", &from, "--note", "cite"],
+        );
+    }
+    let long = "kept-under-a-second-and-much-longer-mount-name-than-its-first-one";
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            long,
+            "--branch",
+            "kept",
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    // The totals under the two names, and a limit between what a second
+    // entity of X's size would need under each.
+    let total = |mem: &str| -> u64 {
+        let line = ok(&ws, &["overview", "--mem", mem]);
+        let line = line
+            .lines()
+            .find(|l| l.contains("total_tokens of type note in"))
+            .unwrap_or_else(|| panic!("{line}"))
+            .to_string();
+        line.split(": ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let (short_total, long_total) = (total("kept"), total(long));
+    assert!(
+        long_total > short_total + 100,
+        "the long name reads larger ({short_total} / {long_total})"
+    );
+    // X after the refused write is about twice its size: a limit that
+    // leaves the long name room for the write alone and no more.
+    let limit = long_total + 50;
+    package(
+        &ws,
+        &format!(
+            "bounds:\n  - kind: entity_tokens\n    limit: 60\n  - kind: total_tokens\n    limit: {limit}\n"
+        ),
+        "",
+        "",
+    );
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "set-schema", "kept", "widgets@0.2.0"]);
+    let details = LONG.replacen("summary=", "details=", 1);
+    for (mem, x) in [
+        ("kept", "kept--x".to_string()),
+        (long, format!("{long}--x")),
+    ] {
+        let grow = [
+            "update",
+            x.as_str(),
+            "--section",
+            &details,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ];
+        let envelope = refusal(&ws, &grow);
+        assert_eq!(envelope["code"], "BOUND_EXCEEDED", "{envelope}");
+        assert_eq!(envelope["details"]["kind"], "entity_tokens", "{envelope}");
+        assert_eq!(
+            envelope["details"]["exits"],
+            serde_json::json!(["shrink_content"]),
+            "through `{mem}`: the long name has no room for a second entity: {envelope}"
+        );
+    }
+}
+
+/// `remove_entities` is named where an entity the bound counts can leave
+/// by a write of its own. Where every one is cited and the burial
+/// policy holds a cited entity, the refusal names no exit and says what
+/// opens one.
+fn the_removal_of_entities_is_named_only_where_one_can_leave(shape: Shape) {
+    let root = TempDir::new().unwrap();
+    let ws = shape(root.path(), "", "", "");
+    // The default burial policy: a cited entity does not leave.
+    let note = ws.join("widgets/types/note.yaml");
+    let text = fs::read_to_string(&note).unwrap();
+    fs::write(
+        &note,
+        format!(
+            "{}bounds:\n  - kind: entity_count\n    limit: 2\n",
+            text.replace("burial:\n  cited: allow\n", "")
+        ),
+    )
+    .unwrap();
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "set-schema", "kept", "widgets@0.2.0"]);
+    create(&ws, "note", "A", SHORT);
+    let mut b = create_args("note", "B", SHORT);
+    b.extend(["--relation", "RELATES_TO:kept--a"]);
+    ok(&ws, &b);
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    let write = create_args("note", "C", SHORT);
+    let envelope = refusal(&ws, &write);
+    assert_eq!(envelope["code"], "BOUND_EXCEEDED", "{envelope}");
+    assert_eq!(
+        envelope["details"]["exits"],
+        serde_json::json!([]),
+        "both notes are cited and neither can leave: {envelope}"
+    );
+    assert!(
+        envelope["message"]
+            .as_str()
+            .unwrap()
+            .contains("remove a citation first"),
+        "{envelope}"
+    );
+    assert_eq!(
+        refusal(&ws, &["delete", "kept--a", "--note", "room"])["code"],
+        "HAS_INCOMING_REFS"
+    );
+    // One citation less and an entity can leave: the exit is named, and
+    // taking it lets the same write land.
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--b",
+            "RELATES_TO",
+            "kept--a",
+            "--remove",
+            "--note",
+            "uncite",
+        ],
+    );
+    assert_eq!(
+        refusal(&ws, &write)["details"]["exits"],
+        serde_json::json!(["remove_entities"])
+    );
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--remove",
+            "--note",
+            "uncite",
+        ],
+    );
+    ok(&ws, &["delete", "kept--a", "--note", "room"]);
+    ok(&ws, &write);
+}
+
+#[test]
+fn the_removal_of_entities_is_named_only_where_one_can_leave_on_a_mem_with_history() {
+    the_removal_of_entities_is_named_only_where_one_can_leave(workspace);
+}
+
+#[test]
+fn the_removal_of_entities_is_named_only_where_one_can_leave_on_a_folder_mem() {
+    the_removal_of_entities_is_named_only_where_one_can_leave(folder_workspace);
 }

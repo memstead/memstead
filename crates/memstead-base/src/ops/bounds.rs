@@ -741,7 +741,7 @@ pub fn growth_past_a_limit(
                 } else {
                     Vec::new()
                 }
-            } else if a_second_entity_fits(after, schema, mem, &td.name, tokens_of(entity)) {
+            } else if a_second_entity_fits(after, schema, mem, entity) {
                 vec![EXIT_SHRINK_CONTENT, EXIT_SPLIT_ENTITY]
             } else {
                 vec![EXIT_SHRINK_CONTENT]
@@ -757,27 +757,20 @@ pub fn growth_past_a_limit(
 }
 
 /// Whether the mem, as the refused write would leave it, has room for
-/// a second entity of `entity_type` as large as the one refused: no
-/// count over the mem or the type that one more entity would take past
-/// its limit, and no token total that `size` more tokens would. A split
-/// moves content and adds an entity, so it never lowers a total; the
-/// refusal names it only where the engine would let that entity in and
-/// the refused write after it.
-fn a_second_entity_fits(
-    after: &Store,
-    schema: &Schema,
-    mem: &str,
-    entity_type: &str,
-    size: u64,
-) -> bool {
+/// a second entity as large as `entity` and of its type: no count over
+/// the mem or the type that one more entity would take past its limit,
+/// and no token total that as many more tokens would. A split moves
+/// content and adds an entity, so it never lowers a total; the refusal
+/// names it only where the engine would let that entity in and the
+/// refused write after it.
+pub fn a_second_entity_fits(after: &Store, schema: &Schema, mem: &str, entity: &Entity) -> bool {
+    let size = tokens_of(entity) as f64;
     !set_bounds(after, schema, mem).iter().any(|r| {
-        r.entity_type.as_deref().is_none_or(|t| t == entity_type)
+        r.entity_type
+            .as_deref()
+            .is_none_or(|t| t == entity.entity_type)
             && r.limit.is_some_and(|limit| {
-                let more = if r.kind == "entity_count" {
-                    1.0
-                } else {
-                    size as f64
-                };
+                let more = if r.kind == "entity_count" { 1.0 } else { size };
                 r.value + more > limit
             })
     })

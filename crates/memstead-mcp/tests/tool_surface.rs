@@ -3071,7 +3071,7 @@ fn server_info_version_equals_full_build_version() {
 /// a delete leaves on a mem with history, and how the entity is read,
 /// found and brought back. It changes what the word delete means, so
 /// every consumer has to meet it before its first delete.
-/// Raised consciously on 2026-12-09 (13.1kB → 13.8kB) for declared
+/// Raised consciously on 2026-12-09 (13.1kB → 13.9kB) for declared
 /// bounds: a schema may refuse a write that grows a mem past a limit,
 /// and a writer has to know where the standing is read and what the
 /// refusal's exits are before its first write to such a mem.
@@ -3079,8 +3079,8 @@ fn server_info_version_equals_full_build_version() {
 fn instruction_length_stays_within_budget() {
     let full_len = memstead_mcp::server::SERVER_INSTRUCTIONS.len();
     assert!(
-        full_len <= 13_800,
-        "full instructions grew past the 13.8kB tripwire ({full_len} bytes) — trim \
+        full_len <= 13_900,
+        "full instructions grew past the 13.9kB tripwire ({full_len} bytes) — trim \
          (the error-code list is the sanctioned cut) or consciously raise the budget"
     );
 }

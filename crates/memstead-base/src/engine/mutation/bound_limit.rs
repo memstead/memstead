@@ -134,14 +134,79 @@ impl Engine {
                     }
                 }
             }
-            if let Some(first) = growth_past_a_limit(before, &after, schema, mem, &touched)
+            if let Some(mut first) = growth_past_a_limit(before, &after, schema, mem, &touched)
                 .into_iter()
                 .next()
             {
+                self.keep_the_exits_the_engine_takes(before, &after, &mut first, &names_of(mem));
                 return Err(bound_exceeded(first));
             }
         }
         Ok(())
+    }
+}
+
+impl Engine {
+    /// Narrow the exits of a refusal to those the engine would itself
+    /// take, where that takes more than the one mem's readings: the
+    /// split of an entity needs room under every name the branch is
+    /// mounted under, since each is judged; and the removal of entities
+    /// needs one entity of the bound's scope that can leave by a write
+    /// of its own, which a cited entity cannot unless its type's burial
+    /// policy lets it.
+    fn keep_the_exits_the_engine_takes(
+        &self,
+        before: &Store,
+        after: &Store,
+        exceeded: &mut Exceeded,
+        names: &[String],
+    ) {
+        use crate::ops::bounds::{EXIT_REMOVE_ENTITIES, EXIT_SPLIT_ENTITY, a_second_entity_fits};
+        if exceeded.exits.contains(&EXIT_SPLIT_ENTITY)
+            && let Some(entity) = exceeded.reading.entity.clone()
+        {
+            let fits_everywhere = names.iter().all(|name| {
+                let under = EntityId::new(name, entity.path());
+                let (Some(schema), Some(there)) =
+                    (self.schemas.get(name.as_str()), after.get(&under))
+                else {
+                    return true;
+                };
+                a_second_entity_fits(after, schema, name, there)
+            });
+            if !fits_everywhere {
+                exceeded.exits.retain(|exit| *exit != EXIT_SPLIT_ENTITY);
+            }
+        }
+        if exceeded.exits.contains(&EXIT_REMOVE_ENTITIES) {
+            let mem = exceeded.reading.mem.as_str();
+            let of_type = exceeded.reading.entity_type.as_deref();
+            let one_can_leave = before
+                .all_entities()
+                .filter(|e| !e.stub && e.mem == mem && of_type.is_none_or(|t| e.entity_type == t))
+                .any(|e| {
+                    !self.classify_delete_referrers(&e.id).is_cited()
+                        || self.cited_burial_verdict(e).buries()
+                });
+            if !one_can_leave {
+                exceeded.exits.retain(|exit| *exit != EXIT_REMOVE_ENTITIES);
+            }
+        }
+    }
+}
+
+/// What a refusal says where it can name no exit: why, and what opens
+/// one.
+fn no_exit_by_a_single_write(kind: &str) -> &'static str {
+    match kind {
+        "edge_count" => {
+            "none by a single write: the schema requires as many of these edges as it allows; \
+             on a mem-repo one batch that removes an edge and adds one lands"
+        }
+        _ => {
+            "none by a single write: every entity the bound counts is cited by another, and \
+             a cited entity does not leave; remove a citation first, then the entity"
+        }
     }
 }
 
@@ -160,12 +225,8 @@ fn bound_exceeded(exceeded: Exceeded) -> EngineError {
             .map(|before| format!(" (it stands at {})", Exceeded::shown(before)))
             .unwrap_or_default(),
         exits: if exceeded.exits.is_empty() {
-            // Reached where a blocking `required_outgoing` holds every
-            // counted edge in place: the engine names no exit it would
-            // itself refuse.
-            "none by a single write: the schema requires as many of these edges as it allows; \
-             on a mem-repo one batch that removes an edge and adds one lands"
-                .to_string()
+            // The engine names no exit it would itself refuse.
+            no_exit_by_a_single_write(&exceeded.reading.kind).to_string()
         } else {
             exceeded.exits.join(", ")
         },
