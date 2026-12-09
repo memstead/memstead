@@ -5327,10 +5327,20 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             "edge_count of RELATES_TO out on big--note-0002: {value} (notice from 2, warn from 3, limit 4), step {step}"
         )
     };
-    let refused = |body: &Value, kind: &str| -> String {
+    // A refusal at a limit, held whole: the kind, the limit, the value
+    // the bound stood at, the value the write would have left, and the
+    // exits. What it says of the standing has to be what stands.
+    let refused = |body: &Value, kind: &str, held: (u64, u64, u64), exits: &[&str]| -> String {
         assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{body}");
         let d = &body["details"];
         assert_eq!(d["kind"], json!(kind), "{body}");
+        let (before, after, limit) = held;
+        assert_eq!(
+            (&d["value_before"], &d["value_after"], &d["limit"]),
+            (&json!(before), &json!(after), &json!(limit)),
+            "the refusal names the standing, the outcome and the limit: {body}"
+        );
+        assert_eq!(d["exits"], json!(exits), "{body}");
         format!(
             "BOUND_EXCEEDED {kind}: {} -> {}, limit {}, exits {}",
             d["value_before"], d["value_after"], d["limit"], d["exits"]
@@ -5704,7 +5714,12 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "CLI create at the limit: {}",
-        refused(&body, "entity_count")
+        refused(
+            &body,
+            "entity_count",
+            (3030, 3031, 3030),
+            &["remove_entities"]
+        )
     ));
     let mut rehearsal = one_more.to_vec();
     rehearsal.push("--dry-run");
@@ -5737,7 +5752,12 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "CLI batch-create of 2 at the limit: {}",
-        refused(&body, "entity_count")
+        refused(
+            &body,
+            "entity_count",
+            (3030, 3032, 3030),
+            &["remove_entities"]
+        )
     ));
     std::fs::remove_file(ws.join("over.json")).unwrap();
     assert_eq!(count_of("log"), 330, "nothing of the refused writes landed");
@@ -5897,10 +5917,21 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "CLI update past the limit: {}",
-        refused(&body, "entity_tokens")
+        refused(
+            &body,
+            "entity_tokens",
+            (tokens, 80, 70),
+            &["shrink_content"]
+        )
     ));
 
     // ---- The section limit on one note ----
+    let summary_tokens: u64 = run(&["entity", "big--note-0001", "--section", "summary"])
+        .lines()
+        .find_map(|l| l.strip_prefix("_tokens: "))
+        .expect("the narrowed read reports its tokens")
+        .parse()
+        .unwrap();
     let (landed, body) = reply(&[
         "update",
         "big--note-0001",
@@ -5913,7 +5944,12 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "CLI update of a note's summary: {}",
-        refused(&body, "section_tokens")
+        refused(
+            &body,
+            "section_tokens",
+            (summary_tokens, 66, 60),
+            &["shrink_content"]
+        )
     ));
 
     // ---- The edge-count limit on one note: notice, warn, limit, refused ----
@@ -6014,7 +6050,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "CLI relate, the fifth edge: {}",
-        refused(&body, "edge_count")
+        refused(&body, "edge_count", (4, 5, 4), &["remove_edges"])
     ));
     let wire = tool(
         &mut server,
@@ -6174,7 +6210,12 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "restore of the buried note at the limit: {}",
-        refused(&body, "entity_count")
+        refused(
+            &body,
+            "entity_count",
+            (3030, 3031, 3030),
+            &["remove_entities"]
+        )
     ));
     run(&["delete", "big--log-0333", "--note", "room"]);
     let (landed, body) = reply(&restore);
@@ -6975,5 +7016,188 @@ fn a_refusal_names_its_exits_with_every_mem_loaded() {
         delete["structuredContent"]["code"],
         json!("HAS_INCOMING_REFS"),
         "{delete}"
+    );
+}
+
+/// A rehearsal judges as the real call does when the branch's other
+/// mount name is loaded on first use: the name is loaded for both, so
+/// both refuse under it and name the same exits. A fresh server's first
+/// call is the rehearsal.
+#[test]
+fn a_rehearsal_judges_under_a_lazy_second_mount_name_as_the_real_call_does() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let run = |args: &[&str]| {
+        let out = Command::new(&cli)
+            .current_dir(ws)
+            .args(args)
+            .arg("--quiet")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "memstead {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let sentence = "A line that says a good deal more than the first one did, so that the \
+                    entity grows past forty tokens in its body and the bound on its size is \
+                    reached by it.";
+    run(&["mem-repo", "init", "."]);
+    run(&["workspace", "allow-create", "--schema", "*", "*"]);
+    run(&["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let base = std::fs::read_to_string(&note).unwrap();
+    let with_limits = |total: u64| {
+        format!(
+            "{base}bounds:\n  - kind: entity_tokens\n    limit: 60\n  - kind: total_tokens\n    limit: {total}\n"
+        )
+    };
+    std::fs::write(&note, with_limits(100_000)).unwrap();
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    let create = |title: &str, summary: &str, to: Option<&str>| {
+        let section = format!("summary={summary}");
+        let mut args = vec![
+            "create",
+            "--mem",
+            "kept",
+            "--type",
+            "note",
+            "--title",
+            title,
+            "--section",
+            section.as_str(),
+            "--note",
+            "seed",
+        ];
+        let relation;
+        if let Some(target) = to {
+            relation = format!("RELATES_TO:{target}");
+            args.extend(["--relation", relation.as_str()]);
+        }
+        run(&args);
+    };
+    create("X", sentence, None);
+    create("F", "One line.", None);
+    for n in 1..=6 {
+        create(&format!("T{n}"), "One line.", Some("kept--f"));
+        run(&[
+            "relate",
+            "kept--f",
+            "RELATES_TO",
+            &format!("kept--t{n}"),
+            "--note",
+            "cite",
+        ]);
+    }
+    let long = "kept-under-a-second-and-much-longer-mount-name-than-its-first-one";
+    run(&[
+        "mem",
+        "mount",
+        long,
+        "--branch",
+        "kept",
+        "--capability",
+        "write",
+        "--operator-mode",
+    ]);
+    // A token total that leaves the long name room for the write alone
+    // and none for a second entity of that size.
+    let overview = run(&["overview", "--mem", long]);
+    let total: u64 = overview
+        .lines()
+        .find(|l| l.contains("total_tokens of type note in"))
+        .and_then(|l| l.split(": ").nth(1))
+        .and_then(|l| l.split(' ').next())
+        .unwrap_or_else(|| panic!("{overview}"))
+        .parse()
+        .unwrap();
+    std::fs::write(&note, with_limits(total + 50)).unwrap();
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "set-schema", "kept", "widgets@0.2.0"]);
+    // The long name is loaded on first use.
+    let mounts = ws.join(".memstead/state/mounts.json");
+    let mut roster: Value =
+        serde_json::from_str(&std::fs::read_to_string(&mounts).unwrap()).unwrap();
+    fn make_lazy(value: &mut Value, mem: &str) {
+        match value {
+            Value::Object(map) => {
+                if map.get("mem") == Some(&json!(mem)) {
+                    map.insert("lifecycle".into(), json!("lazy"));
+                }
+                map.values_mut().for_each(|v| make_lazy(v, mem));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| make_lazy(v, mem)),
+            _ => {}
+        }
+    }
+    make_lazy(&mut roster, long);
+    assert!(roster.to_string().contains("\"lazy\""), "{roster}");
+    std::fs::write(&mounts, roster.to_string()).unwrap();
+
+    let hash: Value = serde_json::from_str(&run(&["entity", "kept--x", "--json"])).unwrap();
+    let hash = hash["_hash"].as_str().unwrap().to_string();
+    let update = |dry_run: bool| {
+        json!({
+            "id": "kept--x", "expected_hash": hash,
+            "sections": { "details": sentence }, "note": "grow", "dry_run": dry_run,
+        })
+    };
+    let envelope = |reply: &Value| {
+        let body = &reply["structuredContent"];
+        (
+            body["code"].clone(),
+            body["details"].clone(),
+            body["message"].clone(),
+        )
+    };
+    // A fresh server whose first call is the rehearsal, and one whose
+    // first call is the real one.
+    let mut rehearsing = WireHarness::start(ws);
+    let rehearsed = rehearsing.call_tool("memstead_update", update(true));
+    let mut writing = WireHarness::start(ws);
+    let real = writing.call_tool("memstead_update", update(false));
+    assert_eq!(
+        real["structuredContent"]["code"],
+        json!("BOUND_EXCEEDED"),
+        "{real}"
+    );
+    assert_eq!(
+        real["structuredContent"]["details"]["exits"],
+        json!(["shrink_content"]),
+        "the long name has no room for a second entity: {real}"
+    );
+    assert_eq!(
+        envelope(&rehearsed),
+        envelope(&real),
+        "the rehearsal answers with the real call's refusal"
+    );
+    // And the rehearsal of a write that only the long name refuses is
+    // a refusal as well.
+    let fits_the_short_name = json!({
+        "mem": "kept", "title": "One more", "entity_type": "note",
+        "sections": { "summary": format!("{sentence} {sentence}") },
+        "note": "seed", "dry_run": true,
+    });
+    let mut third = WireHarness::start(ws);
+    let reply = third.call_tool("memstead_create", fits_the_short_name);
+    assert_eq!(
+        reply["structuredContent"]["code"],
+        json!("BOUND_EXCEEDED"),
+        "{reply}"
     );
 }

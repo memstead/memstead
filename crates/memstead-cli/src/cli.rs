@@ -278,7 +278,9 @@ pub enum Command {
     Rename(commands::rename::Args),
 
     /// Change an entity's type in place (id, path and incoming edges stay;
-    /// sections, metadata and every edge are validated against the target type).
+    /// sections, metadata and every edge are validated against the target
+    /// type, and a limit the target type declares on a bound refuses on its
+    /// own with `BOUND_EXCEEDED`).
     Retype(commands::retype::Args),
 
     /// Update many entities in one atomic call. Input is a JSON file

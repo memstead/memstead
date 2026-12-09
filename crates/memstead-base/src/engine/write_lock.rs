@@ -426,6 +426,36 @@ impl Engine {
     ) -> Result<(MemWriteGuard, Vec<crate::ops::WarningHint>), EngineError> {
         let nested = COVERED.with(|c| !c.borrow().is_empty());
         let mut warnings = self.roster_before_locking();
+        // A mem whose schema declares a limit is judged under every
+        // name its branch is mounted under (a token figure counts the
+        // ids a mount renders). A name that is loaded on first use is
+        // loaded here, for a rehearsal as for a write and whichever
+        // locks the verb goes on to take, so that both judge alike; the
+        // reloads below bring it level with every other loaded mem.
+        // The names share the branch and so its lock.
+        let mut siblings: Vec<String> = Vec::new();
+        for mem in written {
+            let declares = self
+                .schemas
+                .get(mem.as_ref())
+                .is_some_and(|schema| crate::ops::bounds::declares_a_limit(schema));
+            if !declares {
+                continue;
+            }
+            for name in self.mount_names_of_the_branch(mem.as_ref()) {
+                let deferred_and_writable = self.mounts.iter().any(|m| {
+                    m.mount.mem == name
+                        && m.deferred
+                        && m.mount.capability == crate::workspace::MountCapability::Write
+                });
+                if deferred_and_writable && !siblings.contains(&name) {
+                    siblings.push(name);
+                }
+            }
+        }
+        for name in &siblings {
+            self.ensure_mems_loaded(Some(name));
+        }
         // A write into a mem mounted read-only is refused before any
         // lock is taken: the refusal lays nothing where the mem lives,
         // its lock file included.
@@ -447,32 +477,7 @@ impl Engine {
         let names: Vec<String> = locked.iter().map(|m| m.as_ref().to_string()).collect();
         let (guard, settled) = self.lock_on_a_settled_roster(writes, |_| names.clone())?;
         warnings.extend(settled);
-        // A mem whose schema declares a limit is judged under every
-        // name its branch is mounted under (a token figure counts the
-        // ids a mount renders), so those names are brought level with
-        // storage beside it; they share its branch and so its lock.
-        let mut level: Vec<String> = written.iter().map(|m| m.as_ref().to_string()).collect();
-        if writes {
-            for mem in written {
-                let declares = self
-                    .schemas
-                    .get(mem.as_ref())
-                    .is_some_and(|schema| crate::ops::bounds::declares_a_limit(schema));
-                if !declares {
-                    continue;
-                }
-                for name in self.mount_names_of_the_branch(mem.as_ref()) {
-                    let writable = self.mounts.iter().any(|m| {
-                        m.mount.mem == name
-                            && m.mount.capability == crate::workspace::MountCapability::Write
-                    });
-                    if writable && !level.contains(&name) {
-                        level.push(name);
-                    }
-                }
-            }
-        }
-        warnings.extend(self.level_for_write(&level));
+        warnings.extend(self.level_for_write(written));
         // The question again, on the view taken under the locks: what
         // it reads (a schema's relationships) may have changed since
         // it was asked. A yes now gives the locks back and takes every
