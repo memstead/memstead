@@ -513,6 +513,88 @@ fn a_check_carried_across_a_gated_transition_buries_nothing() {
     assert_eq!(deleted["buried"], true);
 }
 
+/// An entity's writers are its writers under whatever name its mem had
+/// when they wrote. A fork starts on its source's history and a renamed
+/// mem keeps its own, both with notes under the earlier name; read by
+/// that name the story of an entity began at the fork or the rename,
+/// and one later write by a third identity made its creator's check
+/// look independent.
+#[test]
+fn a_fork_or_a_mem_rename_does_not_cut_the_writers_off() {
+    let seed = |ws: &Path| {
+        note(
+            ws,
+            "kept",
+            "Alpha",
+            "Written under an identity.",
+            "writer-a",
+        );
+        note(ws, "kept", "Beta", "Cites [[alpha]].", "writer-b");
+        note(ws, "kept", "Anon", "Written with no identity.", "");
+        note(ws, "kept", "Gamma", "Cites [[anon]].", "writer-b");
+    };
+    // In the mem as it is named after the fork or the rename: a third
+    // identity edits both, the creator checks its own entry and an
+    // outsider checks the entry nobody signed.
+    let reads = |ws: &Path, mem: &str| {
+        for slug in ["alpha", "anon"] {
+            ok(
+                ws,
+                &[
+                    "update",
+                    &format!("{mem}--{slug}"),
+                    "--append",
+                    "details=- a later bullet",
+                    "--auto-hash",
+                    "--identity",
+                    "writer-e",
+                    "--role",
+                    "author",
+                    "--note",
+                    "edit",
+                ],
+            );
+        }
+        check(ws, &format!("{mem}--alpha"), "ok", "writer-a");
+        check(ws, &format!("{mem}--anon"), "ok", "checker-c");
+        for (slug, standing) in [("alpha", "self_checked"), ("anon", "unconfirmable")] {
+            let stderr = refused(
+                ws,
+                &["delete", &format!("{mem}--{slug}")],
+                "HAS_INCOMING_REFS",
+            );
+            assert!(
+                stderr.contains(&format!("`{standing}`")),
+                "`{mem}--{slug}` reads `{standing}`: {stderr}"
+            );
+        }
+        // An identity that wrote none of it, before or after: buried.
+        check(ws, &format!("{mem}--alpha"), "ok", "checker-c");
+        let deleted = json(
+            ws,
+            &["delete", &format!("{mem}--alpha"), "--note", "checked"],
+        );
+        assert_eq!(deleted["buried"], true);
+    };
+    let declaration = "burial:\n  cited: check\n  check_kind: x-burial\n";
+
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    seed(&ws);
+    ok(
+        &ws,
+        &["mem", "fork", "kept", "forkz", "--identity", "proposer-p"],
+    );
+    reads(&ws, "forkz");
+
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    seed(&ws);
+    ok(&ws, &["workspace", "allow-delete", "*"]);
+    ok(&ws, &["mem", "rename", "kept", "kept2", "--identity", "op"]);
+    reads(&ws, "kept2");
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [

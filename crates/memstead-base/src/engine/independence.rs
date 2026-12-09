@@ -195,6 +195,14 @@ pub struct MemTouches {
     by_entity: HashMap<String, Vec<Touch>>,
     /// Rename notes seen, as `(seq, old, new)`, for [`Self::follow_renames`].
     renames: Vec<(usize, String, String)>,
+    /// The mem these touches are read for. Every note of a mem's own
+    /// record speaks of an entity of that mem, whatever name the mem
+    /// had when the note was written: a fork starts on its source's
+    /// history and a renamed mem keeps its own, and both carry notes
+    /// under the earlier name. Each id is read under the mem's name as
+    /// it stands, so an entity's story does not begin at the fork or
+    /// the rename. `None` keeps ids as written.
+    mem: Option<String>,
 }
 
 impl MemTouches {
@@ -204,8 +212,13 @@ impl MemTouches {
     /// under both ids and the pair is kept so [`Self::follow_renames`]
     /// can join the two halves of the story. Anything else is one id.
     fn absorb(&mut self, entity_field: &str, touch: Touch) {
+        let here = |id: String| match self.mem.as_deref() {
+            Some(mem) => crate::entity::EntityId::new(mem, crate::entity::EntityId(id).path()).0,
+            None => id,
+        };
         match super::history::parse_rename_pair(entity_field) {
             Some((old, new)) => {
+                let (old, new) = (here(old), here(new));
                 self.by_entity
                     .entry(old.clone())
                     .or_default()
@@ -214,11 +227,10 @@ impl MemTouches {
                 self.by_entity.entry(new.clone()).or_default().push(touch);
                 self.renames.push((seq, old, new));
             }
-            None => self
-                .by_entity
-                .entry(entity_field.to_string())
-                .or_default()
-                .push(touch),
+            None => {
+                let id = here(entity_field.to_string());
+                self.by_entity.entry(id).or_default().push(touch)
+            }
         }
     }
 
@@ -323,7 +335,10 @@ impl Engine {
     /// engine seam and yields no touches ([`Self::independence_of`]
     /// serves the reading the export sealed instead).
     pub fn mem_touches(&self, mem: &str) -> MemTouches {
-        let mut out = MemTouches::default();
+        let mut out = MemTouches {
+            mem: Some(mem.to_string()),
+            ..Default::default()
+        };
         let Some(m) = self.mounts.iter().find(|m| m.mount.mem == mem) else {
             return out;
         };

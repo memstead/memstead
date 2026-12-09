@@ -143,6 +143,19 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **A fork or a mem rename no longer cuts an entity's writers off.**
+  The independence reading of a check compares the checker with the
+  identities that wrote the entity, read from the mem's own record. A
+  fork starts on its source's history and a renamed mem keeps its own,
+  both with notes under the earlier mem name, and those notes were not
+  found under the new one: an entity's story began at the fork or the
+  rename. Until the next write every check there read `unconfirmable`,
+  and after one write by a third identity the check of the entity's
+  own creator read `confirmed_independent`. Every note of a mem's
+  record is now read under the mem's name as it stands. This holds
+  wherever the reading is served: the checks axis, the
+  `transition_requires_checks` and `transition_requires_self_check`
+  gates, and the burial policy's check.
 - **A running server no longer serves a citing entity as if its target
   in another mem were untouched.** `memstead_entity` probed only the
   read entity's own mem for writes by other processes, and a

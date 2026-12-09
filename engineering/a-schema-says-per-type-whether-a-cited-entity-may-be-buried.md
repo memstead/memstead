@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T00:21:19Z
-last_modified: 2026-12-09T01:29:22Z
+last_modified: 2026-12-09T01:46:11Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -23,7 +23,8 @@ The delete guard refuses any delete while an entity in a writable mem refers to 
 - The delete response lists the entities that still cite what was buried (`cited_by`), and the vital-signs health axis counts how much of the front cites the buried layer (`citing_buried_entities`). Both are readings.
 - The declaration rides the schema reply at both verbosity levels, as every legality flag does ([[engineering--every-declared-legality-flag-rides-the-lite-schema-skeleton-under-the-full-replys-key]]).
 - The old id of an entity a proposal merge renames is no burial: nothing lets its citations stand, and the guard refuses as before.
-- Cost accepted: on a fork every inherited entity reads `unconfirmable` under the check value, since the fork commit touches it without a writer the gate can compare. A fork that wants a cited entity gone cuts its own citations first, and the owner's merge is judged against the target's entity.
+- A fork or a renamed mem keeps an entity's writers: every note of a mem's own record is read under the mem's name as it stands. The first build read the notes by the name they were written under, so an entity's story began at the fork or the rename, every check there read `unconfirmable` until the next write, and after one write by a third identity the check of the entity's own creator read independent. Found by the fourth grade of the burial check, fixed for every reader of the independence reading at once.
+- A deletion that a proposal merge lands is judged against the target's entity, not the fork's copy.
 
 ## Relationships
 - **MOTIVATED_BY**: [[engine:delete-mutation]]
