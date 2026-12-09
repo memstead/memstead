@@ -498,14 +498,22 @@ pub enum EngineError {
     /// full surface in one round-trip. ReadOnly-mount referrers are
     /// excluded from this list — they are handled by the residual-
     /// stub demotion path on the destructive mutation.
+    ///
+    /// `burial_check` is set when the entity's type would bury a cited
+    /// entity on a check (`burial.cited: check`) and the entity's
+    /// standing under that kind does not confirm: the refusal then
+    /// names the kind and the standing, and recording the check is a
+    /// second way out beside cutting the references.
     #[error(
-        "entity {id} has {n} incoming reference(s) in write mems ({inline}); remove them first via memstead_relate --remove or memstead_update",
+        "entity {id} has {n} incoming reference(s) in write mems ({inline}); remove them first via memstead_relate --remove or memstead_update{gate}",
         n = referrers.len(),
         inline = format_inline_list_overflow(referrers, "referrers"),
+        gate = burial_check_clause(burial_check.as_ref()),
     )]
     HasIncomingRefs {
         id: String,
         referrers: Vec<ReferrerInfo>,
+        burial_check: Option<BurialCheckRefusal>,
     },
     /// Refusal to delete a mem because entities in other Write-Mems
     /// still reference entities inside it. Mirrors entity-level
@@ -1687,6 +1695,31 @@ pub struct ReferrerInfo {
     pub mem: String,
 }
 
+/// The check a type asks for before a cited entity of it is buried
+/// (`burial.cited: check`), and the standing the entity has under it:
+/// one of the labels the self-check gate reports (`never_checked`,
+/// `check_stale`, `check_failed`, `self_checked`, `unconfirmable`, or a
+/// role label). Rides [`EngineError::HasIncomingRefs`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BurialCheckRefusal {
+    pub check_kind: String,
+    pub standing: String,
+}
+
+/// The clause a referrer refusal adds when a check would let the delete
+/// bury: empty without one.
+fn burial_check_clause(check: Option<&BurialCheckRefusal>) -> String {
+    match check {
+        Some(check) => format!(
+            ", or have an identity that wrote none of it record a confirming `{}` check on its \
+             current content: this type buries a cited entity on that check, and its standing \
+             is `{}`",
+            check.check_kind, check.standing
+        ),
+        None => String::new(),
+    }
+}
+
 /// Inline rendering on the text mirror. Single rel-type renders as
 /// just the referring entity id; multiple rel-types append the
 /// `×N [REL1, REL2]` annotation so the count and the offending
@@ -2054,7 +2087,11 @@ impl EngineError {
                 "current": current,
                 "is_stub": is_stub,
             }),
-            EngineError::HasIncomingRefs { id, referrers } => {
+            EngineError::HasIncomingRefs {
+                id,
+                referrers,
+                burial_check,
+            } => {
                 let referrers_json: Vec<_> = referrers
                     .iter()
                     .map(|r| {
@@ -2068,7 +2105,17 @@ impl EngineError {
                         })
                     })
                     .collect();
-                serde_json::json!({ "id": id, "referrers": referrers_json })
+                let mut details = serde_json::json!({ "id": id, "referrers": referrers_json });
+                // Present only where the type buries a cited entity on
+                // a check that does not stand: the kind to record and
+                // the standing it has now.
+                if let Some(check) = burial_check {
+                    details["burial_check"] = serde_json::json!({
+                        "check_kind": check.check_kind,
+                        "standing": check.standing,
+                    });
+                }
+                details
             }
             EngineError::MemHasIncomingRefs { mem, referrers } => {
                 let referrers_json: Vec<_> = referrers
@@ -2785,11 +2832,16 @@ impl EngineError {
                     None => base,
                 }
             }
-            EngineError::HasIncomingRefs { id, referrers } => {
+            EngineError::HasIncomingRefs {
+                id,
+                referrers,
+                burial_check,
+            } => {
                 let inline = render_referrers_inline(referrers);
                 format!(
-                    "entity {id} has {n} incoming reference(s) in write mems ({inline}); remove them first via memstead_relate --remove or memstead_update",
+                    "entity {id} has {n} incoming reference(s) in write mems ({inline}); remove them first via memstead_relate --remove or memstead_update{gate}",
                     n = referrers.len(),
+                    gate = burial_check_clause(burial_check.as_ref()),
                 )
             }
             EngineError::MemHasIncomingRefs { mem, referrers } => {

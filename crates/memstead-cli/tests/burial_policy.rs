@@ -1,0 +1,552 @@
+//! Whether an entity that others still cite may be buried is declared
+//! per type in the schema (`burial.cited`): refused, allowed, or allowed
+//! on a fresh confirming check by an identity that wrote none of it.
+//!
+//! The fixture is a mem-repo workspace with the scaffolded schema
+//! `widgets@0.1.0`, whose one type `note` gets the declaration under
+//! test appended before the install. The mem `kept` is pinned to it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use serde_json::Value;
+use tempfile::TempDir;
+
+fn memstead() -> Command {
+    let mut cmd = Command::cargo_bin("memstead").expect("memstead binary must be built by cargo");
+    cmd.env_remove("MEMSTEAD_OPERATOR_MODE");
+    cmd
+}
+
+fn run(ws: &Path, args: &[&str]) -> std::process::Output {
+    memstead()
+        .current_dir(ws)
+        .args(args)
+        .arg("--quiet")
+        .output()
+        .unwrap()
+}
+
+fn ok(ws: &Path, args: &[&str]) -> String {
+    let out = run(ws, args);
+    assert!(
+        out.status.success(),
+        "`memstead {}` failed:\n{}{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn json(ws: &Path, args: &[&str]) -> Value {
+    let mut args = args.to_vec();
+    args.push("--json");
+    serde_json::from_str(&ok(ws, &args)).expect("JSON output")
+}
+
+/// Run a command that must refuse `code`; hand back its stderr.
+fn refused(ws: &Path, args: &[&str], code: &str) -> String {
+    let out = run(ws, args);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success(),
+        "`memstead {}` should refuse",
+        args.join(" ")
+    );
+    assert!(
+        stderr.contains(&format!("[{code}]")),
+        "`memstead {}` should refuse {code}: {stderr}",
+        args.join(" ")
+    );
+    stderr
+}
+
+/// The scaffolded package with `declaration` appended to its one type.
+fn package(ws: &Path, declaration: &str) {
+    ok(ws, &["schema", "new", "widgets"]);
+    let type_file = ws.join("widgets/types/note.yaml");
+    let mut text = fs::read_to_string(&type_file).unwrap();
+    text.push_str(declaration);
+    fs::write(&type_file, text).unwrap();
+}
+
+/// A workspace whose mem `kept` is pinned to `widgets@0.1.0` carrying
+/// `declaration` on its type.
+fn store(root: &Path, declaration: &str) -> PathBuf {
+    let ws = root.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["mem-repo", "init", "."]);
+    ok(&ws, &["workspace", "allow-create", "--schema", "*", "*"]);
+    package(&ws, declaration);
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    ws
+}
+
+/// A note written under `identity` (none when empty).
+fn note(ws: &Path, mem: &str, title: &str, summary: &str, identity: &str) {
+    let summary = format!("summary={summary}");
+    let mut args = vec![
+        "create",
+        "--mem",
+        mem,
+        "--title",
+        title,
+        "--type",
+        "note",
+        "--section",
+        &summary,
+        "--note",
+        "seed",
+    ];
+    if !identity.is_empty() {
+        args.extend(["--identity", identity, "--role", "author"]);
+    }
+    ok(ws, &args);
+}
+
+fn hash_of(ws: &Path, id: &str) -> String {
+    json(ws, &["entity", id])["_hash"]
+        .as_str()
+        .expect("a hash")
+        .to_string()
+}
+
+/// A cited by B through an explicit edge and by C through a body link.
+fn cited_trio(ws: &Path) {
+    note(ws, "kept", "Alpha", "The cited one.", "writer-a");
+    note(ws, "kept", "Beta", "Cites by an edge.", "writer-b");
+    note(
+        ws,
+        "kept",
+        "Gamma",
+        "Cites [[alpha]] in its body.",
+        "writer-b",
+    );
+    ok(
+        ws,
+        &[
+            "relate",
+            "kept--beta",
+            "RELATES_TO",
+            "kept--alpha",
+            "--note",
+            "cite",
+        ],
+    );
+}
+
+fn check(ws: &Path, id: &str, verdict: &str, identity: &str) {
+    ok(
+        ws,
+        &[
+            "check",
+            id,
+            "--kind",
+            "x-burial",
+            "--verdict",
+            verdict,
+            "--method",
+            "read it",
+            "--identity",
+            identity,
+            "--role",
+            "checker",
+        ],
+    );
+}
+
+#[test]
+fn a_schema_that_declares_nothing_keeps_the_referrer_refusal() {
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), "");
+    cited_trio(&ws);
+    // A second writable mem that cites into the first.
+    ok(&ws, &["mem", "init", "other", "--schema", "widgets@0.1.0"]);
+    ok(&ws, &["workspace", "grant-cross-link", "other", "kept"]);
+    note(&ws, "kept", "Delta", "Cited from another mem.", "writer-a");
+    note(&ws, "other", "Far", "Cites [[kept--delta]].", "writer-b");
+
+    for id in ["kept--alpha", "kept--delta"] {
+        let before = json(&ws, &["entity", id]);
+        let stderr = refused(&ws, &["delete", id, "--note", "try"], "HAS_INCOMING_REFS");
+        assert!(!stderr.contains("burial_check"), "{stderr}");
+        let after = json(&ws, &["entity", id]);
+        assert_eq!(before, after, "a refused delete changes nothing");
+        assert!(after.get("_buried").is_none(), "no burial record");
+        let preview = json(&ws, &["delete", id, "--dry-run"]);
+        assert_eq!(preview["would_refuse"], true);
+        assert_eq!(preview["cited_burial"]["policy"], "refuse");
+    }
+    // An explicit `refuse` is the same declaration.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), "burial:\n  cited: refuse\n");
+    cited_trio(&ws);
+    refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+}
+
+#[test]
+fn a_cited_entity_of_an_allowing_type_is_buried_and_its_citations_resolve() {
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), "burial:\n  cited: allow\n");
+    cited_trio(&ws);
+    let (beta, gamma) = (hash_of(&ws, "kept--beta"), hash_of(&ws, "kept--gamma"));
+
+    let preview = json(&ws, &["delete", "kept--alpha", "--dry-run"]);
+    assert_eq!(preview["would_refuse"], false);
+    assert_eq!(preview["would_bury"], true);
+    assert_eq!(preview["cited_burial"]["policy"], "allow");
+
+    let deleted = json(&ws, &["delete", "kept--alpha", "--note", "condensed"]);
+    assert_eq!(deleted["buried"], true);
+    assert_eq!(
+        deleted["cited_by"],
+        serde_json::json!(["kept--beta", "kept--gamma"])
+    );
+    let text = ok(&ws, &["entity", "kept--alpha"]);
+    assert!(text.contains("_buried:"), "{text}");
+
+    // The citing entities are the bytes they were.
+    assert_eq!(hash_of(&ws, "kept--beta"), beta);
+    assert_eq!(hash_of(&ws, "kept--gamma"), gamma);
+    // Their edges resolve, marked buried.
+    for citer in ["kept--beta", "kept--gamma"] {
+        let relations = json(&ws, &["relations", citer]);
+        let row = &relations["outgoing"][0];
+        assert_eq!(row["target"], "kept--alpha", "{relations}");
+        assert_eq!(row["target_buried"], true, "{relations}");
+    }
+    // Nothing dangles and no open stub stands at the id.
+    let health = json(
+        &ws,
+        &[
+            "health",
+            "--include",
+            "integrity,dangling_links,stubs,vital_signs",
+        ],
+    );
+    assert_eq!(health["stubs"], serde_json::json!([]), "{health}");
+    assert_eq!(health["dangling_links"], serde_json::json!([]), "{health}");
+    let stub = json(&ws, &["entity", "kept--alpha"]);
+    assert!(stub.get("_stub_kind").is_none(), "{stub}");
+    // The reading of the front that cites the buried layer counts both.
+    let citing = &health["vital_signs"]["kept"]["citing_buried_entities"];
+    assert_eq!(citing["count"], 2, "{health}");
+    let ids: Vec<&str> = citing["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["kept--beta", "kept--gamma"]);
+    assert_eq!(
+        citing["items"][0]["buried_targets"],
+        serde_json::json!(["kept--alpha"])
+    );
+    // A fresh process reads the same from storage.
+    let relations = json(&ws, &["relations", "kept--beta"]);
+    assert_eq!(relations["outgoing"][0]["target_buried"], true);
+}
+
+#[test]
+fn a_check_gated_type_buries_a_cited_entity_only_on_an_independent_fresh_check() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    cited_trio(&ws);
+
+    let standing = |expected: &str| {
+        let stderr = refused(
+            &ws,
+            &["delete", "kept--alpha", "--note", "try"],
+            "HAS_INCOMING_REFS",
+        );
+        assert!(
+            stderr.contains("`x-burial`") && stderr.contains(&format!("`{expected}`")),
+            "the refusal names the kind and the standing `{expected}`: {stderr}"
+        );
+        let out = run(&ws, &["delete", "kept--alpha", "--json"]);
+        let details: Value = serde_json::from_slice(&out.stderr)
+            .or_else(|_| serde_json::from_slice(&out.stdout))
+            .expect("a JSON refusal");
+        let check = details
+            .pointer("/details/burial_check")
+            .or_else(|| details.pointer("/error/details/burial_check"))
+            .unwrap_or_else(|| panic!("burial_check in {details}"));
+        assert_eq!(check["check_kind"], "x-burial");
+        assert_eq!(check["standing"], expected);
+        let preview = json(&ws, &["delete", "kept--alpha", "--dry-run"]);
+        assert_eq!(preview["would_refuse"], true);
+        assert_eq!(preview["cited_burial"]["standing"], expected);
+        assert!(
+            json(&ws, &["entity", "kept--alpha"])
+                .get("_buried")
+                .is_none(),
+            "a refused delete buries nothing"
+        );
+    };
+
+    standing("never_checked");
+    // The writer's own check is no second look.
+    check(&ws, "kept--alpha", "ok", "writer-a");
+    standing("self_checked");
+    check(&ws, "kept--alpha", "failed", "checker-c");
+    standing("check_failed");
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    // Edited after the check: the check speaks of other bytes.
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--alpha",
+            "--section",
+            "summary=The cited one, edited.",
+            "--auto-hash",
+            "--identity",
+            "writer-a",
+            "--role",
+            "author",
+            "--note",
+            "edit",
+        ],
+    );
+    standing("check_stale");
+
+    // A fresh confirming check by an identity that wrote none of it.
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    let preview = json(&ws, &["delete", "kept--alpha", "--dry-run"]);
+    assert_eq!(preview["would_refuse"], false);
+    let deleted = json(&ws, &["delete", "kept--alpha", "--note", "checked"]);
+    assert_eq!(deleted["buried"], true);
+    assert_eq!(
+        deleted["cited_by"],
+        serde_json::json!(["kept--beta", "kept--gamma"])
+    );
+
+    // An uncited entity of the same type is buried with no check at all.
+    note(&ws, "kept", "Lone", "Nobody cites this.", "writer-a");
+    let deleted = json(&ws, &["delete", "kept--lone", "--note", "uncited"]);
+    assert_eq!(deleted["buried"], true);
+    assert!(
+        deleted
+            .get("cited_by")
+            .is_none_or(|c| c == &serde_json::json!([]))
+    );
+}
+
+#[test]
+fn a_cited_entity_whose_writes_carry_no_identity_is_unconfirmable() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    note(&ws, "kept", "Alpha", "Written by nobody in particular.", "");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-b");
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`x-burial`") && stderr.contains("`unconfirmable`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
+    for (declaration, names) in [
+        ("burial:\n  cited: maybe\n", "maybe"),
+        ("burial:\n  cited: check\n", "check_kind"),
+        (
+            "burial:\n  cited: allow\n  check_kind: x-burial\n",
+            "x-burial",
+        ),
+        ("burial:\n  cited: check\n  check_kind: Burial\n", "Burial"),
+    ] {
+        let root = TempDir::new().unwrap();
+        let ws = root.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        ok(&ws, &["mem-repo", "init", "."]);
+        package(&ws, declaration);
+        for verb in ["validate", "install"] {
+            let out = run(&ws, &["schema", verb, "widgets"]);
+            let printed = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout)
+            );
+            assert!(!out.status.success(), "`{declaration}` must not {verb}");
+            assert!(
+                printed.contains("burial declaration is invalid") && printed.contains(names),
+                "`schema {verb}` names the defect of `{declaration}`: {printed}"
+            );
+            if !declaration.contains("Burial") {
+                assert!(
+                    printed.contains("refuse, allow, check"),
+                    "`schema {verb}` names the allowed values: {printed}"
+                );
+            }
+        }
+    }
+}
+
+/// Fork `kept` as `forkb` under the proposer's identity. Returns the
+/// path the disposition file will be written to.
+fn proposed_deletion(ws: &Path) -> String {
+    ok(
+        ws,
+        &["mem", "fork", "kept", "forkb", "--identity", "proposer-p"],
+    );
+    ws.join("disp.json").to_str().unwrap().to_string()
+}
+
+fn adopt_alpha(ws: &Path, disp: &str) {
+    ok(ws, &["proposal", "brief", "forkb", "--out", disp]);
+    let mut d: Value = serde_json::from_str(&fs::read_to_string(disp).unwrap()).unwrap();
+    d["dispositions"]["alpha"]["disposition"] = "adopt".into();
+    fs::write(disp, d.to_string()).unwrap();
+}
+
+/// A deletion that a proposal merge lands follows the same declaration
+/// as a direct delete.
+#[test]
+fn a_merged_deletion_of_a_cited_entity_follows_the_policy() {
+    // Allowed: the merge buries the cited entity and rewrites no citer.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), "burial:\n  cited: allow\n");
+    cited_trio(&ws);
+    let (beta, gamma) = (hash_of(&ws, "kept--beta"), hash_of(&ws, "kept--gamma"));
+    let disp = proposed_deletion(&ws);
+    ok(
+        &ws,
+        &[
+            "delete",
+            "forkb--alpha",
+            "--note",
+            "gone in the fork",
+            "--identity",
+            "proposer-p",
+        ],
+    );
+    adopt_alpha(&ws, &disp);
+    ok(
+        &ws,
+        &[
+            "proposal",
+            "merge",
+            "forkb",
+            "--dispositions",
+            &disp,
+            "--identity",
+            "owner-o",
+        ],
+    );
+    assert!(
+        json(&ws, &["entity", "kept--alpha"])
+            .get("_buried")
+            .is_some()
+    );
+    assert_eq!(hash_of(&ws, "kept--beta"), beta);
+    assert_eq!(hash_of(&ws, "kept--gamma"), gamma);
+    for citer in ["kept--beta", "kept--gamma"] {
+        let relations = json(&ws, &["relations", citer]);
+        assert_eq!(
+            relations["outgoing"][0]["target_buried"], true,
+            "{relations}"
+        );
+    }
+    let health = json(
+        &ws,
+        &[
+            "health",
+            "--mem",
+            "kept",
+            "--include",
+            "dangling_links,stubs",
+        ],
+    );
+    assert_eq!(health["stubs"], serde_json::json!([]), "{health}");
+    assert_eq!(health["dangling_links"], serde_json::json!([]), "{health}");
+
+    // On a check: the merge refuses until the TARGET's entity carries
+    // the check. The fork cut its own citations and deleted its copy;
+    // the owner adopts the deletion alone, so the target's citers stand.
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    cited_trio(&ws);
+    let disp = proposed_deletion(&ws);
+    ok(
+        &ws,
+        &[
+            "relate",
+            "forkb--beta",
+            "RELATES_TO",
+            "forkb--alpha",
+            "--remove",
+            "--identity",
+            "proposer-p",
+        ],
+    );
+    ok(
+        &ws,
+        &[
+            "update",
+            "forkb--gamma",
+            "--section",
+            "summary=Cites nothing now.",
+            "--auto-hash",
+            "--identity",
+            "proposer-p",
+        ],
+    );
+    ok(
+        &ws,
+        &[
+            "delete",
+            "forkb--alpha",
+            "--note",
+            "gone in the fork",
+            "--identity",
+            "proposer-p",
+        ],
+    );
+    adopt_alpha(&ws, &disp);
+    let mut d: Value = serde_json::from_str(&fs::read_to_string(&disp).unwrap()).unwrap();
+    for slug in ["beta", "gamma"] {
+        d["dispositions"][slug]["disposition"] = "reject".into();
+        d["dispositions"][slug]["reason"] = "the citation stays".into();
+    }
+    fs::write(&disp, d.to_string()).unwrap();
+    let merge = [
+        "proposal",
+        "merge",
+        "forkb",
+        "--dispositions",
+        disp.as_str(),
+        "--identity",
+        "owner-o",
+    ];
+    let stderr = refused(&ws, &merge, "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`x-burial`") && stderr.contains("`never_checked`"),
+        "{stderr}"
+    );
+    assert!(
+        json(&ws, &["entity", "kept--alpha"])
+            .get("_buried")
+            .is_none()
+    );
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    ok(&ws, &merge);
+    assert!(
+        json(&ws, &["entity", "kept--alpha"])
+            .get("_buried")
+            .is_some()
+    );
+}

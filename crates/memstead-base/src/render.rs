@@ -1512,6 +1512,34 @@ pub fn render_type_info_markdown_in(
                 .to_string(),
         );
     }
+    // What a delete of a cited entity of this type comes to on a mem
+    // with history; said only where the schema declares it.
+    match (schema.burial.is_some(), schema.cited_burial()) {
+        (false, _) => {}
+        (true, memstead_schema::CitedBurial::Refuse) => {
+            lines.push(String::new());
+            lines.push(
+                "Burial: a cited entity of this type is not buried; its delete refuses \
+                 `HAS_INCOMING_REFS` until the citations are cut."
+                    .to_string(),
+            );
+        }
+        (true, memstead_schema::CitedBurial::Allow) => {
+            lines.push(String::new());
+            lines.push(
+                "Burial: a cited entity of this type may be buried; the citing entities are \
+                 not rewritten and their edges resolve to the buried entity."
+                    .to_string(),
+            );
+        }
+        (true, memstead_schema::CitedBurial::Check(kind)) => {
+            lines.push(String::new());
+            lines.push(format!(
+                "Burial: a cited entity of this type is buried only on a fresh confirming \
+                 `{kind}` check by an identity that wrote none of it."
+            ));
+        }
+    }
     lines.push(String::new());
 
     // Metadata fields
@@ -2248,6 +2276,15 @@ pub fn build_schema_payload_scoped(
             if td.last_resort {
                 obj["last_resort"] = serde_json::json!(true);
             }
+            // Burial policy — whether a delete of a cited entity of
+            // this type refuses, buries, or buries on a check. A
+            // legality fact an agent planning a delete must see; echoed
+            // in its YAML shape and emitted only when declared, so a
+            // schema without one keeps its payload bytes.
+            if let Some(policy) = &td.burial {
+                obj["burial"] =
+                    serde_json::to_value(policy).expect("burial declarations serialize");
+            }
             // The type's canonical exemplar —
             // engine-validated at install/seal, so what it teaches is
             // exactly what the validator accepts. Rides FULL mode only
@@ -2686,6 +2723,11 @@ fn lite_types_projection(types_full: &[serde_json::Value]) -> Vec<serde_json::Va
             // one the schema names as its fallback.
             if t.get("last_resort") == Some(&serde_json::json!(true)) {
                 o["last_resort"] = serde_json::json!(true);
+            }
+            // The burial policy rides whole: it decides whether a
+            // delete of a cited entity refuses.
+            if let Some(burial) = t.get("burial") {
+                o["burial"] = burial.clone();
             }
             // Reachability obligations ride whole — a health condition
             // the skeleton must not hide; key present only when the

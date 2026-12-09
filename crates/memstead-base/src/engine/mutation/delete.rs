@@ -28,9 +28,59 @@ pub struct DeleteReferrers {
 }
 
 impl DeleteReferrers {
-    /// Whether the real delete would refuse with `HAS_INCOMING_REFS`.
-    pub fn would_refuse(&self) -> bool {
+    /// Whether write-mem referrers cite the target: the case the
+    /// referrer guard is about. Whether the delete then refuses is the
+    /// burial policy's to say ([`Engine::cited_burial_verdict`]).
+    pub fn is_cited(&self) -> bool {
         !self.write_referrers.is_empty()
+    }
+}
+
+/// What the delete of an entity that write-mem referrers cite comes to,
+/// by the burial policy its type declares
+/// ([`memstead_schema::BurialPolicy`]). One reading for the delete, the
+/// deletion a proposal merge lands and the delete preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CitedBurialVerdict {
+    /// The delete refuses `HAS_INCOMING_REFS`: the type declares
+    /// nothing or `refuse`, or the delete would not bury (the mem's
+    /// storage holds one state, or the target is a stub), and a final
+    /// delete of a cited entity would leave its citations dangling.
+    Refuse,
+    /// The type allows it: the delete buries, the citing entities are
+    /// not rewritten and their edges resolve to the buried entity.
+    Allow,
+    /// The type asks for a check of `check_kind`, and the entity
+    /// carries a fresh confirming one by an identity that wrote none of
+    /// it: the delete buries.
+    CheckConfirmed { check_kind: String },
+    /// The type asks for a check of `check_kind` and the entity's
+    /// standing under it does not confirm: the delete refuses and names
+    /// both.
+    CheckRefused {
+        check_kind: String,
+        standing: String,
+    },
+}
+
+impl CitedBurialVerdict {
+    /// Whether the delete of the cited entity goes through as a burial.
+    pub fn buries(&self) -> bool {
+        matches!(self, Self::Allow | Self::CheckConfirmed { .. })
+    }
+
+    /// The refused check, for the refusal that names it.
+    pub fn refused_check(&self) -> Option<crate::engine::BurialCheckRefusal> {
+        match self {
+            Self::CheckRefused {
+                check_kind,
+                standing,
+            } => Some(crate::engine::BurialCheckRefusal {
+                check_kind: check_kind.clone(),
+                standing: standing.clone(),
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -83,6 +133,46 @@ impl Engine {
         }
     }
 
+    /// What the burial policy says about deleting `entity` while
+    /// write-mem referrers cite it. The check standing is the one the
+    /// self-check transition gate reads
+    /// ([`Self::check_standing_provider`]), against the entity's current
+    /// content. Pure read.
+    pub fn cited_burial_verdict(&self, entity: &crate::entity::Entity) -> CitedBurialVerdict {
+        let keeps_history = self
+            .mounts
+            .iter()
+            .find(|m| m.mount.mem == entity.mem)
+            .is_some_and(|m| m.backend.keeps_history());
+        if entity.stub || !keeps_history {
+            return CitedBurialVerdict::Refuse;
+        }
+        let Some(type_def) = self
+            .schemas
+            .get(&entity.mem)
+            .and_then(|schema| schema.get_type(&entity.entity_type))
+        else {
+            return CitedBurialVerdict::Refuse;
+        };
+        match type_def.cited_burial() {
+            memstead_schema::CitedBurial::Refuse => CitedBurialVerdict::Refuse,
+            memstead_schema::CitedBurial::Allow => CitedBurialVerdict::Allow,
+            memstead_schema::CitedBurial::Check(kind) => {
+                let standing = self.check_standing_provider()(entity, kind);
+                if standing.confirms() {
+                    CitedBurialVerdict::CheckConfirmed {
+                        check_kind: kind.to_string(),
+                    }
+                } else {
+                    CitedBurialVerdict::CheckRefused {
+                        check_kind: kind.to_string(),
+                        standing: standing.label().to_string(),
+                    }
+                }
+            }
+        }
+    }
+
     /// Delete an entity from its mount.
     ///
     /// What the delete leaves depends on the storage, and
@@ -101,7 +191,11 @@ impl Engine {
     ///
     /// - any **Write-Mem** referrers → refuse with typed
     ///   [`EngineError::HasIncomingRefs`] carrying the structured
-    ///   referrer list;
+    ///   referrer list, unless the entity's type declares that a cited
+    ///   entity may be buried and the delete buries
+    ///   ([`Self::cited_burial_verdict`]): then the delete proceeds,
+    ///   the citing entities are not rewritten, and their edges resolve
+    ///   to the buried entity;
     /// - only **ReadOnly-mount** referrers → delete the file +
     ///   commit, then demote the in-memory entity to a stub at the
     ///   same id so the surviving incoming edges keep a valid target.
@@ -176,14 +270,27 @@ impl Engine {
             write_referrers,
             readonly_referrers,
         } = self.classify_delete_referrers(id);
+        // Cited from a writable mem: the type's burial policy decides.
+        // A schema that declares nothing refuses, as the guard always did.
         if !write_referrers.is_empty() {
-            return Err(EngineError::HasIncomingRefs {
-                id: id.to_string(),
-                referrers: write_referrers,
-            });
+            let verdict = self.cited_burial_verdict(entity);
+            if !verdict.buries() {
+                return Err(EngineError::HasIncomingRefs {
+                    id: id.to_string(),
+                    referrers: write_referrers,
+                    burial_check: verdict.refused_check(),
+                });
+            }
         }
+        let cited_by: Vec<EntityId> = write_referrers
+            .iter()
+            .map(|r| EntityId(r.from_id.clone()))
+            .collect();
 
-        let demote_to_stub = !readonly_referrers.is_empty();
+        // An edge that survives the delete needs its target: the id
+        // keeps a stub, which reads as the buried entity where the
+        // delete buries.
+        let demote_to_stub = !readonly_referrers.is_empty() || !cited_by.is_empty();
         let removed_incoming: Vec<String> =
             readonly_referrers.iter().map(|id| id.to_string()).collect();
 
@@ -300,10 +407,12 @@ impl Engine {
                     },
                 ),
             );
-            warnings.push(WarningHint::ResidualStubForReadOnlyReferrers {
-                id: id.clone(),
-                referrers: readonly_referrers,
-            });
+            if !readonly_referrers.is_empty() {
+                warnings.push(WarningHint::ResidualStubForReadOnlyReferrers {
+                    id: id.clone(),
+                    referrers: readonly_referrers,
+                });
+            }
             // Don't GC orphan stubs on the demote path — the entity we
             // just demoted is itself a stub now and would be flagged
             // as orphan if we count its surviving incoming edges
@@ -351,6 +460,7 @@ impl Engine {
             write_id,
             orphan_stubs_removed,
             buried,
+            cited_by,
             warnings,
         })
     }
@@ -830,7 +940,7 @@ mod tests {
             )
             .unwrap_err();
         match err {
-            EngineError::HasIncomingRefs { id, referrers } => {
+            EngineError::HasIncomingRefs { id, referrers, .. } => {
                 assert_eq!(id, target.id.to_string());
                 assert_eq!(referrers.len(), 1);
                 let r = &referrers[0];

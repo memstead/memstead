@@ -479,6 +479,12 @@ pub struct DeleteEntityOutcome {
     /// final: a folder or in-memory mem, which holds one state and
     /// nothing behind it, and a stub, which had no body.
     pub buried: bool,
+    /// The entities in writable mems that still cite the buried entity:
+    /// non-empty only where the type's burial policy let a cited entity
+    /// be buried. They were not rewritten, and their edges resolve to
+    /// the buried entity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cited_by: Vec<EntityId>,
     /// Typed non-fatal issues — populated on the residual-stub
     /// demotion path with a `RESIDUAL_STUB_FOR_READONLY_REFERRERS`
     /// warning naming the surviving ReadOnly-mount referrers. Empty
@@ -868,6 +874,7 @@ mod tests {
             relations_removed: 0,
             orphan_stubs_removed: Vec::new(),
             buried: false,
+            cited_by: Vec::new(),
             warnings: Vec::new(),
         };
         assert!(serde_json::to_string(&delete).is_ok());

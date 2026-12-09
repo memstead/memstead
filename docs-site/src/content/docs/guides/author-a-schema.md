@@ -348,6 +348,54 @@ install (the section must exist, the field must be an enum carrying every
 open value, the kind must be well-formed); an engine older than the key
 refuses the package at parse, naming `resolution`, as every new key.
 
+## 8d. Declare whether a cited entity may be buried
+
+On a mem with history a delete buries: the entity leaves the front and
+stays readable by its id (see the [Glossary](../../glossary/#burial)).
+An entity that others still cite is a different matter, and by default
+its delete refuses `HAS_INCOMING_REFS` until the citations are cut, which
+means rewriting the citing entities. A type can declare otherwise:
+
+```yaml
+burial:
+  cited: check                       # refuse | allow | check
+  check_kind: x-burial               # under `check` only: verification,
+                                     # conformance, or an x-<name> kind
+```
+
+`cited` takes one of three values:
+
+- `refuse` (the default, and what a type without the key does): the
+  delete of a cited entity refuses `HAS_INCOMING_REFS`.
+- `allow`: the delete buries the cited entity. The citing entities are
+  not rewritten, their `_hash` stays, and their edges resolve to the
+  buried entity (`target_buried: true` on a read). The delete response
+  lists them under `cited_by`.
+- `check`: the delete buries the cited entity only when it carries a
+  fresh confirming check of `check_kind` on its current content,
+  recorded by an identity that wrote none of it. This is the standing
+  the `transition_requires_self_check` constraint reads. Without it the
+  delete refuses `HAS_INCOMING_REFS`, and `details.burial_check` names
+  the kind and the standing (`never_checked`, `check_stale`,
+  `check_failed`, `self_checked`, `unconfirmable`). Recording the check
+  is then a second way out beside cutting the citations.
+
+An uncited entity is buried freely under every value. "Cited" means what
+the delete guard has always counted: a referrer in a writable mem, the
+same or another. A target whose only referrers sit in read-only mounts
+keeps its own path. A deletion that a proposal merge lands follows the
+same declaration, read against the target's entity. On a folder mem a
+delete is final and the declaration changes nothing there: a final
+delete of a cited entity would leave its citations dangling.
+
+`memstead health --include vital_signs` reads how much of the front
+cites the buried layer (`citing_buried_entities`: the live entities with
+an edge to a buried one, each with its buried targets). It is a reading,
+never a refusal. The loader validates the declaration at install: a
+value outside the three, `check` without a kind, or a kind under another
+value refuses and names the allowed values. An engine older than the key
+refuses the package at parse, naming `burial`, as every new key.
+
 ## 9. Declare a section's markdown shape
 
 A section declaration can also pin the markdown structure of its body — a flat `content` expression over the mdast block vocabulary (`paragraph`, `list`, `table`, `code`, `blockquote`, `heading`, `thematicBreak`, `html`), with attribute forms (`list(bullet)`, `list(ordered)`, `heading(3)`–`heading(6)`, `code(lang=json)`) and regular operators: sequence by space, alternation `(paragraph | list)`, repetition `+` `*` `?`. Optional companions:

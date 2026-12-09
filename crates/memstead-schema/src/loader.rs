@@ -160,6 +160,17 @@ pub enum SchemaLoadError {
         reason: String,
     },
 
+    /// A `burial:` declaration with a `cited` value outside the three,
+    /// `check` without a kind, or a kind where none is read.
+    #[error(
+        "type '{type_name}' burial declaration is invalid: {reason} — offending value: '{offender}'"
+    )]
+    InvalidBurialPolicy {
+        type_name: String,
+        offender: String,
+        reason: String,
+    },
+
     /// A metadata field's `value_pattern` is not a valid regular
     /// expression.
     #[error(
@@ -1848,6 +1859,7 @@ fn validate_type(
     validate_constraints(td, rel_names, errors);
     validate_due(td, rel_names, available_rels, errors);
     validate_resolution(td, errors);
+    validate_burial(td, errors);
     validate_catch_all(td, errors);
     validate_field_references(td, errors);
     validate_metadata_defaults(td, errors);
@@ -2582,26 +2594,61 @@ fn validate_resolution(td: &TypeDefinition, errors: &mut Vec<SchemaLoadError>) {
                 },
             },
         }
-        if let Some(kind) = &res.check_kind {
-            let well_formed = matches!(kind.as_str(), "verification" | "conformance")
-                || (kind.strip_prefix("x-").is_some_and(|name| {
-                    !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-                        && !name.starts_with('-')
-                        && !name.ends_with('-')
-                }));
-            if !well_formed {
-                errors.push(SchemaLoadError::InvalidResolutionAxis {
-                    type_name: td.name.clone(),
-                    offender: kind.clone(),
-                    reason: "`check_kind` must be `verification`, `conformance`, or an `x-<name>` \
-                             kind (lowercase letters, digits, hyphens)"
-                        .to_string(),
-                });
-            }
+        if let Some(kind) = &res.check_kind
+            && !crate::types::check_kind_wire_is_well_formed(kind)
+        {
+            errors.push(SchemaLoadError::InvalidResolutionAxis {
+                type_name: td.name.clone(),
+                offender: kind.clone(),
+                reason: "`check_kind` must be `verification`, `conformance`, or an `x-<name>` \
+                         kind (lowercase letters, digits, hyphens)"
+                    .to_string(),
+            });
         }
+    }
+}
+
+/// The burial policy: `cited` one of the three values, `check_kind`
+/// present exactly under `check` and well-formed.
+fn validate_burial(td: &TypeDefinition, errors: &mut Vec<SchemaLoadError>) {
+    let Some(policy) = &td.burial else { return };
+    let allowed = crate::types::CITED_BURIAL_VALUES.join(", ");
+    if !crate::types::CITED_BURIAL_VALUES.contains(&policy.cited.as_str()) {
+        errors.push(SchemaLoadError::InvalidBurialPolicy {
+            type_name: td.name.clone(),
+            offender: policy.cited.clone(),
+            reason: format!("`cited` must be one of: {allowed}"),
+        });
+        return;
+    }
+    match (policy.cited.as_str(), &policy.check_kind) {
+        ("check", None) => errors.push(SchemaLoadError::InvalidBurialPolicy {
+            type_name: td.name.clone(),
+            offender: "check".to_string(),
+            reason: format!(
+                "`cited: check` needs a `check_kind` (`verification`, `conformance`, or an \
+                 `x-<name>` kind); the values of `cited` are: {allowed}"
+            ),
+        }),
+        ("check", Some(kind)) if !crate::types::check_kind_wire_is_well_formed(kind) => {
+            errors.push(SchemaLoadError::InvalidBurialPolicy {
+                type_name: td.name.clone(),
+                offender: kind.clone(),
+                reason: "`check_kind` must be `verification`, `conformance`, or an `x-<name>` \
+                         kind (lowercase letters, digits, hyphens)"
+                    .to_string(),
+            });
+        }
+        ("check", Some(_)) => {}
+        (other, Some(kind)) => errors.push(SchemaLoadError::InvalidBurialPolicy {
+            type_name: td.name.clone(),
+            offender: kind.clone(),
+            reason: format!(
+                "`check_kind` is read under `cited: check` only, and `cited` is `{other}`; \
+                 the values of `cited` are: {allowed}"
+            ),
+        }),
+        (_, None) => {}
     }
 }
 

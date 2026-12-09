@@ -668,6 +668,7 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
             EngineError::HasIncomingRefs {
                 id: id(),
                 referrers: vec![referrer()],
+                burial_check: None,
             },
         ),
         (

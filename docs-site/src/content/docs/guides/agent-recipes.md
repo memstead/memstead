@@ -442,7 +442,7 @@ On a git-branch mem (the mems a mem-repo holds) the delete **buries**. The entit
 
 On a folder mem (the one `memstead quickstart` creates, and any folder mem mounted beside a mem-repo) a delete is **final**: no history stands behind the files, so nothing can be read back.
 
-Either way a delete refuses with `HAS_INCOMING_REFS` while another entity in a writable mem still points at the target, and names the referrers. The [Glossary](../../glossary/#burial) defines the terms.
+Either way a delete refuses with `HAS_INCOMING_REFS` while another entity in a writable mem still points at the target, and names the referrers. One exception, on a mem with history only: the target's type may declare in its schema that a cited entity is buried all the same (`burial.cited: allow`, visible on `memstead_schema`), or buried once it carries a fresh confirming check by an identity that wrote none of it (`burial.cited: check`; the refusal's `details.burial_check` then names the check kind and its standing). The citing entities are not rewritten, their edges resolve to the buried entity, and the delete response lists them under `cited_by`. The [Glossary](../../glossary/#burial) defines the terms.
 
 ## Where the reference takes over
 

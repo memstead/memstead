@@ -150,6 +150,9 @@ write_rules: []
 description: the fallback
 when_to_use: tests
 last_resort: true
+burial:
+  cited: check
+  check_kind: x-burial
 sections:
   - key: body
     heading: Body
@@ -210,10 +213,27 @@ write_rules: []
             ticket.get("last_resort").is_none(),
             "{verbosity:?}: a type not declaring last_resort renders no key"
         );
+        // The burial policy decides whether a delete of a cited entity
+        // refuses: it rides both levels whole, and a type without one
+        // renders no key.
+        assert_eq!(
+            misc["burial"],
+            serde_json::json!({ "cited": "check", "check_kind": "x-burial" }),
+            "{verbosity:?} carries the burial declaration"
+        );
+        assert!(
+            ticket.get("burial").is_none(),
+            "{verbosity:?}: a type not declaring a burial policy renders no key"
+        );
     }
     // The CLI `type` markdown says it too.
     let md = render_type_info_markdown(&schema.types["misc"]);
     assert!(md.contains("Last resort:"), "{md}");
+    assert!(md.contains("Burial:") && md.contains("`x-burial`"), "{md}");
+    assert!(
+        !render_type_info_markdown(&schema.types["ticket"]).contains("Burial:"),
+        "a type without the declaration says nothing of it"
+    );
     let md = render_type_info_markdown(&schema.types["ticket"]);
     assert!(!md.contains("Last resort:"), "{md}");
     assert!(md.contains("pattern: `[A-Z]+-[0-9]+`"), "{md}");
@@ -593,6 +613,7 @@ fn summary_pair_falls_back_when_schema_has_no_required_sections() {
         legacy_propagating_relationships: None,
         due: None,
         resolution: None,
+        burial: None,
         leaf: false,
         updatable_fields: vec![],
         health_required_fields: vec![],

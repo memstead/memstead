@@ -384,6 +384,8 @@ A mem has a **front** and a **depth**. The front is what the branch tip holds: t
 
 **What it is not.** A buried entity is no live entity: it takes no update, rename, retype or outgoing edge and no second delete, and no other entity can be renamed onto its id (`ENTITY_BURIED`), it is in no count, distribution or community, and the edges it held left the live graph with it (they stay in its recorded body).
 
+**A cited entity.** Whether an entity that others still cite may be buried is the schema's to say, per type (`burial.cited`). By default the delete refuses until the citations are cut (`HAS_INCOMING_REFS`). A type may allow it, or allow it on a fresh confirming check by an identity that wrote none of the entity. The citing entities are then not rewritten: their edges resolve to the buried entity, and the `vital_signs` health axis counts how much of the front cites the buried layer. An uncited entity is buried freely.
+
 **Where there is no depth.** A folder mem and an in-memory mem hold one state and nothing behind it. A delete there is final, writes no record and says so. A sealed archive carries a reduced record (title, type, when it was buried) for each buried entity a live one still cites, and nothing of the others: an installed mem resolves an edge to a buried entity and says that the body is not carried, and deleting an entity before publishing a mem publishes nothing of it beyond what a citation already shows.
 
 ### Rationale

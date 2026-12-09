@@ -1213,6 +1213,7 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             // skeleton carries.
             "pattern",
             "last_resort",
+            "burial",
             "description",
             "when_to_use",
             "relationship_mode",
@@ -1401,6 +1402,12 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "memstead_update",
             // Residual-stub demotion path (only-ReadOnly referrers).
             "RESIDUAL_STUB_FOR_READONLY_REFERRERS",
+            // The burial policy a type declares for a cited entity:
+            // the schema key, the refusal's detail and the response
+            // field that lists the citers.
+            "burial",
+            "details.burial_check",
+            "cited_by",
             // Burial: what a delete leaves on a mem with history, the
             // response flag that says so, and the codes its other tools
             // answer with on a buried id.

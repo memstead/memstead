@@ -50,6 +50,7 @@ pub use schema::Schema;
 pub use source::{
     INSTALL_PROVENANCE_FILE, SchemaSourceError, SchemaSourceFile, collect_schema_source,
 };
+pub use types::{BurialPolicy, CITED_BURIAL_VALUES, CitedBurial};
 pub use types::{
     ConstraintDef, ConstraintSeverity, DueAxis, FieldType, Filterable, MetadataFieldDef, MustReach,
     ReachDirection, RequiredCardinality, RequiredOutgoing, SectionDef, Serialization, SignalDef,

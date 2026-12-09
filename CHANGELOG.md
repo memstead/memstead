@@ -74,6 +74,34 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   The delete responses carry `buried: true|false`, and the CLI says in
   words which it was.
 
+- **A schema says whether a cited entity may be buried.** A type may
+  declare `burial.cited` with one of three values. `refuse` is the
+  default and what a type without the key does: the delete of an entity
+  that a writable mem still cites refuses `HAS_INCOMING_REFS`, as
+  before. `allow` buries it. `check` (with a `check_kind`: an engine
+  kind or an `x-` kind) buries it only when it carries a fresh
+  confirming check of that kind on its current content by an identity
+  that wrote none of it, the standing the self-check transition gate
+  reads; without it the refusal's `details.burial_check` names the kind
+  and the standing, and the message says so. The citing entities are
+  not rewritten, their `_hash` stays and their edges resolve to the
+  buried entity. An uncited entity is buried freely under every value,
+  a deletion that a proposal merge lands follows the same declaration,
+  and on a folder mem, where a delete is final, nothing changes.
+  - The delete response lists the entities that still cite what was
+    buried under `cited_by` (omitted when empty), and the CLI prints
+    them. `memstead delete --dry-run` says what the declaration comes
+    to (`cited_burial` in JSON: the policy, and under `check` the kind
+    and the standing).
+  - The declaration rides `memstead_schema` at lite and at full
+    verbosity (`burial` on the type), and `memstead type` says it.
+  - `memstead health --include vital_signs` gains
+    `citing_buried_entities`: the live entities with an edge to a buried
+    one, each with its buried targets. A reading, never a refusal.
+  - A value outside the three, `check` without a kind, or a kind under
+    another value refuses at schema load and names the allowed values.
+    The authoring guide describes the declaration (section 8d).
+
 ### Changed
 
 - **A delete on a folder or in-memory mem says that it is final.** The
@@ -111,6 +139,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **The `memstead_delete` description no longer promises that PART_OF
+  children survive a delete of their parent.** The engine has always
+  refused that delete with `HAS_INCOMING_REFS`, a child's edge being an
+  incoming reference like any other; the sentence was wrong.
+- **`memstead delete --json` on a folder workspace reports the edges it
+  removed.** `relations_removed` there carried the number of read-only
+  referrers instead of the edge count the mem-repo path and MCP report.
 - **A search no longer panics on a title or section whose characters
   change length when lowercased.** The summary snippet was cut with
   byte offsets of the lowercased text (`İ` grows by a byte there), so a

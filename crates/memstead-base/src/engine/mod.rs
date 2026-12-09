@@ -57,8 +57,8 @@ pub mod write_lock;
 
 pub use archive::FromArchiveBytesError;
 pub use error::{
-    BootError, EngineError, INLINE_LIST_CAP, MissingWikiLink, ReferrerInfo, SchemaSourceDiagnostic,
-    StaleCause, format_inline_list_overflow,
+    BootError, BurialCheckRefusal, EngineError, INLINE_LIST_CAP, MissingWikiLink, ReferrerInfo,
+    SchemaSourceDiagnostic, StaleCause, format_inline_list_overflow,
 };
 #[cfg(feature = "tokio")]
 pub use events::DEFAULT_BROADCAST_CAPACITY;
@@ -66,7 +66,7 @@ pub use events::{EventCallback, MemChangedEvent, SubscriptionHandle};
 pub use history::{
     EntityHistoryReport, EntityTouch, HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, StoryStart,
 };
-pub use mutation::delete::DeleteReferrers;
+pub use mutation::delete::{CitedBurialVerdict, DeleteReferrers};
 pub use mutation::{PATCH_OLD_NOT_FOUND_CONTENT_CAP, RELATIONSHIP_CYCLE_PATH_CAP};
 pub use outcomes::{
     CreateEntityArgs, CreateEntityOutcome, DeleteEntityArgs, DeleteEntityOutcome, ExpectedHash,

@@ -267,6 +267,11 @@ pub enum Command {
     /// carries no hash flag. Protection against dangling referrers is
     /// `HAS_INCOMING_REFS` on both surfaces — and
     /// `RESIDUAL_STUB_FOR_READONLY_REFERRERS` for read-only-referrer cases.
+    /// On a mem with history the schema may declare per type that a
+    /// cited entity is buried all the same (`burial.cited: allow`) or on
+    /// a fresh independent check (`burial.cited: check`, the refusal
+    /// then names the kind and its standing); the citing entities are
+    /// not rewritten and the output lists them.
     Delete(commands::delete::Args),
 
     /// Rename an entity (changes ID, file path, and every incoming wiki-link).

@@ -61,7 +61,7 @@ pub const VITAL_SIGNS_ITEM_CAP: usize = 20;
 /// engine-countable model-truth signals the `/remodel` skill reads — each
 /// a count plus a capped list with an explicit `more` remainder, never a
 /// verdict, threshold or recommendation (the engine names what is there;
-/// the `/remodel` skill decides). Five signals:
+/// the `/remodel` skill decides). Six signals:
 ///
 /// - `type_share_by_community`: per community, how many of its entities
 ///   sit on the schema's declared last-resort type (`last_resort: true`
@@ -78,6 +78,11 @@ pub const VITAL_SIGNS_ITEM_CAP: usize = 20;
 ///   them, else `unplaced`) rather than ranked as singletons.
 /// - `empty_declared_sections`: sections the type declares that an
 ///   entity carries empty.
+/// - `citing_buried_entities`: live entities with an edge to a buried
+///   one, each with the buried targets it cites: how much of the front
+///   still leans on the buried layer. Such an edge resolves and is no
+///   defect; the count says where a reader of the front is led into the
+///   depth.
 ///
 /// Reuse, never recompute: the community partition, the anchor sidecar
 /// reads and the source enumeration are the ones the other axes use.
@@ -303,6 +308,21 @@ pub fn health_vital_signs_axis(
             }
         }
 
+        // --- 6. the front that cites the buried layer ---
+        let mut citing_buried: Vec<serde_json::Value> = entities
+            .iter()
+            .filter_map(|e| {
+                let targets = engine.buried_targets_of(e);
+                (!targets.is_empty()).then(|| {
+                    serde_json::json!({
+                        "id": e.id.0,
+                        "buried_targets": targets,
+                    })
+                })
+            })
+            .collect();
+        citing_buried.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+
         out.insert(
             mem.clone(),
             serde_json::json!({
@@ -311,6 +331,7 @@ pub fn health_vital_signs_axis(
                 "contested_unowned_files": capped(contested),
                 "zero_outgoing_entities": zero_v,
                 "empty_declared_sections": capped(empty_sections),
+                "citing_buried_entities": capped(citing_buried),
             }),
         );
     }

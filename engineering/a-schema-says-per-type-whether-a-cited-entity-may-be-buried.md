@@ -1,0 +1,41 @@
+---
+type: decision
+created_date: 2026-12-09T00:21:19Z
+last_modified: 2026-12-09T00:21:19Z
+status: accepted
+decided_on: 2026-12-09
+deciders: operator; session memstead-9f
+scope: system
+tags: burial, delete, schema, checks
+---
+
+# A schema says per type whether a cited entity may be buried
+
+## Decision
+We chose to let the schema say, per entity type, whether an entity that others still cite may be buried: `burial.cited` with the values `refuse` (the default, and what a type without the key does), `allow`, and `check` with a named check kind. Under `check` the delete buries only when the entity carries a fresh confirming check of that kind on its current content by an identity that wrote none of it, the standing the self-check transition gate already derives ([[engine--schema-constraint-vocabulary]]). The citing entities are not rewritten: their edges resolve to the buried entity. One reading serves the delete, the deletion a proposal merge lands and the delete preview. The refusal keeps its code `HAS_INCOMING_REFS` and names the kind and the standing in `details.burial_check`.
+
+## Context
+The delete guard refuses any delete while an entity in a writable mem refers to the target ([[engine--delete-mutation]]). Since [[engineering--a-delete-on-a-mem-with-history-buries-a-mem-has-a-front-and-a-depth]] a delete on a mem with history destroys nothing, so the guard protected less than it cost: a cited entity could leave the front only after its citations were cut, which means rewriting the citing entities, the loss burial was built to avoid. A bound on a mem that refuses growth needs a way out for cited entities too.
+
+## Consequences
+- A schema that declares nothing behaves as before, on every route.
+- A buried cited entity leaves a stub at its id for the edges that stay; the store tags it as buried, so it is no open reference for health, integrity or search, and a reload reads the same from storage.
+- The delete response lists the entities that still cite what was buried (`cited_by`), and the vital-signs health axis counts how much of the front cites the buried layer (`citing_buried_entities`). Both are readings.
+- The declaration rides the schema reply at both verbosity levels, as every legality flag does ([[engineering--every-declared-legality-flag-rides-the-lite-schema-skeleton-under-the-full-replys-key]]).
+- The old id of an entity a proposal merge renames is no burial: nothing lets its citations stand, and the guard refuses as before.
+- Cost accepted: on a fork every inherited entity reads `unconfirmable` under the check value, since the fork commit touches it without a writer the gate can compare. A fork that wants a cited entity gone cuts its own citations first, and the owner's merge is judged against the target's entity.
+
+## Relationships
+- **MOTIVATED_BY**: [[engine:delete-mutation]]
+- **REFERENCES**: [[every-declared-legality-flag-rides-the-lite-schema-skeleton-under-the-full-replys-key]]
+- **REFERENCES**: [[engine:delete-mutation]]
+- **REFERENCES**: [[a-delete-on-a-mem-with-history-buries-a-mem-has-a-front-and-a-depth]]
+- **REFERENCES**: [[engine:schema-constraint-vocabulary]]
+
+## Options
+
+- Dropping the referrer guard on every mem with history: rejected. Every existing schema would change behaviour on upgrade, and a mistaken delete of a cited entity would pass in silence.
+- An operator's approval per burial: rejected. An independent recorded check is a machine gate that carries the same protection.
+- A new refusal code for the unsatisfied check: rejected. The delete is refused because the entity is cited; the check is a second way out of the same refusal, and one code keeps every caller's handling.
+- Counting a check by the entity's own author: rejected. An author approving the burial of their own entry is no second look.
+- Applying the declaration on a mem without history: rejected. A delete there is final, and a final delete of a cited entity would leave its citations dangling.

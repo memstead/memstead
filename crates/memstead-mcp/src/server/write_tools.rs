@@ -629,6 +629,18 @@ impl McpServer {
                             .collect::<Vec<_>>()
                     );
                 }
+                // The writable entities that still cite what was buried:
+                // present only where the type's burial policy let a
+                // cited entity be buried.
+                if !outcome.cited_by.is_empty() {
+                    body["cited_by"] = serde_json::json!(
+                        outcome
+                            .cited_by
+                            .iter()
+                            .map(|i| i.to_string())
+                            .collect::<Vec<_>>()
+                    );
+                }
                 // The bare slug resolved inside the verb, under its lock:
                 // the outcome's id names the mem it landed in.
                 attach_durability(&mut body, &engine, outcome.id.mem());

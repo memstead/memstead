@@ -10,6 +10,17 @@
         "type": "string"
       }
     },
+    "burial": {
+      "description": "The type's declared burial policy (see [`BurialPolicy`]): whether\nan entity of this type that others still cite may be buried.\nAbsent means the referrer guard stands as it always did: a delete\nof a cited entity refuses. A schema without any `burial:` behaves\nbyte-identically to before the key existed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BurialPolicy"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "constraints": {
       "description": "Declared keep-health constraints (the constraint vocabulary —\nsee [`ConstraintDef`]). Empty default: a schema declaring no\nconstraints behaves byte-identically to before the vocabulary\nexisted.",
       "type": "array",
@@ -176,6 +187,27 @@
     "write_rules"
   ],
   "$defs": {
+    "BurialPolicy": {
+      "description": "A type's declared **burial policy**: whether an entity of this type\nmay be buried while entities in writable mems still cite it. Burial is\nwhat a delete does on a mem whose storage keeps history; on a storage\nthat holds one state a delete is final, and the referrer guard stands\nthere whatever this declares.\n\n`cited` takes one of three values. `refuse` is the default and the\nbehaviour of a schema that declares nothing: the delete refuses\n`HAS_INCOMING_REFS` until the citations are cut. `allow` buries the\ncited entity; the citing entities are not rewritten and their edges\nresolve to the buried entity. `check` buries it only when the entity\ncarries a fresh confirming check of `check_kind` on its current\ncontent, recorded by an identity that wrote none of it: the standing\nthe self-check transition gate reads. An uncited entity is buried\nfreely under every value.\n\nValidated at schema load ([`crate::loader`]): `cited` one of the\nthree, `check_kind` present exactly under `check` and an engine kind\nor a well-formed `x-` kind. `cited` is kept as written so the loader\ncan refuse a value outside the three by name, with the allowed set.",
+      "type": "object",
+      "properties": {
+        "check_kind": {
+          "description": "The check kind `cited: check` reads: `verification`,\n`conformance`, or an `x-<name>` kind. Required under `check`,\nrefused under the other two values.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cited": {
+          "description": "`refuse` | `allow` | `check`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cited"
+      ]
+    },
     "ConstraintDef": {
       "description": "One declared keep-health constraint on a type — the constraint\nvocabulary. Declarations travel sealed with\nthe schema package and are rendered on the `memstead_schema`\nresponse at BOTH verbosity levels (a hidden legality condition is a\ndefect class of its own). The `kind` tag is closed: an unknown kind\nfails deserialization, so no declaration can load and be silently\nignored. Forms land vertically — a form is only declarable once the\nengine evaluates it.",
       "oneOf": [

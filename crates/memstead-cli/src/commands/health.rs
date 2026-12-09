@@ -711,9 +711,15 @@ fn render_markdown(v: &Value, mem: Option<&str>) -> String {
                 }
                 _ => "no bound source".to_string(),
             };
+            // Said only where the front cites something buried: a mem
+            // without burials keeps its line.
+            let citing_buried = match count("citing_buried_entities") {
+                0 => String::new(),
+                n => format!("; {n} entity(ies) citing the buried layer"),
+            };
             lines.push(format!(
                 "- `{mem}`: {share}; {unclaimed}; {} contested unowned file(s); {} zero-outgoing \
-                 entity(ies) in {} community(ies); {} empty declared section(s)",
+                 entity(ies) in {} community(ies); {} empty declared section(s){citing_buried}",
                 count("contested_unowned_files"),
                 sig["zero_outgoing_entities"]["entities"]
                     .as_u64()

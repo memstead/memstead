@@ -1064,10 +1064,17 @@ pub fn render_health_markdown(v: &serde_json::Value) -> String {
                 ),
                 _ => "no bound source".to_string(),
             };
+            // Said only where the front cites something buried: a mem
+            // without burials keeps its line.
+            let citing_buried = match count("citing_buried_entities") {
+                0 => String::new(),
+                1 => "; 1 entity citing the buried layer".to_string(),
+                n => format!("; {n} entities citing the buried layer"),
+            };
             let _ = writeln!(
                 s,
                 "- `{mem}`: {share}; {unclaimed}; {} contested unowned file(s); {} zero-outgoing \
-                 entit{} in {} communit{}; {} empty declared section(s)",
+                 entit{} in {} communit{}; {} empty declared section(s){citing_buried}",
                 count("contested_unowned_files"),
                 sig["zero_outgoing_entities"]["entities"]
                     .as_u64()

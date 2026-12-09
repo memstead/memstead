@@ -138,6 +138,13 @@ pub struct TypeDefinition {
     /// behaves byte-identically to before the key existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<ResolutionAxis>,
+    /// The type's declared burial policy (see [`BurialPolicy`]): whether
+    /// an entity of this type that others still cite may be buried.
+    /// Absent means the referrer guard stands as it always did: a delete
+    /// of a cited entity refuses. A schema without any `burial:` behaves
+    /// byte-identically to before the key existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burial: Option<BurialPolicy>,
     // Populated by loader from schema-level defaults merged with
     // edge_weight_overrides. Skipped during serialization so the on-disk
     // form round-trips.
@@ -837,6 +844,71 @@ pub struct ResolutionAxis {
     /// `verification` (default), `conformance`, or an `x-<name>` kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_kind: Option<String>,
+}
+
+/// A type's declared **burial policy**: whether an entity of this type
+/// may be buried while entities in writable mems still cite it. Burial is
+/// what a delete does on a mem whose storage keeps history; on a storage
+/// that holds one state a delete is final, and the referrer guard stands
+/// there whatever this declares.
+///
+/// `cited` takes one of three values. `refuse` is the default and the
+/// behaviour of a schema that declares nothing: the delete refuses
+/// `HAS_INCOMING_REFS` until the citations are cut. `allow` buries the
+/// cited entity; the citing entities are not rewritten and their edges
+/// resolve to the buried entity. `check` buries it only when the entity
+/// carries a fresh confirming check of `check_kind` on its current
+/// content, recorded by an identity that wrote none of it: the standing
+/// the self-check transition gate reads. An uncited entity is buried
+/// freely under every value.
+///
+/// Validated at schema load ([`crate::loader`]): `cited` one of the
+/// three, `check_kind` present exactly under `check` and an engine kind
+/// or a well-formed `x-` kind. `cited` is kept as written so the loader
+/// can refuse a value outside the three by name, with the allowed set.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BurialPolicy {
+    /// `refuse` | `allow` | `check`.
+    pub cited: String,
+    /// The check kind `cited: check` reads: `verification`,
+    /// `conformance`, or an `x-<name>` kind. Required under `check`,
+    /// refused under the other two values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_kind: Option<String>,
+}
+
+/// The three values of [`BurialPolicy::cited`].
+pub const CITED_BURIAL_VALUES: [&str; 3] = ["refuse", "allow", "check"];
+
+/// What a type says about burying a cited entity, as the engine reads
+/// it ([`TypeDefinition::cited_burial`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitedBurial<'a> {
+    /// The delete of a cited entity refuses (the default).
+    Refuse,
+    /// The delete of a cited entity buries it.
+    Allow,
+    /// It buries only on a fresh independent confirming check of this
+    /// kind.
+    Check(&'a str),
+}
+
+impl TypeDefinition {
+    /// What this type declares for the burial of a cited entity. A type
+    /// without a declaration refuses; so does a declaration the loader
+    /// would not have let through (a value outside the three, `check`
+    /// without a kind), which no loaded schema carries.
+    pub fn cited_burial(&self) -> CitedBurial<'_> {
+        match self.burial.as_ref() {
+            Some(policy) => match (policy.cited.as_str(), policy.check_kind.as_deref()) {
+                ("allow", _) => CitedBurial::Allow,
+                ("check", Some(kind)) => CitedBurial::Check(kind),
+                _ => CitedBurial::Refuse,
+            },
+            None => CitedBurial::Refuse,
+        }
+    }
 }
 
 /// A type's declared **due axis**: which

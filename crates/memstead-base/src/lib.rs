@@ -72,17 +72,18 @@ pub use backend::{BackendError, MemBackend};
 pub use engine::callers::{CallerKey, MAX_TRACKED_CALLERS};
 pub use engine::drift::{EngineHandle, OperationScope};
 pub use engine::{
-    BackendFactory, BootError, BuriedView, CreateEntityArgs, CreateEntityOutcome, DeleteEntityArgs,
-    DeleteEntityOutcome, DeleteReferrers, DisjointMerge, Engine, EngineError, EntityHistoryReport,
-    EntityTouch, EntityView, ExpectedHash, FromArchiveBytesError, GitBranchBranchResetFn,
-    GitBranchChangesSinceFn, GitBranchCreateBranchAtFn, GitBranchDiffFn, GitBranchExportFn,
-    GitBranchExportToBytesFn, GitBranchFetchFn, GitBranchLsRemoteFn, GitBranchMergeDisjointFn,
-    GitBranchOps, GitBranchPullFn, GitBranchPushFn, GitBranchPushRefFn, GitBranchReadConfigAtRefFn,
-    GitBranchReadTreeFn, GitBranchResolveRefFn, HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX,
-    HashOverride, INLINE_LIST_CAP, MutationClock, ReferrerInfo, RelateAction, RelateEntityArgs,
-    RelateEntityOutcome, RenameEntityArgs, RenameEntityOutcome, RetypeEdge, RetypeEdgeDirection,
-    RetypeEntityArgs, RetypeEntityOutcome, RetypeProblem, ReviewMarkStatus, SchemaSourceDiagnostic,
-    SchemaStaging, SetReviewMarkOutcome, StoryStart, UpdateEntityArgs, UpdateEntityOutcome,
+    BackendFactory, BootError, BurialCheckRefusal, BuriedView, CitedBurialVerdict,
+    CreateEntityArgs, CreateEntityOutcome, DeleteEntityArgs, DeleteEntityOutcome, DeleteReferrers,
+    DisjointMerge, Engine, EngineError, EntityHistoryReport, EntityTouch, EntityView, ExpectedHash,
+    FromArchiveBytesError, GitBranchBranchResetFn, GitBranchChangesSinceFn,
+    GitBranchCreateBranchAtFn, GitBranchDiffFn, GitBranchExportFn, GitBranchExportToBytesFn,
+    GitBranchFetchFn, GitBranchLsRemoteFn, GitBranchMergeDisjointFn, GitBranchOps, GitBranchPullFn,
+    GitBranchPushFn, GitBranchPushRefFn, GitBranchReadConfigAtRefFn, GitBranchReadTreeFn,
+    GitBranchResolveRefFn, HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, HashOverride, INLINE_LIST_CAP,
+    MutationClock, ReferrerInfo, RelateAction, RelateEntityArgs, RelateEntityOutcome,
+    RenameEntityArgs, RenameEntityOutcome, RetypeEdge, RetypeEdgeDirection, RetypeEntityArgs,
+    RetypeEntityOutcome, RetypeProblem, ReviewMarkStatus, SchemaSourceDiagnostic, SchemaStaging,
+    SetReviewMarkOutcome, StoryStart, UpdateEntityArgs, UpdateEntityOutcome,
     format_inline_list_overflow,
 };
 pub use entity::id::{ENTITY_ID_MAX_LEN, SlugError, TITLE_GRAMMAR_RULE};

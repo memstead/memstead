@@ -913,6 +913,10 @@ staleness_threshold_days: 180
 #                            offset_days: 730
 #                            status_field: status
 #                            open_values: [active]
+#   burial             — whether an entity of this type that others
+#                        still cite may be buried on a mem with history:
+#                        `cited: refuse` (the default), `allow`, or
+#                        `check` with a `check_kind`
 # REQUIRED (it may be an empty list). Prose guidance served to agents
 # writing entities of this type.
 write_rules:

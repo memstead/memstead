@@ -61,11 +61,15 @@ fn run_mem_repo(
             .clone();
         let referrers = engine.classify_delete_referrers(&id);
         let outgoing = engine.store().outgoing(&id).len();
+        let cited = referrers
+            .is_cited()
+            .then(|| engine.cited_burial_verdict(&entity));
         return print_dry_run(
             ctx,
             &id,
             &entity,
             &referrers,
+            cited,
             outgoing,
             engine.delete_would_bury(&id),
         );
@@ -110,6 +114,9 @@ fn run_mem_repo(
         ) {
             body.push_str(&format!("\n{line}"));
         }
+        if let Some(line) = cited_by_line(&result.cited_by) {
+            body.push_str(&format!("\n{line}"));
+        }
         // The same warnings line the filesystem branch and the sibling
         // verbs render: a `SHORT_ID_RESOLVED` or `NOTE_MISSING` hint
         // must not be visible only under `--json`.
@@ -137,11 +144,15 @@ fn run_filesystem(
             .clone();
         let referrers = engine.classify_delete_referrers(&id);
         let outgoing = engine.store().outgoing(&id).len();
+        let cited = referrers
+            .is_cited()
+            .then(|| engine.cited_burial_verdict(&entity));
         return print_dry_run(
             ctx,
             &id,
             &entity,
             &referrers,
+            cited,
             outgoing,
             engine.delete_would_bury(&id),
         );
@@ -165,7 +176,7 @@ fn run_filesystem(
         )
         .map_err(CliError::from_engine_op)?;
 
-    let relations_removed = outcome.removed_incoming.len();
+    let relations_removed = outcome.relations_removed;
     if ctx.json {
         print_json(&serde_json::json!({
             "id": outcome.id.as_ref(),
@@ -177,6 +188,9 @@ fn run_filesystem(
             // Whether the entity is buried (readable from history) or
             // gone: `false` on a folder mem, whose delete is final.
             "buried": outcome.buried,
+            // The writable entities that still cite the buried one
+            // (empty unless the type's burial policy let it be buried).
+            "cited_by": outcome.cited_by,
             // Engine-emitted warnings (e.g. `NOTE_MISSING` under
             // `[mutations].require_notes`).
             "warnings": outcome.warnings,
@@ -193,6 +207,9 @@ fn run_filesystem(
         ) {
             body.push_str(&format!("\n{line}"));
         }
+        if let Some(line) = cited_by_line(&outcome.cited_by) {
+            body.push_str(&format!("\n{line}"));
+        }
         if !outcome.warnings.is_empty() {
             let parts: Vec<String> = outcome.warnings.iter().map(|w| w.to_string()).collect();
             body.push_str(&format!("\n- Warnings: {}", parts.join("; ")));
@@ -200,6 +217,21 @@ fn run_filesystem(
         print_markdown(&body);
     }
     Ok(())
+}
+
+/// The line a delete prints when writable entities still cite what it
+/// buried: they were not rewritten, and their edges resolve.
+fn cited_by_line(cited_by: &[EntityId]) -> Option<String> {
+    (!cited_by.is_empty()).then(|| {
+        format!(
+            "- Still cited by: {} (not rewritten; the edges resolve to the buried entity)",
+            cited_by
+                .iter()
+                .map(|id| format!("`{id}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
 }
 
 /// Render the dry-run preview, including the would-be verdict. The
@@ -215,15 +247,33 @@ fn print_dry_run(
     id: &EntityId,
     entity: &memstead_base::Entity,
     referrers: &memstead_base::DeleteReferrers,
+    cited: Option<memstead_base::CitedBurialVerdict>,
     outgoing: usize,
     would_bury: bool,
 ) -> anyhow::Result<()> {
+    use memstead_base::CitedBurialVerdict as Verdict;
     let (title, file_path, stub) = (&entity.title, &entity.file_path, entity.stub);
     let blocking = &referrers.write_referrers;
     let readonly = &referrers.readonly_referrers;
     let incoming = blocking.len() + readonly.len();
     let relations_total = incoming + outgoing;
-    let would_refuse = referrers.would_refuse();
+    // Cited from a writable mem, the type's burial policy decides:
+    // `cited` is its reading, `None` where nothing writable cites.
+    let would_refuse = cited.as_ref().is_some_and(|verdict| !verdict.buries());
+    // What the policy says, for a caller that branches on it.
+    let cited_burial = cited.as_ref().map(|verdict| match verdict {
+        Verdict::Refuse => serde_json::json!({ "policy": "refuse" }),
+        Verdict::Allow => serde_json::json!({ "policy": "allow" }),
+        Verdict::CheckConfirmed { check_kind } => serde_json::json!({
+            "policy": "check", "check_kind": check_kind, "standing": "confirmed_independent",
+        }),
+        Verdict::CheckRefused {
+            check_kind,
+            standing,
+        } => serde_json::json!({
+            "policy": "check", "check_kind": check_kind, "standing": standing,
+        }),
+    });
     if ctx.json {
         let blocking_json: Vec<_> = blocking
             .iter()
@@ -253,17 +303,42 @@ fn print_dry_run(
             // error code so the preview and the failure share a vocabulary.
             "would_refuse": would_refuse,
             "refusal_code": if would_refuse { Some("HAS_INCOMING_REFS") } else { None },
-            "blocking_referrers": blocking.len(),
+            "blocking_referrers": if would_refuse { blocking.len() } else { 0 },
+            // Present when a writable mem cites the target: what the
+            // type's burial policy says about deleting it then.
+            "cited_burial": cited_burial,
             // What the delete would leave, by the storage of the mem:
             // buried (readable from history, restorable) or final.
             "would_bury": would_bury,
             "dry_run": true,
         }))?;
     } else {
-        let verdict = if would_refuse {
+        let verdict = if let Some(Verdict::CheckRefused {
+            check_kind,
+            standing,
+        }) = &cited
+        {
+            format!(
+                "would REFUSE — `HAS_INCOMING_REFS` ({} blocking referrer(s); remove them first, \
+                 or record a confirming `{check_kind}` check: this type buries a cited entity on \
+                 that check, and its standing is `{standing}`)",
+                blocking.len()
+            )
+        } else if would_refuse {
             format!(
                 "would REFUSE — `HAS_INCOMING_REFS` ({} blocking referrer(s); remove them first)",
                 blocking.len()
+            )
+        } else if let Some(verdict) = &cited {
+            format!(
+                "would PROCEED — {} writable referrer(s) keep citing it and are not rewritten ({})",
+                blocking.len(),
+                match verdict {
+                    Verdict::CheckConfirmed { check_kind } => format!(
+                        "this type buries a cited entity on a `{check_kind}` check, which stands"
+                    ),
+                    _ => "this type lets a cited entity be buried".to_string(),
+                }
             )
         } else if !readonly.is_empty() {
             // What stands at the id for them follows the storage.
@@ -302,7 +377,14 @@ fn print_dry_run(
         ];
         if !blocking.is_empty() {
             lines.push(String::new());
-            lines.push("## Blocking referrers".to_string());
+            lines.push(
+                if would_refuse {
+                    "## Blocking referrers"
+                } else {
+                    "## Citing entities (kept as they are)"
+                }
+                .to_string(),
+            );
             for r in blocking {
                 lines.push(format!(
                     "- `{}` [{}] ({})",

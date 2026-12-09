@@ -595,6 +595,10 @@ impl Engine {
 
         // ---- The store as it will be, so a deletion's referrers are judged
         //      against the adopted bodies, not the pre-merge ones ----
+        // The deletions that land although a writable mem still cites
+        // their target, because the target's type lets a cited entity be
+        // buried: the id keeps a stub for the edges that stay.
+        let mut cited_kept: HashSet<EntityId> = HashSet::new();
         let applied: Result<(), EngineError> = (|| {
             let fallback = engine_fallback_type();
             for a in &adopted {
@@ -636,10 +640,24 @@ impl Engine {
                             .filter(|r| !deletions.contains(&EntityId(r.from_id.clone())))
                             .collect();
                         if !blocking.is_empty() {
-                            return Err(EngineError::HasIncomingRefs {
-                                id: id.to_string(),
-                                referrers: blocking,
-                            });
+                            // The type's burial policy decides, as for a
+                            // direct delete. The old id of a rename is no
+                            // burial, so nothing lets its citations stand.
+                            let renamed_away = adopted
+                                .iter()
+                                .any(|a| a.renamed_from.as_deref() == Some(id.as_ref()));
+                            let verdict = match self.store.get(id) {
+                                Some(entity) if !renamed_away => self.cited_burial_verdict(entity),
+                                _ => super::delete::CitedBurialVerdict::Refuse,
+                            };
+                            if !verdict.buries() {
+                                return Err(EngineError::HasIncomingRefs {
+                                    id: id.to_string(),
+                                    referrers: blocking,
+                                    burial_check: verdict.refused_check(),
+                                });
+                            }
+                            cited_kept.insert(id.clone());
                         }
                     }
                 }
@@ -1263,7 +1281,7 @@ impl Engine {
 
         // ---- The store after the commits: deletions, stubs, indexes ----
         for (id, readonly_referrers) in &deleted_ids {
-            if readonly_referrers.is_empty() {
+            if readonly_referrers.is_empty() && !cited_kept.contains(id) {
                 self.store.remove(id);
             } else {
                 self.store.remove_edges_from(id);

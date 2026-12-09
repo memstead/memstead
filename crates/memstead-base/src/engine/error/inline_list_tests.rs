@@ -46,6 +46,7 @@ fn has_incoming_refs_display_inlines_first_three_referrer_ids() {
     let err = EngineError::HasIncomingRefs {
         id: "specs--hub".to_string(),
         referrers,
+        burial_check: None,
     };
     let s = err.to_string();
     // First three ids appear inline; the rest are summarised plus a
@@ -139,6 +140,7 @@ fn prose_render_has_incoming_refs_inlines_every_referrer() {
     let err = EngineError::HasIncomingRefs {
         id: "specs--target".to_string(),
         referrers,
+        burial_check: None,
     };
     let prose = err.prose_render();
     for i in 0..7 {
