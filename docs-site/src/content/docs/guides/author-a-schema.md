@@ -429,8 +429,9 @@ delete of a cited entity would leave its citations dangling.
 
 `memstead health --include vital_signs` reads how much of the front
 cites the buried layer (`citing_buried_entities`: the live entities with
-an edge to a buried one, each with its buried targets). It is a reading,
-never a refusal. The loader validates the declaration at install: a
+an edge to a buried one, each with its buried targets; the reading
+`citing_buried` of section 8f carries the count and may carry steps). It
+is a count, never a refusal. The loader validates the declaration at install: a
 value outside the three, `check` without a kind, or a kind under another
 value refuses and names the allowed values. An engine older than the key
 refuses the package at parse, naming `burial`, as every new key.
@@ -632,7 +633,7 @@ question a reader of the mem pays for, and each names what cures it:
 | `uncited_share` | per declared type and relation set, the share of entities no such edge points at | `share` | the tidy skill |
 | `hub_degree` | per type, how many edges its most loaded entities carry, with the top entities listed | `highest`, `p90` | the remodel skill |
 | `depth` | from the declared entry types, how many hops lie to every entity | `highest`, `p90`, `unreachable` | relating entities |
-| `clusters` | how the mem's clusters are sized | `count`, `largest_share`, `single_entity` | the remodel skill |
+| `clusters` | how the clusters of the mem's own graph are sized | `count`, `largest_share`, `single_entity` | the remodel skill |
 | `components` | whether the graph hangs together | `count`, `largest_share` | relating entities |
 | `citing_buried` | how many live entities cite a buried one | `count` | relating entities |
 
@@ -644,8 +645,13 @@ edges between two of them. An edge to a stub, to a buried entity or into
 another mem is no part of that graph. A degree counts an entity's edges
 in both directions, hops are counted without regard to an edge's
 direction, `p90` is the smallest figure with nine tenths of the values
-at or below it, and a share has four decimal places. The figures are the
-same for the same state of the mem.
+at or below it, and a share has four decimal places. The clusters are a
+partition of that same graph, run with the resolution and the seed the
+schema declares under `community`; an entity without an edge is a
+cluster of one. It is not the partition the overview shows, which is cut
+over every mem of the workspace at once. The figures are the same for
+the same state of the mem, whatever stands beside it and under whichever
+name it is mounted.
 
 Three readings say nothing until the schema says what to read, and read
 `not_declared` without that, never zero: `type_share` and
@@ -692,7 +698,9 @@ level beyond `warn`, fails at load and says so.
   condition `MEM_READING_WARN`. The report names the reading, the
   figure, its value, its steps and the cure. Like a bound, it is not
   acknowledgeable: the way out is the cure, or other numbers in the
-  schema. One at `notice` passes.
+  schema. One at `notice` passes. The strict run reads the readings of
+  a mem whose schema declares a step on one, and its `Evaluated` line
+  then lists `readings` beside the axes it always evaluates.
 - `memstead_schema` carries the declarations (`readings`).
 
 The cures are a closed list. **The tidy skill** links what nothing cites

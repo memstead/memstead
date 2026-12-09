@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T19:30:39Z
-last_modified: 2026-12-09T19:30:39Z
+last_modified: 2026-12-09T19:58:54Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -41,3 +41,9 @@ The bundle bounds a mem's size ([[a-schema-declares-bounds-on-a-mems-front-and-t
 - A health axis of its own: rejected. Vital signs is the axis for model truth without a verdict.
 - A `figure` key with one declaration per figure: rejected for a map of figure to steps on one declaration, so that the entry types of a depth are declared once.
 - Marking entry types on the type, as the last-resort type is marked: rejected. One block in the manifest holds everything a reading reads, and a schema's readings are seen in one place.
+
+## Notes
+
+2026-12-09 amendment, after the first grade of the build. The cluster reading first rested on the workspace's community partition, the one the overview shows. A grade refuted it in two states: a workspace whose graph has no edge fell into one cluster (the partition's own shortcut for a graph without edges), and one branch under two mount names read different cluster figures, because the partition is cut over every mem at once and an edge into another mem moved this mem's clusters. Both contradicted what the decision says of the graph a reading walks. The reading now runs the partition on the mem's own front, with the resolution and the seed the mem's schema declares, and an entity without an edge is a cluster of one. The consequence above that names the workspace partition is replaced by this: the cluster figures of a mem do not depend on what stands beside it, and they are not the overview's clusters.
+
+Settled with the same commit: the strict run lists `readings` among what it evaluated where a schema in scope declares a step on a reading, and only then, so its report is unchanged everywhere else. The two skills named as cures read the readings they cure: remodel takes `type_share`, `hub_degree` and `clusters` at a declared step as candidates beside its signals, tidy takes `uncited_share` as a finding. A cure that named a skill which did not read the reading was a pointer into nothing.

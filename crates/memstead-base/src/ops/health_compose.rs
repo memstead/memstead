@@ -845,13 +845,21 @@ pub fn compose_health(
         let mut reading_mems: Vec<String> =
             engine.mem_names().iter().map(|m| m.to_string()).collect();
         reading_mems.sort();
+        reading_mems.retain(|m| {
+            vf.is_none_or(|f| f == m.as_str()) && crate::ops::shape::declares_steps(engine, m)
+        });
         let readings_at_warn: Vec<serde_json::Value> = reading_mems
             .iter()
-            .filter(|m| vf.is_none_or(|f| f == m.as_str()))
             .flat_map(|m| crate::ops::shape::readings_at_warn(engine, m))
             .collect();
-        let axis =
-            crate::ops::strict::compose_strict_axis(obj, ledger.as_ref(), vf, &readings_at_warn);
+        let axis = crate::ops::strict::compose_strict_axis(
+            obj,
+            ledger.as_ref(),
+            vf,
+            // `None` where no schema in scope declares a step: the
+            // readings were not read, and the axis does not list them.
+            (!reading_mems.is_empty()).then_some(readings_at_warn.as_slice()),
+        );
         obj.insert(
             "strict".into(),
             serde_json::to_value(&axis).unwrap_or_default(),

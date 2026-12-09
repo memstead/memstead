@@ -517,6 +517,26 @@ fn run_louvain(index: &mut LouvainIndex, rng: &mut dyn FnMut() -> f64) {
 // Public API
 // ---------------------------------------------------------------------------
 
+/// The partition of a graph given directly: `nodes` in a fixed order,
+/// and undirected weighted `edges` between their positions, each pair
+/// once. Returns the community of every node, by position. The same
+/// run [`detect_communities`] makes on the whole store, for a caller
+/// that partitions a graph of its own cut (one mem's front). A node
+/// without an edge is a community of its own.
+pub fn partition_graph(
+    nodes: Vec<String>,
+    edges: &[(usize, usize, f64)],
+    resolution: f64,
+    seed: u32,
+) -> Vec<usize> {
+    let order = nodes.clone();
+    let mut index = LouvainIndex::new(nodes, edges, resolution);
+    let mut rng = mulberry32(seed);
+    run_louvain(&mut index, &mut rng);
+    let assigned = index.collect();
+    order.iter().map(|node| assigned[node]).collect()
+}
+
 /// Detect communities using the Louvain algorithm.
 /// Uses a seeded PRNG for deterministic results.
 ///

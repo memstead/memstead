@@ -119,7 +119,9 @@ pub struct Args {
     /// over a mem or a type at `warn`, `BOUND_WARN` for one on a
     /// single entity and `MEM_READING_WARN` for a shape reading of the
     /// `vital_signs` axis at a declared `warn`, named with its figure
-    /// and its cure), and on any `STALE_ACKNOWLEDGEMENT`: an
+    /// and its cure; the run reads the readings where a schema declares
+    /// steps on one, and its `Evaluated` line then lists `readings`),
+    /// and on any `STALE_ACKNOWLEDGEMENT`: an
     /// acknowledgement that still stands while its finding no longer
     /// occurs. An acknowledgement is a check record on the finding's
     /// entity (`memstead check <id> --verdict failed --finding

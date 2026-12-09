@@ -8255,7 +8255,7 @@ fn each_shape_reading_reports_the_figures_its_fixture_was_built_with() {
     for line in [
         "  - type_share: note 0.4545 (5 of 11); task 0.4545 (5 of 11); cure: the remodel skill",
         "    - type_share of type note, share: 0.4545 (notice from 0.4, warn from 0.6), step notice",
-        "  - uncited_share: note 0.8 (4 of 5); task 0.8 (4 of 5); cure: the tidy skill",
+        "  - uncited_share: note by PART_OF 0.8 (4 of 5); task 0.8 (4 of 5); cure: the tidy skill",
         "    - uncited_share of type task, share: 0.8 (warn from 0.8), step warn",
         "  - hub_degree: index highest 2, p90 2; note highest 4, p90 4; task highest 1, p90 1; cure: the remodel skill",
         "    - hub_degree of type note, highest: 4 (notice from 4), step notice",
@@ -8322,4 +8322,177 @@ fn a_reading_that_needs_a_declaration_reads_not_declared_without_one() {
             "{kind}: {text}"
         );
     }
+}
+
+/// The readings of one mem are read on that mem's own front, whatever
+/// stands beside it and under whichever name it is mounted. Three
+/// states a grade of the first build found the cluster reading wrong
+/// in, each held here for every reading:
+///
+/// - a workspace whose graph has no edge at all: every entity is a
+///   cluster of one and a connected part of one;
+/// - the same branch mounted under a second name: both names read the
+///   same figures;
+/// - edges into another mem and back: the figures of the mem do not
+///   move, since such an edge is no part of its graph.
+#[test]
+fn the_readings_of_a_mem_do_not_depend_on_what_stands_beside_it() {
+    let tmp = TempDir::new().unwrap();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    let readings_of = |ws: &Path, mem: &str| -> Value {
+        let text = cli_lands(
+            &cli,
+            ws,
+            &["health", "--mem", mem, "--include", "vital_signs", "--json"],
+        );
+        let health: Value = serde_json::Deserializer::from_str(&text[text.find('{').unwrap()..])
+            .into_iter::<Value>()
+            .next()
+            .unwrap()
+            .unwrap();
+        health["vital_signs"][mem]["readings"].clone()
+    };
+
+    // --- No edge anywhere in the workspace ---
+    let flat = tmp.path().join("flat");
+    std::fs::create_dir_all(&flat).unwrap();
+    cli_lands(&cli, &flat, &["mem-repo", "init", "."]);
+    cli_lands(
+        &cli,
+        &flat,
+        &["workspace", "allow-create", "--schema", "*", "*"],
+    );
+    shape_package(&cli, &flat, "");
+    cli_lands(
+        &cli,
+        &flat,
+        &["mem", "init", "shape", "--schema", "widgets@0.1.0"],
+    );
+    for title in ["One", "Two", "Three"] {
+        cli_lands(
+            &cli,
+            &flat,
+            &[
+                "create",
+                "--mem",
+                "shape",
+                "--type",
+                "note",
+                "--title",
+                title,
+                "--section",
+                "summary=One line.",
+                "--note",
+                "fixture",
+            ],
+        );
+    }
+    let readings = readings_of(&flat, "shape");
+    assert_eq!(
+        (
+            &readings["clusters"]["count"],
+            &readings["clusters"]["largest"],
+            &readings["clusters"]["single_entity"],
+            &readings["clusters"]["largest_share"],
+        ),
+        (&json!(3), &json!(1), &json!(3), &json!(0.3333)),
+        "three entities without an edge are three clusters of one: {readings}"
+    );
+    assert_eq!(readings["components"]["count"], json!(3));
+
+    // --- The fixture, a second name for its branch, and another mem ---
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    shape_mem(&cli, &ws, SHAPE_READINGS);
+    let alone = readings_of(&ws, "shape");
+
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "twin",
+            "--branch",
+            "shape",
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    let under = |mem: &str| -> Value {
+        // The ids a mount renders carry its own name; the figures are
+        // compared with the name put back.
+        let text = readings_of(&ws, mem).to_string();
+        serde_json::from_str(&text.replace(&format!("{mem}--"), "shape--")).unwrap()
+    };
+    assert_eq!(
+        under("shape"),
+        alone,
+        "the first name, with a second mounted"
+    );
+    assert_eq!(
+        under("twin"),
+        alone,
+        "the second name reads the same figures"
+    );
+
+    cli_lands(
+        &cli,
+        &ws,
+        &["mem", "init", "other", "--schema", "widgets@0.1.0"],
+    );
+    cli_lands(
+        &cli,
+        &ws,
+        &["workspace", "grant-cross-link", "shape", "other"],
+    );
+    cli_lands(
+        &cli,
+        &ws,
+        &["workspace", "grant-cross-link", "other", "shape"],
+    );
+    cli_lands(
+        &cli,
+        &ws,
+        &[
+            "create",
+            "--mem",
+            "other",
+            "--type",
+            "note",
+            "--title",
+            "Far",
+            "--section",
+            "summary=One line.",
+            "--note",
+            "fixture",
+        ],
+    );
+    // T3 and T4 stand alone in the mem. Through the other mem they
+    // would hang together, and with the first triangle too.
+    for (from, to) in [
+        ("shape--t3", "other--far"),
+        ("other--far", "shape--t4"),
+        ("other--far", "shape--n1"),
+    ] {
+        cli_lands(
+            &cli,
+            &ws,
+            &["relate", from, "RELATES_TO", to, "--note", "fixture"],
+        );
+    }
+    assert_eq!(
+        under("shape"),
+        alone,
+        "edges into another mem and back move no figure of the mem"
+    );
+    assert_eq!(under("twin"), alone);
+    // The other mem holds one entity and no edge of its own.
+    let other = readings_of(&ws, "other");
+    assert_eq!(other["clusters"]["count"], json!(1));
+    assert_eq!(other["hub_degree"]["items"][0]["highest"], json!(0));
 }

@@ -141,9 +141,27 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
     // edge once as the store holds it, an entity's edge to itself left
     // out. `incoming_rels[i]` keeps the relationship names for the
     // uncited reading.
+    let schema = engine.schema_for(mem);
+    let weight_of = |rel_type: &str| -> f64 {
+        schema
+            .as_ref()
+            .and_then(|s| {
+                s.manifest
+                    .relationships
+                    .definitions
+                    .iter()
+                    .find(|d| d.name == rel_type)
+            })
+            .map(|d| d.default_weight as f64)
+            .unwrap_or(1.0)
+    };
     let mut neighbours: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); total];
     let mut degree: Vec<usize> = vec![0; total];
     let mut incoming_rels: Vec<Vec<&str>> = vec![Vec::new(); total];
+    // The same edges as one weight per pair of entities, for the
+    // partition: the weights of the relationships between the two,
+    // summed, as the workspace's own partition weighs them.
+    let mut pair_weight: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for (i, id) in ids.iter().enumerate() {
         for edge in store.outgoing(id) {
             let Some(&j) = index.get(&edge.target) else {
@@ -157,10 +175,10 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
             neighbours[i].insert(j);
             neighbours[j].insert(i);
             incoming_rels[j].push(edge.rel_type.as_str());
+            *pair_weight.entry((i.min(j), i.max(j))).or_insert(0.0) += weight_of(&edge.rel_type);
         }
     }
 
-    let schema = engine.schema_for(mem);
     let declared: Vec<ReadingDef> = schema
         .as_ref()
         .map(|s| s.manifest.readings.clone())
@@ -371,18 +389,39 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
         },
     );
 
-    // --- clusters: the community partition, as far as it holds the mem ---
+    // --- clusters: the partition of the mem's own front ---
     {
-        let communities = engine.communities();
-        let mut sizes: BTreeMap<String, usize> = BTreeMap::new();
-        for id in &ids {
-            // An entity the partition does not place is a cluster of one.
-            let cluster = communities
-                .entity_cluster_map
-                .get(&id.0)
-                .cloned()
-                .unwrap_or_else(|| format!("unplaced:{id}"));
-            *sizes.entry(cluster).or_default() += 1;
+        // The partition is run on the graph the other readings walk,
+        // with the resolution and the seed the mem's schema declares.
+        // The workspace's partition (what the overview shows) is no
+        // basis for a reading of one mem: it is cut over every mem at
+        // once, so an edge into another mem, or a second mount of the
+        // same branch, would move this mem's figures.
+        let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+        if pair_weight.is_empty() {
+            // No edge at all: every entity is a cluster of one.
+            for i in 0..total {
+                sizes.insert(i, 1);
+            }
+        } else {
+            let (resolution, seed) = schema
+                .as_ref()
+                .map(|s| (s.manifest.community.resolution, s.manifest.community.seed))
+                .unwrap_or_else(|| {
+                    let default = memstead_schema::Schema::builtin_default();
+                    (
+                        default.manifest.community.resolution,
+                        default.manifest.community.seed,
+                    )
+                });
+            let edges: Vec<(usize, usize, f64)> =
+                pair_weight.iter().map(|((a, b), w)| (*a, *b, *w)).collect();
+            let nodes: Vec<String> = ids.iter().map(|id| id.0.clone()).collect();
+            for community in
+                crate::graph::community::partition_graph(nodes, &edges, resolution, seed)
+            {
+                *sizes.entry(community).or_default() += 1;
+            }
         }
         let count = sizes.len();
         let largest = sizes.values().copied().max().unwrap_or(0);
@@ -496,16 +535,21 @@ pub fn shape_readings(engine: &Engine, mem: &str, cap: usize) -> Value {
     Value::Object(out)
 }
 
+/// Whether `mem`'s schema declares steps on a shape reading: where the
+/// strict run reads the mem's readings.
+pub fn declares_steps(engine: &Engine, mem: &str) -> bool {
+    engine
+        .schema_for(mem)
+        .is_some_and(|s| s.manifest.readings.iter().any(|d| !d.thresholds.is_empty()))
+}
+
 /// The figures of `mem`'s readings that stand at `warn`: one row each
 /// with the reading, what it is about, the figure, its value, the
 /// declared steps and the cure. What the strict run fails on. Computed
-/// for a mem whose schema declares steps on a reading, and empty
-/// without a call for any other.
+/// for a mem whose schema declares steps on a reading
+/// ([`declares_steps`]), and empty without a call for any other.
 pub fn readings_at_warn(engine: &Engine, mem: &str) -> Vec<Value> {
-    let declares_steps = engine
-        .schema_for(mem)
-        .is_some_and(|s| s.manifest.readings.iter().any(|d| !d.thresholds.is_empty()));
-    if !declares_steps {
+    if !declares_steps(engine, mem) {
         return Vec::new();
     }
     let readings = shape_readings(engine, mem, 0);
@@ -625,8 +669,20 @@ pub fn reading_lines(readings: &Value) -> Vec<String> {
                     .into_iter()
                     .flatten()
                     .map(|row| {
+                        // Two declarations on one type differ by their
+                        // relation set, so the line names it.
+                        let by = match row["relationships"].as_array() {
+                            Some(rels) if !rels.is_empty() => format!(
+                                " by {}",
+                                rels.iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join("/")
+                            ),
+                            _ => String::new(),
+                        };
                         format!(
-                            "{} {} ({} of {})",
+                            "{}{by} {} ({} of {})",
                             row["type"].as_str().unwrap_or("?"),
                             row["share"],
                             n(row, "uncited"),
@@ -635,6 +691,10 @@ pub fn reading_lines(readings: &Value) -> Vec<String> {
                     })
                     .collect::<Vec<_>>()
                     .join("; "),
+                // A mem without entities has no type to read a degree on.
+                "hub_degree" if r["items"].as_array().is_none_or(Vec::is_empty) => {
+                    "no entities".to_string()
+                }
                 "hub_degree" => r["items"]
                     .as_array()
                     .into_iter()

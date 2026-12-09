@@ -209,6 +209,14 @@ fn a_reading_at_warn_fails_the_strict_run_and_is_named_with_its_figure_and_its_c
         report.contains("- [MEM_READING_WARN] configuration — mem `kept`"),
         "{report}"
     );
+    // The run says that it read the readings.
+    assert!(
+        report.contains(
+            "Evaluated: integrity, anchors, stale, missing_required_outgoing, constraints, \
+             signals, bounds, readings."
+        ),
+        "{report}"
+    );
     for line in [
         "  - type_share of type note, share: 0.5 (warn from 0.1), step warn; cure: the remodel skill",
         "  - uncited_share of type note, share: 0.5 (warn from 0.1), step warn; cure: the tidy skill",
@@ -305,6 +313,47 @@ fn a_reading_at_notice_passes_the_strict_run_and_is_still_listed() {
     assert!(
         text.contains("    - depth from index, unreachable: 2 (notice from 1), step notice"),
         "{text}"
+    );
+    // A mem on a schema that declares no step is not read by the strict
+    // run, and the run does not say that it was.
+    ok(
+        &ws,
+        &[
+            "workspace",
+            "allow-create",
+            "calm",
+            "--schema",
+            "default@1.3.0",
+        ],
+    );
+    ok(&ws, &["mem", "init", "calm", "--schema", "default@1.3.0"]);
+    ok(
+        &ws,
+        &[
+            "create",
+            "--mem",
+            "calm",
+            "--type",
+            "memo",
+            "--title",
+            "Still",
+            "--section",
+            "claim=One line.",
+            "--section",
+            "context=- a bullet",
+            "--note",
+            "fixture",
+        ],
+    );
+    let scoped = ok(&ws, &["health", "--strict", "--mem", "calm"]);
+    assert!(
+        scoped.contains("signals, bounds. Violations: 0"),
+        "{scoped}"
+    );
+    let whole = ok(&ws, &["health", "--strict"]);
+    assert!(
+        whole.contains("signals, bounds, readings. Violations: 0"),
+        "{whole}"
     );
 }
 

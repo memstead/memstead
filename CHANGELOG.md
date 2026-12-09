@@ -23,13 +23,18 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     highest and ninetieth percentile, and the count that cannot be
     reached (relating entities).
   - `clusters`: the cluster count, the largest cluster's share and the
-    count of single-entity clusters (the remodel skill).
+    count of single-entity clusters (the remodel skill). The partition
+    is run on the mem's own graph with the resolution and seed its
+    schema declares, so it is not the workspace-wide one the overview
+    shows; an entity without an edge is a cluster of one.
   - `components`: the count of connected parts and the largest one's
     share (relating entities).
   - `citing_buried`: the count of live entities that cite a buried one
     (relating entities).
   The readings walk the live entities of the one mem and the edges
-  between two of them, and report the same figures for the same state.
+  between two of them, and report the same figures for the same state,
+  whatever stands beside the mem and under whichever name it is
+  mounted.
   `type_share`, `uncited_share` and `depth` read `not_declared` on a
   schema that declares none, never zero. They are computed when the
   axis is asked for, with every list capped as the axis caps its lists.
@@ -40,13 +45,19 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     declarations. A figure at `notice` or `warn` is listed beneath its
     reading; one at `warn` fails `health --strict` with the new
     condition `MEM_READING_WARN`, named with its figure, its value and
-    its cure, and not acknowledgeable.
+    its cure, and not acknowledgeable. The strict run reads the
+    readings of a mem whose schema declares a step, and its `Evaluated`
+    line (`strict.evaluated`) then lists `readings`.
   - No reading refuses a write. A `limit` on a reading, or a level
     beyond `warn`, fails at load (`SCHEMA_VALIDATION_FAILED`), as does
     every other declaration the engine cannot read.
   - The health coverage note on `vital_signs` says so: the counts stay
     descriptive, and a declared step on a reading is held by the strict
     run.
+  - The plugin's skills read the readings they are named as the cure
+    of: `/remodel` takes `type_share`, `hub_degree` and `clusters` at a
+    declared `notice` or `warn` as candidates beside its signals, and
+    `/tidy` takes `uncited_share` as a finding.
 - **A delete names the successors of what it buries.** `memstead
   delete --successor <id>` (repeatable) and `successors` on
   `memstead_delete` take the entities that carry the deleted one's

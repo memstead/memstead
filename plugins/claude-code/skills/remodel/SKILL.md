@@ -43,8 +43,9 @@ around.
 
 2. SIGNAL SCAN (cheap, read-only, per mem). Read the engine's axis,
    never derive the signals yourself: `memstead health --include
-   vital_signs --json --workspace "$WS"` reports per mem the five
-   counted signals with capped lists and a `more` remainder —
+   vital_signs --json --workspace "$WS"` reports per mem its counted
+   signals with capped lists and a `more` remainder; this step reads
+   five of them —
    `type_share_by_community` (entities on the schema's declared
    last-resort type per community; `not_declared` when the schema
    declares none, then this signal is silent), `unclaimed_source_files`
@@ -58,7 +59,17 @@ around.
    flat model; an unclaimed file above 8 kB is a large unowned file;
    three or more zero-outgoing entities in one community is a subject
    the cut missed; any contested unowned file or empty declared
-   section counts. Repeat-repair hotspots come from `health --include
+   section counts. Beside the signals the axis carries the mem's shape
+   `readings`. Three of them name this skill as their cure
+   (`"cure": "remodel"`): `type_share` (how much of the mem sits on one
+   type), `hub_degree` (how many edges its most loaded entities carry)
+   and `clusters` (how its clusters are sized). Their thresholds live
+   in the SCHEMA, not here: where the schema declares steps, a figure
+   listed under a reading's `standing` at `notice` or `warn` is a
+   candidate like any signal above, with the entities the reading
+   names (`hub_degree` lists its top entities); a reading without
+   declared steps is context for the ranking and crosses nothing.
+   Repeat-repair hotspots come from `health --include
    checks` (the same call may carry both includes). Rank candidates
    by BOTH uncovered mass AND model shape — a fully anchored cluster
    can still be badly cut. Report the ranking with evidence one line

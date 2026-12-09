@@ -49,6 +49,11 @@ pub const STRICT_INCLUDES: &[&str] = &[
     "bounds",
 ];
 
+/// What the strict axis lists as evaluated beside its includes where
+/// the shape readings of the `vital_signs` axis were read
+/// ([`crate::ops::shape::readings_at_warn`]).
+pub const READINGS_EVALUATED: &str = "readings";
+
 /// The code of a standing acknowledgement whose finding stopped occurring.
 pub const STALE_ACKNOWLEDGEMENT_CODE: &str = "STALE_ACKNOWLEDGEMENT";
 
@@ -185,7 +190,9 @@ pub struct StaleAcknowledgement {
 /// The strict axis, as `health --strict` serves it under `strict`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StrictAxis {
-    /// The includes strict evaluated ([`STRICT_INCLUDES`]).
+    /// The includes strict evaluated ([`STRICT_INCLUDES`]), and
+    /// [`READINGS_EVALUATED`] where a schema in scope declares steps on
+    /// a shape reading, so that the readings were read as well.
     pub evaluated: Vec<&'static str>,
     /// The condition vocabulary an acknowledgement may name.
     pub conditions: Vec<&'static str>,
@@ -287,7 +294,7 @@ pub fn compose_strict_axis(
     report: &serde_json::Map<String, serde_json::Value>,
     ledger: Option<&CheckLedger>,
     mem_filter: Option<&str>,
-    readings_at_warn: &[serde_json::Value],
+    readings_at_warn: Option<&[serde_json::Value]>,
 ) -> StrictAxis {
     let mut findings: Vec<StrictFinding> = Vec::new();
     let mut configuration: Vec<ConfigurationDefect> = Vec::new();
@@ -298,7 +305,7 @@ pub fn compose_strict_axis(
     // names, or other numbers in the schema.
     {
         let mut rows: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-        for row in readings_at_warn {
+        for row in readings_at_warn.into_iter().flatten() {
             let mem = row
                 .get("mem")
                 .and_then(|m| m.as_str())
@@ -572,8 +579,14 @@ pub fn compose_strict_axis(
     let violations = violations_by_code.values().sum();
     let acknowledged = findings.iter().filter(|f| f.acknowledged).count();
 
+    // The shape readings are no include of their own: strict reads
+    // them where a schema declares steps on one, and says so then.
+    let mut evaluated = STRICT_INCLUDES.to_vec();
+    if readings_at_warn.is_some() {
+        evaluated.push(READINGS_EVALUATED);
+    }
     StrictAxis {
-        evaluated: STRICT_INCLUDES.to_vec(),
+        evaluated,
         conditions: HEALTH_CONDITIONS.to_vec(),
         findings,
         configuration,
@@ -680,7 +693,7 @@ mod tests {
             {"id": "m--linker", "axis": "consistency", "code": "DANGLING_LINK_TARGET_MISSING", "detail": {"target_id": "m--nowhere"}},
             {"id": "m--linker", "axis": "conformance", "code": "UNKNOWN_SECTION", "detail": {}},
         ]));
-        let axis = compose_strict_axis(&report, Some(&ledger), None, &[]);
+        let axis = compose_strict_axis(&report, Some(&ledger), None, None);
 
         assert_eq!(axis.evaluated, STRICT_INCLUDES.to_vec());
         assert_eq!(axis.findings.len(), 3, "{:?}", axis.findings);
@@ -724,7 +737,7 @@ mod tests {
         assert!(axis.summary().contains("STALE_ACKNOWLEDGEMENT: 1"));
 
         // A mem filter drops stale acknowledgements of other mems.
-        let scoped = compose_strict_axis(&report, Some(&ledger), Some("other"), &[]);
+        let scoped = compose_strict_axis(&report, Some(&ledger), Some("other"), None);
         assert!(scoped.stale_acknowledgements.is_empty());
     }
 
@@ -752,7 +765,7 @@ mod tests {
             {"id": "m--loud", "axis": "signals", "code": "SIGNAL_WARN", "detail": {}},
             {"id": "m--quiet", "axis": "signals", "code": "SIGNAL_WARN", "detail": {}},
         ]));
-        let axis = compose_strict_axis(&report, Some(&ledger), None, &[]);
+        let axis = compose_strict_axis(&report, Some(&ledger), None, None);
         let by: BTreeMap<&str, bool> = axis
             .findings
             .iter()
@@ -776,7 +789,7 @@ mod tests {
             ],
         });
         let report = report.as_object().unwrap();
-        let axis = compose_strict_axis(report, None, None, &[]);
+        let axis = compose_strict_axis(report, None, None, None);
         assert_eq!(axis.configuration.len(), 1, "{:?}", axis.configuration);
         assert_eq!(axis.configuration[0].code, "MEM_QUARANTINED");
         assert_eq!(axis.configuration[0].mem.as_deref(), Some("held"));
@@ -786,7 +799,7 @@ mod tests {
         );
         assert_eq!(axis.violations, 1);
 
-        let scoped = compose_strict_axis(report, None, Some("live"), &[]);
+        let scoped = compose_strict_axis(report, None, Some("live"), None);
         assert!(
             scoped.configuration.is_empty(),
             "{:?}",
@@ -798,7 +811,7 @@ mod tests {
     #[test]
     fn clean_axis_is_empty() {
         let report = serde_json::json!({"findings": [], "warnings": []});
-        let axis = compose_strict_axis(report.as_object().unwrap(), None, None, &[]);
+        let axis = compose_strict_axis(report.as_object().unwrap(), None, None, None);
         assert_eq!(axis.violations, 0);
         assert!(axis.findings.is_empty());
         assert!(axis.summary().is_empty());
