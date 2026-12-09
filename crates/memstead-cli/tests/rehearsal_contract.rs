@@ -864,3 +864,55 @@ fn rehearsal_against_quarantined_mem_refuses_identically_to_real() {
     assert_eq!(rehearsed, real, "identical quarantine refusal");
     assert_eq!(rehearsed["code"], "MEM_QUARANTINED", "{rehearsed}");
 }
+
+/// A rehearsed create on a folder mem says that it is a rehearsal, as
+/// one on a mem-repo does, and writes nothing. It used to print the
+/// heading of a landed create.
+#[test]
+fn a_create_rehearsal_on_a_folder_mem_is_headed_as_a_rehearsal() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("notes");
+    fs::create_dir(&ws).unwrap();
+    memstead()
+        .current_dir(&ws)
+        .args(["quickstart", "--quiet"])
+        .assert()
+        .success();
+    let create = |dry_run: bool| -> String {
+        let mut args = vec![
+            "create",
+            "--mem",
+            "notes",
+            "--type",
+            "memo",
+            "--title",
+            "Try",
+            "--section",
+            "claim=One line.",
+            "--section",
+            "context=- a bullet",
+            "--note",
+            "seed",
+            "--quiet",
+        ];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let out = memstead().current_dir(&ws).args(&args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let rehearsed = create(true);
+    assert!(
+        rehearsed.starts_with("# Dry run — would create `notes--try`"),
+        "{rehearsed}"
+    );
+    assert!(!ws.join("try.md").exists(), "nothing was written");
+    let landed = create(false);
+    assert!(landed.starts_with("# Created `notes--try`"), "{landed}");
+    assert!(ws.join("try.md").exists());
+}

@@ -335,6 +335,10 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **A rehearsed create on a folder mem says that it is a rehearsal.**
+  `memstead create --dry-run` on a folder mem printed the heading of a
+  landed create (`# Created ...`) although nothing was written; it now
+  prints `# Dry run — would create ...`, as on a mem-repo.
 - **A mem's check rows belong to its branch, under every name.** A
   git-branch mem keeps its check rows on a ref beside its branch, and
   that ref was named after the name a workspace mounts the mem under.

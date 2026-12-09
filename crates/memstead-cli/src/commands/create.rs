@@ -457,9 +457,15 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
                     let guidance_block = super::render_type_guidance_block(&outcome.type_guidance);
                     format!("{warnings_block}{guidance_block}")
                 };
+                // A rehearsal lands nothing, on this storage as on the
+                // other: the heading says so, as the mem-repo path's does.
+                let heading = if dry_run {
+                    format!("Dry run — would create `{}`", outcome.id)
+                } else {
+                    format!("Created `{}`", outcome.id)
+                };
                 print_markdown(&format!(
-                    "# Created `{}`\n\n- Title: {}\n- Mem: {}\n- File: {}\n- Hash: `{}`{}",
-                    outcome.id,
+                    "# {heading}\n\n- Title: {}\n- Mem: {}\n- File: {}\n- Hash: `{}`{}",
                     payload.title,
                     outcome.id.mem(),
                     outcome.file_path,
