@@ -394,7 +394,12 @@ burial:
   `unconfirmable` (a write of it carries no identity), or `role_author`
   / `role_unspecified` (the record was not made in a checking role).
   Recording the check is then a second way out beside cutting the
-  citations.
+  citations. Name a kind of your own (`x-burial`, say) when the check
+  is to mean "looked at for burial": `verification` is the kind an
+  ordinary review records, and a proposal merge records one under the
+  merger's identity for every entity it lands, so under `verification`
+  such an entity carries a confirming record from the merge itself.
+  The burial reads the rows the mem's store holds.
 
 An uncited entity is buried freely under every value. "Cited" means what
 the delete guard has always counted: a referrer in a writable mem, the

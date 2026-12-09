@@ -806,6 +806,47 @@ fn the_check_rows_follow_a_mem_through_its_renames() {
     );
 }
 
+/// A burial reads the rows the mem's store holds and no others. The
+/// rows of a folder mem live in the workspace's own ledger file, keyed
+/// by the folder mem's name; a git-branch mem that comes to answer to
+/// that name must not read them as its own.
+#[test]
+fn a_burial_reads_no_rows_of_a_folder_mem_whose_name_the_mem_took() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    ok(
+        &ws,
+        &[
+            "mem",
+            "init",
+            "fold",
+            "--schema",
+            "widgets@0.1.0",
+            "--storage",
+            "folder",
+        ],
+    );
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    note(&ws, "fold", "Alpha", "No links.", "writer-z");
+    check(&ws, "fold--alpha", "ok", "checker-c");
+    ok(&ws, &["workspace", "allow-delete", "*"]);
+    ok(&ws, &["mem", "unregister", "fold", "--operator-mode"]);
+    ok(&ws, &["mem", "rename", "kept", "fold", "--identity", "op"]);
+    // Whatever the folder mem's entity looked like: its rows are in the
+    // workspace's file under the name, and the burial does not read it.
+    let preview = json(&ws, &["delete", "fold--alpha", "--dry-run"]);
+    assert_eq!(
+        preview["cited_burial"]["standing"], "never_checked",
+        "{preview}"
+    );
+    let stderr = refused(&ws, &["delete", "fold--alpha"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`never_checked`"), "{stderr}");
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [

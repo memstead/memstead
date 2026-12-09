@@ -103,7 +103,7 @@ impl Engine {
     /// that is not mounted (its rows outlive the mount), none for a folder,
     /// archive or in-memory mount, or where the engine has no git-branch
     /// operations.
-    fn checks_store_gitdir(&self, mem: &str) -> Option<PathBuf> {
+    pub(crate) fn checks_store_gitdir(&self, mem: &str) -> Option<PathBuf> {
         let gitdir = match self.mounts.iter().find(|m| m.mount.mem == mem) {
             Some(m) => match &m.mount.storage {
                 MountStorage::GitBranch { gitdir, .. } => Some(gitdir.clone()),

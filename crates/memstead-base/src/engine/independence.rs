@@ -45,7 +45,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Serialize;
 
 use super::Engine;
-use crate::check::{CheckRecord, CheckState};
+use crate::check::{CheckLedger, CheckRecord, CheckState};
 
 /// The independence half of a check's standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -576,7 +576,8 @@ impl Engine {
     }
 
     /// The standing a burial reads for `entity` under check kind `kind`
-    /// (`burial.cited: check`). It differs from the self-check
+    /// (`burial.cited: check`), from the rows the mem's store holds. It
+    /// differs from the self-check
     /// transition gate's reading in three ways, each because a burial
     /// asks "may this entry leave the front on this check", which is
     /// about the entry as it stands:
@@ -598,12 +599,39 @@ impl Engine {
         entity: &crate::entity::Entity,
         kind: &str,
     ) -> CheckStanding {
-        let standing = self.check_standing_provider()(entity, kind);
-        if standing.state != CheckState::CheckedOk || self.is_archive_mount(&entity.mem) {
-            return standing;
-        }
-        let Some(check) = self.latest_check_record(&entity.mem, &entity.id.0, kind) else {
-            return standing;
+        // A burial exists only on a mem whose storage keeps history, and
+        // such a mem's check rows live in its store. The rows a
+        // workspace keeps in its own ledger file are keyed by a mem
+        // name and nothing else (a folder mem's rows, mostly), so a
+        // git-branch mem that comes to answer to such a name would read
+        // another mem's rows there. The burial reads the store alone.
+        let never_checked = CheckStanding {
+            state: CheckState::NeverChecked,
+            independence: None,
+            role: crate::vcs::Role::Unspecified,
+        };
+        let Some(gitdir) = self.checks_store_gitdir(&entity.mem) else {
+            return never_checked;
+        };
+        let rows = self.store_check_rows(&gitdir, &entity.mem);
+        let latest = CheckLedger::composed(None, rows.as_ref().clone())
+            .latest_for_wire_kind(&entity.id.0, kind);
+        let current_pin = self.schema_pin(&entity.mem).map(|s| s.as_display());
+        let state = crate::check::derive_state_pinned(
+            latest.as_ref(),
+            &entity.content_hash,
+            current_pin.as_deref(),
+        );
+        let Some(check) = latest.filter(|_| state == CheckState::CheckedOk) else {
+            return CheckStanding {
+                state,
+                ..never_checked
+            };
+        };
+        let standing = CheckStanding {
+            state,
+            independence: None,
+            role: crate::vcs::Role::from_wire(&check.role).unwrap_or_default(),
         };
         if check.carried_from.is_some() {
             return CheckStanding {
