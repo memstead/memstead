@@ -781,6 +781,13 @@ fn a_write_that_does_not_grow_passes_above_the_limit_and_no_read_refuses() {
         vec!["type", "note", "--mem", "kept"],
         vec!["relations", "kept--a"],
         vec!["context", "kept--a"],
+        vec![
+            "changes",
+            "--mem",
+            "kept",
+            "--since",
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        ],
     ] {
         ok(&ws, &args);
     }

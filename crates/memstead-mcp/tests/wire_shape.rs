@@ -5109,6 +5109,69 @@ fn a_write_past_a_declared_limit_is_refused_over_the_wire() {
         &server.call_tool("memstead_create", create_args("F")),
         "entity_count",
     );
+
+    // A switch to lower limits leaves the mem above them. No reader
+    // refuses or degrades on that, and the surfaces say `over`.
+    let lowered = std::fs::read_to_string(&note)
+        .unwrap()
+        .replace("at_least: 3", "at_least: 1")
+        .replace("limit: 3", "limit: 1");
+    std::fs::write(&note, lowered).unwrap();
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "set-schema", "kept", "widgets@0.2.0"]);
+    let head = server.call_tool(
+        "memstead_changes_since",
+        json!({ "mem": "kept", "since": "4b825dc642cb6eb9a060e54bf8d69288fbee4904" }),
+    );
+    let _ = assert_success_envelope(&head);
+    let head = head["structuredContent"]["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (tool, args) in [
+        (
+            "memstead_entity",
+            json!({ "id": "kept--a", "include_provenance": true, "include_relations": true }),
+        ),
+        (
+            "memstead_search",
+            json!({ "query": { "any": ["line"] }, "include_buried": true }),
+        ),
+        ("memstead_overview", json!({})),
+        ("memstead_health", json!({ "include": ["bounds"] })),
+        ("memstead_schema", json!({ "name": "widgets@0.2.0" })),
+        (
+            "memstead_changes_since",
+            json!({ "mem": "kept", "since": head }),
+        ),
+        (
+            "memstead_diff",
+            json!({ "mem": "kept", "ref_a": head, "ref_b": head }),
+        ),
+    ] {
+        let reply = server.call_tool(tool, args);
+        let _ = assert_success_envelope(&reply);
+        if tool == "memstead_overview" {
+            assert!(
+                reply["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("(warn from 1, limit 1), step over"),
+                "{reply}"
+            );
+        }
+        if tool == "memstead_health" {
+            assert!(
+                reply["structuredContent"]["bounds"]["counts"]["over"]
+                    .as_u64()
+                    .is_some_and(|n| n >= 1),
+                "{reply}"
+            );
+        }
+    }
 }
 
 /// The generator of the run at real size: one batch-create payload of
