@@ -578,10 +578,15 @@ impl Engine {
     /// The standing a burial reads for `entity` under check kind `kind`
     /// (`burial.cited: check`), from the rows the mem's store holds. It
     /// differs from the self-check
-    /// transition gate's reading in three ways, each because a burial
+    /// transition gate's reading in four ways, each because a burial
     /// asks "may this entry leave the front on this check", which is
     /// about the entry as it stands:
     ///
+    /// - A row is read only when the write it names
+    ///   ([`CheckRecord::checked_write`]) is a write of this entity in
+    ///   this mem's history. A row is filed under a mem's name, a name
+    ///   can pass to another mem, and a row that names a write of
+    ///   another history (or none) is no check of this entry.
     /// - The checker is compared with the entity's own writers and with
     ///   no one else. The gate compares the checker of an entity that
     ///   verifies a plan with the plan's executors, which answers "was
@@ -613,9 +618,68 @@ impl Engine {
         let Some(gitdir) = self.checks_store_gitdir(&entity.mem) else {
             return never_checked;
         };
-        let rows = self.store_check_rows(&gitdir, &entity.mem);
-        let latest = CheckLedger::composed(None, rows.as_ref().clone())
-            .latest_for_wire_kind(&entity.id.0, kind);
+        let touches = self.mem_touches(&entity.mem);
+        let story = touches.story(&entity.id.0);
+        // The notes name the entities a write was about. The storage
+        // knows which writes changed the file: a mem rename or a fork
+        // rewrites the links in an entity's body and names no entity,
+        // and so may any write a later engine adds. Every write that
+        // changed the bytes at the entity's path (or at a path it had
+        // before a rename) counts, under the identity that write was
+        // made under; one the record cannot attribute counts as a write
+        // without an identity.
+        let mut paths = vec![std::path::PathBuf::from(format!("{}.md", entity.id.path()))];
+        for earlier in touches.earlier_ids(&entity.id.0) {
+            paths.push(std::path::PathBuf::from(format!(
+                "{}.md",
+                crate::entity::EntityId(earlier).path()
+            )));
+        }
+        let from_storage = self
+            .mounts
+            .iter()
+            .find(|m| m.mount.mem == entity.mem)
+            .map(|m| m.backend.path_history(&paths));
+        let history_unreadable = matches!(from_storage, Some(Err(_)));
+        let unnamed: Vec<Touch> = match from_storage {
+            Some(Ok(Some(writes))) => writes
+                .into_iter()
+                .filter(|write| !story.iter().any(|t| t.reference == *write))
+                .map(|write| Touch {
+                    ts: 0,
+                    identity: touches.write_identity.get(&write).cloned().flatten(),
+                    reference: write,
+                    seq: 0,
+                })
+                .collect(),
+            // No history to read, or none readable: the notes are the
+            // record there is.
+            Some(Ok(None)) | Some(Err(_)) | None => Vec::new(),
+        };
+        let writes: Vec<&Touch> = story.iter().chain(unnamed.iter()).collect();
+        // A check is a statement about one write: the row names the
+        // write whose result the checker saw. It is a check of this
+        // entity when that write is one of the entity's own in this
+        // mem's history, and of nothing here otherwise. The name a row
+        // is filed under decides nothing: a name can pass from one mem
+        // to another (a rename, a fork, a mount under another name, a
+        // mem made anew under a name that was given up), and rows can
+        // reach a store by name (a workspace's ledger file moved in, a
+        // fetch from a remote whose branch of this name is another
+        // mem). A row that names no write (one an engine older than the
+        // field recorded, or one on an entity no write names) cannot be
+        // placed and is no check a burial reads.
+        let rows: Vec<CheckRecord> = self
+            .store_check_rows(&gitdir, &entity.mem)
+            .iter()
+            .filter(|row| {
+                row.checked_write
+                    .as_deref()
+                    .is_some_and(|seen| writes.iter().any(|t| t.reference == seen))
+            })
+            .cloned()
+            .collect();
+        let latest = CheckLedger::composed(None, rows).latest_for_wire_kind(&entity.id.0, kind);
         let current_pin = self.schema_pin(&entity.mem).map(|s| s.as_display());
         let state = crate::check::derive_state_pinned(
             latest.as_ref(),
@@ -646,50 +710,13 @@ impl Engine {
                 ..standing
             };
         };
-        let touches = self.mem_touches(&entity.mem);
-        let story = touches.story(&entity.id.0);
-        // The notes name the entities a write was about. The storage
-        // knows which writes changed the file: a mem rename or a fork
-        // rewrites the links in an entity's body and names no entity,
-        // and so may any write a later engine adds. Every write that
-        // changed the bytes at the entity's path (or at a path it had
-        // before a rename) counts, under the identity that write was
-        // made under; one the record cannot attribute counts as a write
-        // without an identity.
-        let mut paths = vec![std::path::PathBuf::from(format!("{}.md", entity.id.path()))];
-        for earlier in touches.earlier_ids(&entity.id.0) {
-            paths.push(std::path::PathBuf::from(format!(
-                "{}.md",
-                crate::entity::EntityId(earlier).path()
-            )));
+        // The history could not be read: nothing can be compared.
+        if history_unreadable {
+            return CheckStanding {
+                independence: Some(Independence::Unconfirmable),
+                ..standing
+            };
         }
-        let from_storage = self
-            .mounts
-            .iter()
-            .find(|m| m.mount.mem == entity.mem)
-            .map(|m| m.backend.path_history(&paths));
-        let unnamed: Vec<Touch> = match from_storage {
-            Some(Ok(Some(writes))) => writes
-                .into_iter()
-                .filter(|write| !story.iter().any(|t| t.reference == *write))
-                .map(|write| Touch {
-                    ts: 0,
-                    identity: touches.write_identity.get(&write).cloned().flatten(),
-                    reference: write,
-                    seq: 0,
-                })
-                .collect(),
-            // No history to read: the notes are the whole record.
-            Some(Ok(None)) | None => Vec::new(),
-            // The history could not be read: nothing can be compared.
-            Some(Err(_)) => {
-                return CheckStanding {
-                    independence: Some(Independence::Unconfirmable),
-                    ..standing
-                };
-            }
-        };
-        let writes: Vec<&Touch> = story.iter().chain(unnamed.iter()).collect();
         CheckStanding {
             independence: Some(self.independence_over(&writes, checker)),
             ..standing

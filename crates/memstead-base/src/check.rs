@@ -437,9 +437,11 @@ pub struct CheckRecord {
     /// plan criterion compares the checker with every identity that wrote
     /// the entity up to and including this write, in write order, so a
     /// write in the same second before or after the check is told apart
-    /// without a clock. A carried line keeps its source's. Absent on every
-    /// line an earlier engine wrote: those are read against every write at
-    /// or before their `ts`.
+    /// without a clock. A carried line keeps its source's. On a storage
+    /// with history, an entity no note names gets the last write of its
+    /// file. Absent on every line an earlier engine wrote: those are read
+    /// against every write at or before their `ts`, and a burial, which
+    /// places a check by the write it names, reads none of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_write: Option<String>,
 }

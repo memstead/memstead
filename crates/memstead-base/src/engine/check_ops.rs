@@ -215,15 +215,36 @@ impl Engine {
             renamed_from: None,
             carried_from: None,
             // The write the check saw: the entity's last write as the
-            // mem's provenance holds it now.
+            // mem's provenance holds it now, or, for an entity no note
+            // names (a file committed by hand), the last write of its
+            // file as the storage's own history holds it.
             checked_write: self
                 .mem_touches(mem_name)
                 .last_write(entity_id)
-                .map(str::to_string),
+                .map(str::to_string)
+                .or_else(|| self.last_write_of_file(mem_name, entity_id)),
         };
         let record = ledger.stamp_local(record);
         self.append_check_rows(mem_name, std::slice::from_ref(&record))?;
         Ok(record)
+    }
+
+    /// The newest write of an entity's file in the history its mem's
+    /// storage keeps, where it keeps one.
+    fn last_write_of_file(&self, mem_name: &str, entity_id: &str) -> Option<String> {
+        let path = std::path::PathBuf::from(format!(
+            "{}.md",
+            crate::EntityId(entity_id.to_string()).path()
+        ));
+        self.mounts
+            .iter()
+            .find(|m| m.mount.mem == mem_name)?
+            .backend
+            .path_history(&[path])
+            .ok()
+            .flatten()?
+            .into_iter()
+            .next()
     }
 
     /// The check records of one mem's entities, in standing order

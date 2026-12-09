@@ -399,7 +399,18 @@ burial:
   ordinary review records, and a proposal merge records one under the
   merger's identity for every entity it lands, so under `verification`
   such an entity carries a confirming record from the merge itself.
-  The burial reads the rows the mem's store holds.
+  A check counts as a check of the entity when the write it names
+  (`checked_write`, stamped by the engine when the check is recorded)
+  is a write of that entity in the mem's own history. The name a record
+  is kept under decides nothing: a record that came to stand among a
+  mem's rows by the mem's name (a mem that took over a name another one
+  gave up, a workspace's older ledger file moved into the store) names
+  a write of another history and is no check of this entity, whatever
+  id and content hash it carries. A record that names no write (one an
+  engine before 0.26.0 made) confirms no burial either: the entity is
+  checked again. A fork shares its source's history up to the fork, so
+  a check of a write from before the fork is a check of the same bytes
+  in both.
 
 An uncited entity is buried freely under every value. "Cited" means what
 the delete guard has always counted: a referrer in a writable mem, the

@@ -847,6 +847,207 @@ fn a_burial_reads_no_rows_of_a_folder_mem_whose_name_the_mem_took() {
     assert!(stderr.contains("`never_checked`"), "{stderr}");
 }
 
+/// The workspace's ledger file, as the engine keeps it.
+fn ledger_file(ws: &Path) -> PathBuf {
+    ws.join(".memstead/state/checks/checks.jsonl")
+}
+
+/// A check is a check of the write it names. A row that reached a mem's
+/// store by the mem's name, and names no write of the entity in this
+/// mem's history, is in the store and buries nothing, even when it
+/// carries the entity's id and its current content hash.
+#[test]
+fn a_burial_reads_only_checks_of_the_entitys_own_writes() {
+    // `with_the_write`: the row as a folder mem's engine wrote it, naming
+    // the folder's write. Without: as an engine older than the field
+    // wrote it, naming none.
+    for with_the_write in [true, false] {
+        let root = TempDir::new().unwrap();
+        let ws = store(
+            root.path(),
+            "burial:\n  cited: check\n  check_kind: x-burial\n",
+        );
+        ok(
+            &ws,
+            &[
+                "mem",
+                "init",
+                "fold",
+                "--schema",
+                "widgets@0.1.0",
+                "--storage",
+                "folder",
+            ],
+        );
+        note(&ws, "kept", "Alpha", "No links.", "writer-a");
+        note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+        note(&ws, "fold", "Alpha", "No links.", "writer-z");
+        check(&ws, "fold--alpha", "ok", "checker-c");
+        ok(&ws, &["workspace", "allow-delete", "*"]);
+        ok(&ws, &["mem", "unregister", "fold", "--operator-mode"]);
+        ok(&ws, &["mem", "rename", "kept", "fold", "--identity", "op"]);
+
+        // The folder mem's row, made to fit the entity that now answers
+        // to its id: the same content hash.
+        let current = hash_of(&ws, "fold--alpha");
+        let file = ledger_file(&ws);
+        let rows: Vec<String> = fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut row: Value = serde_json::from_str(line).unwrap();
+                if row["entity"] == "fold--alpha" {
+                    assert!(row["checked_write"].is_string(), "{row}");
+                    row["entity_hash"] = current.clone().into();
+                    if !with_the_write {
+                        row.as_object_mut().unwrap().remove("checked_write");
+                    }
+                }
+                row.to_string()
+            })
+            .collect();
+        fs::write(&file, rows.join("\n") + "\n").unwrap();
+        ok(&ws, &["checks", "--migrate"]);
+        let listed = ok(&ws, &["checks", "--mem", "fold", "--json"]);
+        assert!(
+            listed.contains("checker-c") && listed.contains(&current),
+            "the row stands among the mem's rows: {listed}"
+        );
+
+        let preview = json(&ws, &["delete", "fold--alpha", "--dry-run"]);
+        assert_eq!(
+            preview["cited_burial"]["standing"], "never_checked",
+            "with the write named: {with_the_write}: {preview}"
+        );
+        let stderr = refused(&ws, &["delete", "fold--alpha"], "HAS_INCOMING_REFS");
+        assert!(stderr.contains("`never_checked`"), "{stderr}");
+
+        // A check made on the entity itself is read as before.
+        check(&ws, "fold--alpha", "ok", "checker-c");
+        ok(&ws, &["delete", "fold--alpha", "--note", "checked"]);
+    }
+}
+
+/// A mem made anew under the name of a deleted one reads none of the
+/// deleted mem's rows: they name writes of another history.
+#[test]
+fn a_mem_made_anew_under_a_deleted_mems_name_starts_unchecked() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    ok(&ws, &["workspace", "allow-delete", "*"]);
+    ok(&ws, &["mem", "delete", "kept", "--operator-mode"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    let preview = json(&ws, &["delete", "kept--alpha", "--dry-run"]);
+    assert_eq!(
+        preview["cited_burial"]["standing"], "never_checked",
+        "{preview}"
+    );
+    refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+}
+
+fn git_in(repo: &Path, index: Option<&Path>, args: &[&str]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(repo).args(args);
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// An entity whose file was committed by hand has no write a note
+/// names. A check of it names the file's last write in the storage's
+/// history, so the check is placed, and the burial answers what is
+/// true of it: a write without an identity, `unconfirmable`.
+#[test]
+fn a_check_of_an_entity_committed_by_hand_is_placed_and_unconfirmable() {
+    let root = TempDir::new().unwrap();
+    let ws = store(
+        root.path(),
+        "burial:\n  cited: check\n  check_kind: x-burial\n",
+    );
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "No links.", "writer-a");
+    let repo = ws.join("mem-repo");
+    let tip = git_in(&repo, None, &["rev-parse", "refs/heads/kept"]);
+    let alpha = git_in(&repo, None, &["show", &format!("{tip}:alpha.md")]);
+    let by_hand = root.path().join("gamma.md");
+    fs::write(&by_hand, alpha.replace("# Alpha", "# Gamma") + "\n").unwrap();
+    let blob = git_in(
+        &repo,
+        None,
+        &["hash-object", "-w", by_hand.to_str().unwrap()],
+    );
+    let index = root.path().join("index");
+    git_in(&repo, Some(&index), &["read-tree", &tip]);
+    git_in(
+        &repo,
+        Some(&index),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},gamma.md"),
+        ],
+    );
+    let tree = git_in(&repo, Some(&index), &["write-tree"]);
+    let commit = git_in(
+        &repo,
+        None,
+        &[
+            "-c",
+            "user.name=someone",
+            "-c",
+            "user.email=someone@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-m",
+            "a file laid by hand",
+        ],
+    );
+    git_in(&repo, None, &["update-ref", "refs/heads/kept", &commit]);
+
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--beta",
+            "RELATES_TO",
+            "kept--gamma",
+            "--note",
+            "cite",
+        ],
+    );
+    check(&ws, "kept--gamma", "ok", "checker-c");
+    let listed = ok(&ws, &["checks", "--mem", "kept", "--json"]);
+    assert!(
+        listed.contains(&commit),
+        "the row names the write: {listed}"
+    );
+    let preview = json(&ws, &["delete", "kept--gamma", "--dry-run"]);
+    assert_eq!(
+        preview["cited_burial"]["standing"], "unconfirmable",
+        "{preview}"
+    );
+    let stderr = refused(&ws, &["delete", "kept--gamma"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`unconfirmable`"), "{stderr}");
+}
+
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [

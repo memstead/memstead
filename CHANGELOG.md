@@ -85,8 +85,11 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   reads, with the checker compared with every writer of the entity
   itself and no one else (every write that changed the entity's file,
   read from the mem's own history), and a record carried across a
-  gated transition not counted;
-  without it the refusal's `details.burial_check` names the kind and
+  gated transition not counted. A check counts as one of the entity
+  when the write it names (`checked_write`) is a write of that entity
+  in the mem's own history: a record that stands among a mem's rows by
+  the mem's name alone, or one that names no write, buries nothing.
+  Without a confirming check the refusal's `details.burial_check` names the kind and
   the standing, and the message says so. The citing entities are
   not rewritten, their `_hash` stays and their edges resolve to the
   buried entity. An uncited entity is buried freely under every value,
@@ -170,6 +173,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     beside the branch-named ref and united into it when the mem is
     pushed or renamed. No row is lost, and in a workspace that mounts
     every mem under its branch's name no ref moves at all.
+- **A check of an entity no engine write names records the write it
+  saw.** A check row names the write whose result the checker saw
+  (`checked_write`), read from the notes the engine's own writes
+  leave. An entity whose file was committed to the mem's branch by
+  hand has no such note, and its check rows named no write. On a
+  storage with history they now name the last write of the entity's
+  file.
 - **A fork or a mem rename no longer cuts an entity's writers off.**
   The independence reading of a check compares the checker with the
   identities that wrote the entity, read from the mem's own record. A
