@@ -138,9 +138,10 @@ the branch and named after it, `refs/memstead/checks/<branch>`, in the
 mem-repo that holds it. The rows are the branch's: a rename of the mem
 moves them with it, every workspace that mounts the branch, under
 whatever name, reads the same rows from there, and the rows a deleted
-mem leaves as its record are set aside
-(`refs/memstead/checks-retired/<name>/<tip>`) when another mem takes
-its name. A copy of the mem-repo (`git clone --mirror`, a backup of the git
+mem leaves as its record stay listed under its name, marked as a
+deleted mem's (`refs/memstead/checks-vanished/<name>`), and are set
+aside (`refs/memstead/checks-retired/<name>/<tip>`) when another mem
+takes the name. A copy of the mem-repo (`git clone --mirror`, a backup of the git
 directory) carries them as a plain ref. `push` pushes the mem's checks
 ref beside the branch; `fetch` and `pull` fetch the remote's and add its
 rows to the local one; `mem mount --remote` brings them along with an

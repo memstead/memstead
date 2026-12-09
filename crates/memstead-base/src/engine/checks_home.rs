@@ -205,6 +205,9 @@ impl Engine {
                 .map(|bytes| CheckLedger::parse_lines(&bytes))
                 .unwrap_or_default(),
         };
+        // Rows an earlier engine kept under the mount's name stay the
+        // mem's rows: they are read beside the branch's own.
+        rows.extend(self.rows_under_the_mount_name(gitdir, mem));
         // Every row of a mem's own checks ref speaks of an entity of that
         // mem, whatever name the mem had when the row was recorded: the
         // ref moves with a mem rename and keeps the rows as they were
@@ -218,11 +221,65 @@ impl Engine {
                 crate::EntityId::new(mem, id.path()).0
             };
         }
+        // A row both refs hold is one row.
+        let mut seen = std::collections::HashSet::new();
+        rows.retain(|row| serde_json::to_string(row).is_ok_and(|bytes| seen.insert(bytes)));
         let rows = Arc::new(rows);
         if let Ok(mut cache) = self.checks_cache.lock() {
             cache.rows.insert(key, (tip, rows.clone()));
         }
         rows
+    }
+
+    /// The rows an engine before the branch-named ref recorded for a mem
+    /// that is mounted under another name than its branch's: they stand
+    /// on the ref named after the mount (`checks_ref_for_mem(mem)`), and
+    /// they are this mem's rows. Empty where the mem is mounted under its
+    /// branch's name (there is one ref), where a branch carries the
+    /// mount's name (rows under that name are then that branch's), and
+    /// where a mem delete marked the rows under the name as a deleted
+    /// mem's.
+    pub(crate) fn rows_under_the_mount_name(&self, gitdir: &Path, mem: &str) -> Vec<CheckRecord> {
+        if self.checks_name_for(mem) == mem {
+            return Vec::new();
+        }
+        let Some(hook) = self.git_branch_ops.as_ref() else {
+            return Vec::new();
+        };
+        if !matches!(
+            (hook.resolve_ref)(gitdir, &format!("refs/heads/{mem}")),
+            Ok(None)
+        ) {
+            return Vec::new();
+        }
+        // Rows a deleted mem left under the name are that mem's record
+        // and no one else's: the delete marked them.
+        if !matches!(
+            (hook.resolve_ref)(
+                gitdir,
+                &format!(
+                    "{}{mem}",
+                    crate::workspace::MEMSTEAD_VANISHED_CHECKS_REF_PREFIX
+                )
+            ),
+            Ok(None)
+        ) {
+            return Vec::new();
+        }
+        let Ok(backend) =
+            self.checks_ref_backend(gitdir, &crate::workspace::checks_ref_for_mem(mem))
+        else {
+            return Vec::new();
+        };
+        if !matches!(backend.current_head(), Ok(Some(_))) {
+            return Vec::new();
+        }
+        backend
+            .read_entity(Path::new(crate::workspace::CHECKS_REF_FILE))
+            .ok()
+            .flatten()
+            .map(|bytes| CheckLedger::parse_lines(&bytes))
+            .unwrap_or_default()
     }
 
     /// The rows this workspace sees for `mem`: its ledger file beside the

@@ -295,6 +295,10 @@ impl Engine {
                 let rows = CheckLedger::for_workspace(root).file_rows_for_mem(mem);
                 self.append_store_check_rows(gitdir, mem, &rows)?;
             }
+            // So do rows an earlier engine kept under the mount's name:
+            // they are united into the branch-named ref that is published.
+            let under_mount_name = self.rows_under_the_mount_name(gitdir, mem);
+            self.append_store_check_rows(gitdir, mem, &under_mount_name)?;
             let ref_name = self.checks_ref_of(mem);
             let tracking = checks_tracking_ref(remote, &self.checks_name_for(mem));
             let file = crate::CHECKS_REF_FILE;

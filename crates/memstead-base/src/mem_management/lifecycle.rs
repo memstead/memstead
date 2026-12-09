@@ -2977,6 +2977,12 @@ pub fn rename_mem(
                 // same form the old one used.
                 let had_prefix = branch.starts_with("refs/heads/");
                 let old_leaf = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+                // Rows an earlier engine kept under the mount's name are
+                // united into the branch-named ref first, so they move
+                // with the branch: after the rename the mem is mounted
+                // under its branch's name and that ref is the only one read.
+                let under_mount_name = engine.rows_under_the_mount_name(gitdir, &params.old);
+                engine.append_store_check_rows(gitdir, &params.old, &under_mount_name)?;
                 (ops.rename_mem_storage)(&canonical_gitdir, old_leaf, &params.new, &rename_ctx)
                     .map_err(|e| crate::EngineError::Mem(format!("storage rename: {e}")))?;
                 let new_branch = if had_prefix {

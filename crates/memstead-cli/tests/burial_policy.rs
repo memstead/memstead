@@ -775,6 +775,35 @@ fn the_check_rows_follow_a_mem_through_its_renames() {
         stderr.contains("`never_checked`"),
         "a fork under a deleted mem's name starts with no rows: {stderr}"
     );
+
+    // Nor does another branch mounted under a deleted mem's name read
+    // that mem's rows.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    fork(&ws);
+    check(&ws, "side--alpha", "ok", "checker-c");
+    ok(&ws, &["mem", "delete", "side", "--operator-mode"]);
+    ok(&ws, &["mem", "unregister", "kept", "--operator-mode"]);
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "--branch",
+            "kept",
+            "side",
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    let stderr = refused(&ws, &["delete", "side--alpha"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`never_checked`"),
+        "a mount under a deleted mem's name reads none of its rows: {stderr}"
+    );
 }
 
 #[test]

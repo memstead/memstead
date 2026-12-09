@@ -145,6 +145,12 @@ pub fn checks_ref_member_path(mem: &str) -> String {
 /// clashes with a mem's branch name.
 pub const MEMSTEAD_CHECKS_REF_PREFIX: &str = "refs/memstead/checks/";
 
+/// The ref a mem delete leaves beside the deleted mem's check rows, by
+/// the mem's name: the rows stay listed as that mem's record, and the
+/// marker keeps a mem that answers to the name later from reading them
+/// as its own.
+pub const MEMSTEAD_VANISHED_CHECKS_REF_PREFIX: &str = "refs/memstead/checks-vanished/";
+
 /// The file each mem's checks ref carries: the mem's rows in the
 /// transport form, one JSON record per line.
 pub const CHECKS_REF_FILE: &str = "checks.jsonl";

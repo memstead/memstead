@@ -1213,6 +1213,12 @@ fn leaf_blobs(
     Ok(out)
 }
 
+/// The ref a mem delete leaves beside the deleted mem's check rows:
+/// `refs/memstead/checks-vanished/<name>`, pointing at the rows as they
+/// stood. The rows stay listed under the name as the mem's record; the
+/// marker says that no mem that answers to the name later is theirs.
+pub const VANISHED_CHECKS_REF_PREFIX: &str = "refs/memstead/checks-vanished/";
+
 /// Where the check rows of a mem that is gone are kept once another
 /// mem takes its name: `refs/memstead/checks-retired/<name>/<tip>`,
 /// one ref per set of rows, by the tip the rows stood at. Nothing reads
@@ -1448,6 +1454,42 @@ pub(crate) fn prune_mem_storage_pinned(
 
     // ---- Step 2: ref-edit batch (branch delete + __MEMSTEAD advance) ----
     let mut edits: Vec<RefEdit> = Vec::with_capacity(2);
+
+    // The rows a deleted mem leaves stay its record under its name. A
+    // marker beside them says that the mem they belong to is gone, so a
+    // reader never takes them for the rows of a mem that later answers
+    // to the name ([`VANISHED_CHECKS_REF_PREFIX`]).
+    if delete_branch {
+        let checks_ref = format!("refs/memstead/checks/{branch_leaf}");
+        if let Some(checks_tip) = repo
+            .fresh_ref(&checks_ref)
+            .map_err(|e| MemRepoWriteError::GitTree(e.to_string()))?
+            .map(|r| {
+                r.into_fully_peeled_id()
+                    .map(|id| id.detach())
+                    .map_err(|e| MemRepoWriteError::GitTree(format!("peel {checks_ref}: {e}")))
+            })
+            .transpose()?
+        {
+            let marker = format!("{VANISHED_CHECKS_REF_PREFIX}{branch_leaf}");
+            let marker_full: FullName = marker.as_str().try_into().map_err(|e| {
+                MemRepoWriteError::RefTransaction(format!("invalid marker ref {marker:?}: {e}"))
+            })?;
+            edits.push(RefEdit {
+                change: Change::Update {
+                    log: LogChange {
+                        mode: RefLog::AndReference,
+                        force_create_reflog: false,
+                        message: "memstead: the mem these check rows belong to is gone".into(),
+                    },
+                    expected: PreviousValue::Any,
+                    new: Target::Object(checks_tip),
+                },
+                name: marker_full,
+                deref: false,
+            });
+        }
+    }
 
     if delete_branch && let Some(tip) = branch_tip {
         let branch_ref = format!("refs/heads/{branch_leaf}");
