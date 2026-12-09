@@ -171,8 +171,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     (`memstead checks --mem <name>`), and marks them as a deleted
     mem's (`refs/memstead/checks-vanished/<name>`). A fork or a rename
     that takes the name sets them aside
-    (`refs/memstead/checks-retired/<name>/<tip>`), and a mount under the
-    name does not read them.
+    (`refs/memstead/checks-retired/<name>/<tip>`), and neither a mount
+    under the name nor a mem made anew under it reads them.
   - Rows an earlier engine kept under a mount's name, where that name
     differs from the branch's, stay that mem's rows: they are read
     beside the branch-named ref, through every name the workspace

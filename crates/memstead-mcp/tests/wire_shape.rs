@@ -4415,6 +4415,125 @@ fn full_reads_see_a_target_another_process_buried_in_another_mem() {
     assert_eq!(body["stubs"], json!([]), "{health}");
 }
 
+/// A running server reads a mem's check rows again when anything they
+/// are read from changed, not only the branch-named ref: an earlier
+/// engine kept rows on a ref named after a mount, and a mount of that
+/// name added while the server runs brings those rows into the mem's
+/// record.
+#[test]
+fn a_running_server_reads_the_rows_of_a_mount_name_added_while_it_runs() {
+    use memstead_base::WorkspaceStoreAdapter;
+
+    let tmp = TempDir::new().unwrap();
+    seed_full_workspace_with_toml(
+        tmp.path(),
+        &[("target", "default@1.0.0")],
+        WORKSPACE_TOML_BODY,
+    );
+    let repo = tmp.path().join("mem-repo");
+    let git = |args: &[&str], index: Option<&Path>| -> String {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C").arg(&repo).args(args);
+        if let Some(index) = index {
+            cmd.env("GIT_INDEX_FILE", index);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let state_of = |reader: &mut WireHarness, id: &str| -> Value {
+        let read = reader.call_tool(
+            "memstead_entity",
+            json!({ "id": id, "include_provenance": true }),
+        );
+        let _ = assert_success_envelope(&read);
+        read["structuredContent"]["mutation_provenance"]["check_state"].clone()
+    };
+
+    let mut reader = WireHarness::start(tmp.path());
+    let mut writer = WireHarness::start(tmp.path());
+    let created = writer.call_tool(
+        "memstead_create",
+        json!({
+            "mem": "target",
+            "title": "Goal",
+            "entity_type": "spec",
+            "sections": { "identity": "seed", "purpose": "seed" },
+            "identity": "writer-w",
+            "role": "author",
+        }),
+    );
+    let id = created["structuredContent"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{created}"))
+        .to_string();
+    let checked = writer.call_tool(
+        "memstead_check",
+        json!({ "entity": id, "verdict": "ok", "method": "read", "identity": "checker-b", "role": "checker" }),
+    );
+    let _ = assert_success_envelope(&checked);
+    // The reader has read the mem's rows.
+    assert_eq!(state_of(&mut reader, &id), json!("checked_ok"));
+
+    // A later failed check on a ref named after the mount `alias`, as an
+    // engine before the branch-named ref left it.
+    let tip = git(&["rev-parse", "refs/memstead/checks/target"], None);
+    let file = git(&["ls-tree", "--name-only", &tip], None);
+    let stored = git(&["show", &format!("{tip}:{file}")], None);
+    let mut row: Value = serde_json::from_str(stored.lines().next().unwrap()).unwrap();
+    row["entity"] = json!(id.replace("target--", "alias--"));
+    row["verdict"] = json!("failed");
+    row["identity"] = json!("checker-c");
+    row["ts"] = json!(row["ts"].as_u64().unwrap() + 5);
+    let line = tmp.path().join("row");
+    std::fs::write(&line, format!("{row}\n")).unwrap();
+    let blob = git(&["hash-object", "-w", line.to_str().unwrap()], None);
+    let index = tmp.path().join("index");
+    git(
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},{file}"),
+        ],
+        Some(&index),
+    );
+    let tree = git(&["write-tree"], Some(&index));
+    let commit = git(
+        &[
+            "-c",
+            "user.name=earlier",
+            "-c",
+            "user.email=earlier@example.invalid",
+            "commit-tree",
+            &tree,
+            "-m",
+            "rows under the mount's name",
+        ],
+        None,
+    );
+    git(&["update-ref", "refs/memstead/checks/alias", &commit], None);
+
+    // The branch is mounted under the second name while the reader runs.
+    let store = memstead_base::FileWorkspaceStore::new();
+    let mut workspace = store.load(tmp.path()).unwrap();
+    let mut alias = workspace.mounts[0].clone();
+    alias.mem = "alias".to_string();
+    workspace.mounts.push(alias);
+    store.save_state(tmp.path(), &workspace).unwrap();
+
+    assert_eq!(
+        state_of(&mut reader, &id),
+        json!("check_failed"),
+        "the reader reads the rows the new mount name brings"
+    );
+}
+
 /// A running server reloads one mem at a time. A citing mem that is
 /// parsed before the server has caught up with the target's mem scans
 /// its body links against a view that does not hold the target yet,

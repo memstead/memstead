@@ -950,6 +950,9 @@ fn a_mem_made_anew_under_a_deleted_mems_name_starts_unchecked() {
         "{preview}"
     );
     refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    // The deleted mem's row is no row of the mem made anew.
+    let listed = ok(&ws, &["checks", "--mem", "kept", "--json"]);
+    assert!(!listed.contains("checker-c"), "{listed}");
 }
 
 /// The newest record under the entity's id decides, also when it can no

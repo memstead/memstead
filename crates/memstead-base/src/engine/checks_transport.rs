@@ -79,7 +79,7 @@ impl Engine {
 
     /// The bytes of `file` at `ref_name` in `gitdir`, `None` where the ref
     /// or the file does not exist.
-    fn read_checks_file_at(
+    pub(in crate::engine) fn read_checks_file_at(
         &self,
         gitdir: &Path,
         ref_name: &str,

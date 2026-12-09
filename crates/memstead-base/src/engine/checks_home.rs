@@ -33,9 +33,11 @@ use crate::check::{CheckLedger, CheckRecord};
 use crate::engine::{Engine, EngineError};
 use crate::workspace::{MountCapability, MountLifecycle, MountStorage};
 
-/// One store's rows of one mem, and the checks ref's tip they were read
-/// at (`None`: the ref did not exist).
-pub(crate) type CachedRows = (Option<String>, Arc<Vec<CheckRecord>>);
+/// One store's rows of one mem, and what they were read from: every ref
+/// the reading looked at, with the tip it stood at (`None`: the ref did
+/// not exist). The rows are read again when any of it differs, a ref
+/// that came to be looked at or ceased to be among it.
+pub(crate) type CachedRows = (Vec<(String, Option<String>)>, Arc<Vec<CheckRecord>>);
 
 /// The rows each store's checks ref held at the tip they were read at,
 /// keyed by (git directory, mem).
@@ -189,10 +191,43 @@ impl Engine {
         let Ok(tip) = backend.current_head() else {
             return Arc::new(Vec::new());
         };
+        // Everything the rows are read from: the branch-named ref, the
+        // refs an earlier engine named after each name this workspace
+        // mounts the branch under (with what decides whether such a ref
+        // is the mem's: a branch of that name, a delete's marker), and
+        // the marker a delete left under the branch's own name.
+        let names = self.mount_names_of_the_branch(mem);
+        let tip_of = |name: &str| -> Option<String> {
+            let hook = self.git_branch_ops.as_ref()?;
+            (hook.resolve_ref)(gitdir, name).ok().flatten()
+        };
+        let vanished = |name: &str| {
+            format!(
+                "{}{name}",
+                crate::workspace::MEMSTEAD_VANISHED_CHECKS_REF_PREFIX
+            )
+        };
+        let own_marker = vanished(&self.checks_name_for(mem));
+        let mut read_at = vec![
+            (ref_name.clone(), tip.clone()),
+            (own_marker.clone(), tip_of(&own_marker)),
+        ];
+        for name in &names {
+            for looked_at in [
+                crate::workspace::checks_ref_for_mem(name),
+                format!("refs/heads/{name}"),
+                vanished(name),
+            ] {
+                if !read_at.iter().any(|(seen, _)| *seen == looked_at) {
+                    let at = tip_of(&looked_at);
+                    read_at.push((looked_at, at));
+                }
+            }
+        }
         let key = (gitdir.to_path_buf(), mem.to_string());
         if let Ok(cache) = self.checks_cache.lock()
-            && let Some((cached_tip, rows)) = cache.rows.get(&key)
-            && *cached_tip == tip
+            && let Some((cached_at, rows)) = cache.rows.get(&key)
+            && *cached_at == read_at
         {
             return rows.clone();
         }
@@ -205,6 +240,26 @@ impl Engine {
                 .map(|bytes| CheckLedger::parse_lines(&bytes))
                 .unwrap_or_default(),
         };
+        // Rows that stood on the ref when a mem of this name was deleted
+        // are that mem's record (the delete marked them). A mem made
+        // anew under the name appends to the same ref and reads none of
+        // them. The name itself, while no mem answers to it, keeps
+        // listing them.
+        let mounted = self.mounts.iter().any(|m| m.mount.mem == mem);
+        if mounted
+            && read_at[1].1.is_some()
+            && let Ok(Some(bytes)) =
+                self.read_checks_file_at(gitdir, &own_marker, crate::workspace::CHECKS_REF_FILE)
+        {
+            let of_the_deleted: std::collections::HashSet<String> =
+                CheckLedger::parse_lines(&bytes)
+                    .iter()
+                    .filter_map(|row| serde_json::to_string(row).ok())
+                    .collect();
+            rows.retain(|row| {
+                serde_json::to_string(row).is_ok_and(|line| !of_the_deleted.contains(&line))
+            });
+        }
         // Rows an earlier engine kept under a mount's name stay the
         // mem's rows: they are read beside the branch's own, whichever
         // of the names this workspace mounts the branch under they were
@@ -231,7 +286,7 @@ impl Engine {
         rows.retain(|row| serde_json::to_string(row).is_ok_and(|bytes| seen.insert(bytes)));
         let rows = Arc::new(rows);
         if let Ok(mut cache) = self.checks_cache.lock() {
-            cache.rows.insert(key, (tip, rows.clone()));
+            cache.rows.insert(key, (read_at, rows.clone()));
         }
         rows
     }
