@@ -1003,3 +1003,404 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+/// The other workspace shape: a folder mem named `kept` (no history, a
+/// delete is final) on the same two-type package.
+fn folder_workspace(
+    root: &Path,
+    type_bounds: &str,
+    task_bounds: &str,
+    mem_bounds: &str,
+) -> PathBuf {
+    let ws = root.join("kept");
+    let out = memstead()
+        .args(["quickstart", "--agent", "claude-code"])
+        .arg(&ws)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    ok(
+        &ws,
+        &["delete", "kept--welcome-to-memstead", "--note", "clear"],
+    );
+    ok(&ws, &["schema", "new", "widgets"]);
+    package(&ws, type_bounds, task_bounds, mem_bounds);
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "set-schema", "kept", "widgets@0.1.0"]);
+    ws
+}
+
+type Shape = fn(&Path, &str, &str, &str) -> PathBuf;
+
+/// For each kind: the refusal names its exits, and taking each lets the
+/// same write land. No exit is named that the engine would refuse.
+fn every_named_exit_works(shape: Shape) {
+    let exits = |d: &Value| -> Vec<String> {
+        d["exits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e.as_str().unwrap().to_string())
+            .collect()
+    };
+    let update = |ws: &Path, id: &str, flag: &str, value: &str| {
+        ok(
+            ws,
+            &["update", id, flag, value, "--auto-hash", "--note", "exit"],
+        );
+    };
+    let double = format!(
+        "{} {}",
+        &LONG["summary=".len()..],
+        &LONG["summary=".len()..]
+    );
+
+    // entity_count: remove an entity.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: entity_count\n    limit: 2\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    create(&ws, "note", "B", SHORT);
+    let write = create_args("note", "C", SHORT);
+    assert_eq!(
+        exits(&refused(&ws, &write, "entity_count")),
+        ["remove_entities"]
+    );
+    ok(&ws, &["delete", "kept--b", "--note", "exit"]);
+    ok(&ws, &write);
+
+    // total_tokens: remove an entity, or shrink content.
+    for exit in ["remove_entities", "shrink_content"] {
+        let root = TempDir::new().unwrap();
+        let ws = shape(
+            root.path(),
+            "bounds:\n  - kind: total_tokens\n    limit: 80\n",
+            "",
+            "",
+        );
+        create(&ws, "note", "A", LONG);
+        create(&ws, "note", "B", SHORT);
+        let write = [
+            "update",
+            "kept--b",
+            "--section",
+            LONG,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ];
+        assert_eq!(
+            exits(&refused(&ws, &write, "total_tokens")),
+            ["remove_entities", "shrink_content"]
+        );
+        match exit {
+            "remove_entities" => {
+                ok(&ws, &["delete", "kept--a", "--note", "exit"]);
+            }
+            _ => update(&ws, "kept--a", "--section", SHORT),
+        }
+        ok(&ws, &write);
+    }
+
+    // entity_tokens: shrink content, or split the entity.
+    for exit in ["shrink_content", "split_entity"] {
+        let root = TempDir::new().unwrap();
+        let ws = shape(
+            root.path(),
+            "bounds:\n  - kind: entity_tokens\n    limit: 60\n",
+            "",
+            "",
+        );
+        create(&ws, "note", "X", LONG);
+        let details = LONG.replacen("summary=", "details=", 1);
+        let write = [
+            "update",
+            "kept--x",
+            "--section",
+            &details,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ];
+        assert_eq!(
+            exits(&refused(&ws, &write, "entity_tokens")),
+            ["shrink_content", "split_entity"]
+        );
+        if exit == "split_entity" {
+            // The part that leaves becomes an entity of its own.
+            create(&ws, "note", "Y", LONG);
+        }
+        update(&ws, "kept--x", "--section", SHORT);
+        ok(&ws, &write);
+    }
+    // Where no further entity fits, the split is not named.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 60\n  - kind: entity_count\n    limit: 1\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "X", LONG);
+    let details = LONG.replacen("summary=", "details=", 1);
+    let write = [
+        "update",
+        "kept--x",
+        "--section",
+        &details,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    assert_eq!(
+        exits(&refused(&ws, &write, "entity_tokens")),
+        ["shrink_content"]
+    );
+    refused(&ws, &create_args("note", "Y", SHORT), "entity_count");
+    update(&ws, "kept--x", "--section", SHORT);
+    ok(&ws, &write);
+
+    // section_tokens: shrink the section.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: section_tokens\n    section: summary\n    limit: 50\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "X", LONG);
+    let more = format!("summary= {}", &LONG["summary=".len()..]);
+    let write = [
+        "update",
+        "kept--x",
+        "--append",
+        &more,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    let named = exits(&refused(&ws, &write, "section_tokens"));
+    assert!(named.contains(&"shrink_content".to_string()), "{named:?}");
+    update(&ws, "kept--x", "--section", SHORT);
+    ok(&ws, &write);
+
+    // section_share: shrink the section.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: section_share\n    section: summary\n    min_entity_tokens: 30\n    limit: 0.72\n",
+        "",
+        "",
+    );
+    // Both sections from the start: an entity that is all summary
+    // would itself stand above the share.
+    let mut both = create_args("note", "X", LONG);
+    let details = LONG.replacen("summary=", "details=", 1);
+    both.extend(["--section", &details]);
+    ok(&ws, &both);
+    let more = format!("summary= {double}");
+    let write = [
+        "update",
+        "kept--x",
+        "--append",
+        &more,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    let named = exits(&refused(&ws, &write, "section_share"));
+    assert!(named.contains(&"shrink_content".to_string()), "{named:?}");
+    update(&ws, "kept--x", "--section", SHORT);
+    ok(&ws, &write);
+
+    // edge_count: remove an edge.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    limit: 1\n",
+        "",
+        "",
+    );
+    for title in ["A", "B", "C"] {
+        create(&ws, "note", title, SHORT);
+    }
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    let write = [
+        "relate",
+        "kept--a",
+        "RELATES_TO",
+        "kept--c",
+        "--note",
+        "cite",
+    ];
+    assert_eq!(exits(&refused(&ws, &write, "edge_count")), ["remove_edges"]);
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--remove",
+            "--note",
+            "exit",
+        ],
+    );
+    ok(&ws, &write);
+}
+
+#[test]
+fn every_named_exit_lets_the_same_write_land_on_a_mem_with_history() {
+    every_named_exit_works(workspace);
+}
+
+#[test]
+fn every_named_exit_lets_the_same_write_land_on_a_folder_mem() {
+    every_named_exit_works(folder_workspace);
+}
+
+/// The conflict resolution writes an entity that was not on the front:
+/// at a count limit it is refused like a create, and lands once room is
+/// made. The other side stays resolvable.
+#[test]
+fn the_conflict_resolution_refuses_at_a_limit_and_lands_after_room_is_made() {
+    let root = TempDir::new().unwrap();
+    let ws = folder_workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_count\n    limit: 1\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    fs::write(
+        ws.join("torn.md"),
+        "---\ntype: note\n---\n# Torn\n\n## Summary\n\n<<<<<<< HEAD\nours line\n=======\n\
+         theirs line\n>>>>>>> feature\n",
+    )
+    .unwrap();
+    let resolve = [
+        "conflicts",
+        "resolve",
+        "kept--torn",
+        "--side",
+        "ours",
+        "--note",
+        "pick",
+    ];
+    let envelope = refusal(&ws, &resolve);
+    let d = exceeded(&envelope, "entity_count");
+    assert_eq!(d["exits"], serde_json::json!(["remove_entities"]));
+    assert!(
+        fs::read_to_string(ws.join("torn.md"))
+            .unwrap()
+            .contains("<<<<<<<"),
+        "the refused resolution left the file in conflict"
+    );
+    ok(&ws, &["delete", "kept--a", "--note", "room"]);
+    ok(&ws, &resolve);
+    assert!(ok(&ws, &["entity", "kept--torn"]).contains("ours line"));
+}
+
+/// A proposal merge is judged on its net effect in the target: an
+/// adopted create that would take the target past its limit refuses the
+/// merge whole, and lands once the target has room.
+#[test]
+fn a_proposal_merge_past_a_limit_is_refused_whole_and_lands_after_room_is_made() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_count\n    limit: 2\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    ok(
+        &ws,
+        &["mem", "fork", "kept", "kept-fork", "--operator-mode"],
+    );
+    ok(
+        &ws,
+        &[
+            "create",
+            "--mem",
+            "kept-fork",
+            "--type",
+            "note",
+            "--title",
+            "Eta",
+            "--section",
+            SHORT,
+            "--identity",
+            "proposer-p1",
+            "--role",
+            "author",
+        ],
+    );
+    // The target fills up after the fork was taken.
+    create(&ws, "note", "B", SHORT);
+    let brief = |name: &str| -> String {
+        let path = ws.join(name);
+        ok(
+            &ws,
+            &[
+                "proposal",
+                "brief",
+                "kept-fork",
+                "--out",
+                path.to_str().unwrap(),
+            ],
+        );
+        let mut brief: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        brief["description"] = Value::String("One entity more.".into());
+        brief["dispositions"]["eta"]["disposition"] = Value::String("adopt".into());
+        brief["dispositions"]["eta"]["reason"] = Value::String("adopted as proposed".into());
+        fs::write(&path, serde_json::to_string_pretty(&brief).unwrap()).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let first = brief("brief-1.json");
+    let merge = |file: &str| -> Vec<String> {
+        [
+            "proposal",
+            "merge",
+            "kept-fork",
+            "--dispositions",
+            file,
+            "--identity",
+            "owner-o1",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    };
+    let args = merge(&first);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let d = refused(&ws, &args, "entity_count");
+    assert_eq!(d["value_after"].as_u64(), Some(3));
+    assert_eq!(d["exits"], serde_json::json!(["remove_entities"]));
+    // Room in the target, a brief of the state as it stands, and it lands.
+    ok(&ws, &["delete", "kept--b", "--note", "room"]);
+    let second = brief("brief-2.json");
+    let args = merge(&second);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    ok(&ws, &args);
+    assert!(ok(&ws, &["entity", "kept--eta"]).contains("One line."));
+}

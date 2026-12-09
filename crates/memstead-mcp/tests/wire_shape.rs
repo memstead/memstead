@@ -4876,3 +4876,237 @@ fn a_running_server_drops_the_missing_target_warning_once_the_target_is_known() 
         "{health}"
     );
 }
+
+/// The limit of a declared bound over the wire: each write tool refuses
+/// growth past it with `BOUND_EXCEEDED` and the details the CLI prints,
+/// its rehearsal answers with the same envelope, nothing lands, and a
+/// long-running server judges on what a sibling process wrote.
+#[test]
+fn a_write_past_a_declared_limit_is_refused_over_the_wire() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let run = |args: &[&str]| {
+        let out = Command::new(&cli)
+            .current_dir(ws)
+            .args(args)
+            .arg("--quiet")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "memstead {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["mem-repo", "init", "."]);
+    run(&["workspace", "allow-create", "--schema", "*", "*"]);
+    run(&["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let mut body = std::fs::read_to_string(&note).unwrap();
+    body.push_str(
+        "bounds:
+  - kind: entity_count
+    thresholds:
+      - { at_least: 3, level: warn }
+    limit: 3
+  - kind: entity_tokens
+    limit: 30
+  - kind: edge_count
+    relationships: [RELATES_TO]
+    direction: out
+    limit: 1
+",
+    );
+    std::fs::write(&note, body).unwrap();
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+
+    let mut server = WireHarness::start(ws);
+    let create_args = |title: &str| {
+        json!({
+            "mem": "kept",
+            "title": title,
+            "entity_type": "note",
+            "sections": { "summary": "One line." },
+            "note": "seed",
+        })
+    };
+    for title in ["A", "B", "C"] {
+        let reply = server.call_tool("memstead_create", create_args(title));
+        let _ = assert_success_envelope(&reply);
+    }
+    // The limit rides the schema reply and the overview before any write.
+    let schema = server.call_tool(
+        "memstead_schema",
+        json!({ "name": "widgets@0.1.0", "verbosity": "lite" }),
+    );
+    assert!(
+        schema["structuredContent"]
+            .to_string()
+            .contains("\"limit\":3"),
+        "the schema reply carries the limit: {schema}"
+    );
+    let overview = server.call_tool("memstead_overview", json!({}));
+    assert!(
+        overview["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("entity_count of type note in kept: 3 (warn from 3, limit 3), step warn"),
+        "{overview}"
+    );
+
+    // What a refusal is: the code, the details, and an error envelope.
+    let exceeded = |reply: &Value, kind: &str| -> Value {
+        assert_eq!(reply["isError"], json!(true), "{reply}");
+        let body = &reply["structuredContent"];
+        assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{reply}");
+        let d = &body["details"];
+        assert_eq!(d["kind"], json!(kind), "{reply}");
+        for key in ["scope", "limit", "value_after", "exits"] {
+            assert!(!d[key].is_null(), "the refusal names `{key}`: {reply}");
+        }
+        assert!(
+            d.as_object().unwrap().contains_key("value_before"),
+            "{reply}"
+        );
+        body.clone()
+    };
+    let hash_of = |server: &mut WireHarness, id: &str| -> String {
+        server.call_tool("memstead_entity", json!({ "id": id }))["structuredContent"]["_hash"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let before = hash_of(&mut server, "kept--a");
+
+    // memstead_create, and its rehearsal.
+    let real = server.call_tool("memstead_create", create_args("D"));
+    let body = exceeded(&real, "entity_count");
+    assert_eq!(body["details"]["exits"], json!(["remove_entities"]));
+    let mut rehearsal = create_args("D");
+    rehearsal["dry_run"] = json!(true);
+    assert_eq!(
+        server.call_tool("memstead_create", rehearsal)["structuredContent"],
+        body,
+        "the rehearsal answers with the real call's envelope"
+    );
+
+    // memstead_update.
+    let long = "A line that says a good deal more than the first one did, so that the entity \
+                grows past thirty tokens in its body and the limit on its size is passed by it.";
+    let update = |server: &mut WireHarness, dry_run: bool| {
+        let hash = server.call_tool("memstead_entity", json!({ "id": "kept--a" }))
+            ["structuredContent"]["_hash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        server.call_tool(
+            "memstead_update",
+            json!({
+                "id": "kept--a",
+                "expected_hash": hash,
+                "sections": { "summary": long },
+                "note": "grow",
+                "dry_run": dry_run,
+            }),
+        )
+    };
+    let real = update(&mut server, false);
+    let body = exceeded(&real, "entity_tokens");
+    assert_eq!(body["details"]["scope"]["entity"], json!("kept--a"));
+    assert_eq!(update(&mut server, true)["structuredContent"], body);
+
+    // memstead_relate, one entry and the list form.
+    let relate = |server: &mut WireHarness, pairs: &[(&str, &str)], dry_run: bool| {
+        let relations: Vec<Value> = pairs
+            .iter()
+            .map(|(from, to)| json!({ "from": from, "to": to, "rel_type": "RELATES_TO" }))
+            .collect();
+        server.call_tool(
+            "memstead_relate",
+            json!({ "relations": relations, "note": "cite", "dry_run": dry_run }),
+        )
+    };
+    let first = relate(&mut server, &[("kept--b", "kept--a")], false);
+    let _ = assert_success_envelope(&first);
+    let real = relate(&mut server, &[("kept--b", "kept--c")], false);
+    let body = exceeded(&real, "edge_count");
+    assert_eq!(body["details"]["scope"]["entity"], json!("kept--b"));
+    assert_eq!(body["details"]["exits"], json!(["remove_edges"]));
+    assert_eq!(
+        relate(&mut server, &[("kept--b", "kept--c")], true)["structuredContent"],
+        body
+    );
+    let listed = relate(
+        &mut server,
+        &[("kept--c", "kept--a"), ("kept--c", "kept--b")],
+        false,
+    );
+    exceeded(&listed, "edge_count");
+    assert!(
+        hash_of(&mut server, "kept--c") == {
+            // The list was refused whole: its first entry did not land.
+            let read = server.call_tool(
+                "memstead_entity",
+                json!({ "id": "kept--c", "include_relations": true }),
+            );
+            assert!(
+                !read["structuredContent"]["relationships"]
+                    .to_string()
+                    .contains("kept--a"),
+                "{read}"
+            );
+            read["structuredContent"]["_hash"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    );
+
+    // Nothing landed on the refusals of the create and the update.
+    assert_eq!(hash_of(&mut server, "kept--a"), before);
+
+    // A sibling process makes room; the running server's next create
+    // is judged on what stands now and lands.
+    run(&[
+        "relate",
+        "kept--b",
+        "RELATES_TO",
+        "kept--a",
+        "--remove",
+        "--note",
+        "room",
+    ]);
+    run(&["delete", "kept--c", "--note", "room"]);
+    let landed = server.call_tool("memstead_create", create_args("D"));
+    let _ = assert_success_envelope(&landed);
+    // And a sibling's create fills the mem again for the server.
+    run(&["delete", "kept--d", "--note", "room"]);
+    run(&[
+        "create",
+        "--mem",
+        "kept",
+        "--type",
+        "note",
+        "--title",
+        "E",
+        "--section",
+        "summary=One line.",
+        "--note",
+        "seed",
+    ]);
+    exceeded(
+        &server.call_tool("memstead_create", create_args("F")),
+        "entity_count",
+    );
+}
