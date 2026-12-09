@@ -119,6 +119,13 @@ pub struct TypeDefinition {
     /// response byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signals: Vec<SignalDef>,
+    /// Declared bounds on entities of this type (see [`BoundDef`]):
+    /// how many there may be, how large they and their sections may
+    /// grow, how many edges of a relation set they may carry. Empty for
+    /// a type that declares none, and such a type reads byte-identically
+    /// to before the key existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<BoundDef>,
     /// Declared keep-health constraints (the constraint vocabulary —
     /// see [`ConstraintDef`]). Empty default: a schema declaring no
     /// constraints behaves byte-identically to before the vocabulary
@@ -283,6 +290,123 @@ impl SignalDef {
     }
 }
 
+/// One declared bound: a size the front of a mem may grow to, measured
+/// against the live entities and mapped by steps to `notice` and `warn`.
+/// A bound is a count or a token figure with thresholds, nothing more:
+/// nothing is scored, and the figure is the one a read reports.
+///
+/// The kinds are a closed list ([`BOUND_KINDS`]):
+///
+/// - `entity_count`: the live entities, of the type or of the mem.
+/// - `total_tokens`: the tokens of those entities together.
+/// - `entity_tokens`: the tokens of one entity of the type.
+/// - `section_tokens`: the tokens of one section (`section`) of one
+///   entity.
+/// - `section_share`: that section's share of its entity's tokens, with
+///   an upper end (`thresholds`) and a lower end (`lower`), read only on
+///   an entity of at least `min_entity_tokens`.
+/// - `edge_count`: the edges of a relation set (`relationships`) in a
+///   direction (`direction`) on one entity, both ends live entities of
+///   the mem. An upper end only.
+///
+/// On a type every kind may be declared; for the whole mem (the
+/// manifest's `bounds`) the two that range over all entities:
+/// `entity_count` and `total_tokens` ([`MEM_BOUND_KINDS`]).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoundDef {
+    /// One of [`BOUND_KINDS`]. Kept as written so the loader refuses an
+    /// unknown kind by name with the closed list.
+    #[serde(deserialize_with = "cited_as_written")]
+    pub kind: String,
+    /// The section key, for `section_tokens` and `section_share`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// The relation set, for `edge_count`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relationships: Vec<String>,
+    /// `in` or `out`, for `edge_count`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<ReachDirection>,
+    /// The entity size from which a `section_share` is read. A small
+    /// entity's shares say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_entity_tokens: Option<u64>,
+    /// The upper end: steps with strictly ascending `at_least`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thresholds: Vec<BoundStep>,
+    /// The lower end, for `section_share` only: steps with strictly
+    /// descending `at_most`, all below the upper end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lower: Vec<BoundLowerStep>,
+}
+
+/// The kinds of [`BoundDef::kind`].
+pub const BOUND_KINDS: [&str; 6] = [
+    "entity_count",
+    "total_tokens",
+    "entity_tokens",
+    "section_tokens",
+    "section_share",
+    "edge_count",
+];
+
+/// The kinds a schema may declare for the whole mem.
+pub const MEM_BOUND_KINDS: [&str; 2] = ["entity_count", "total_tokens"];
+
+/// The kinds measured on one entity: an entity read shows them, the
+/// mem's overview the others.
+pub const ENTITY_BOUND_KINDS: [&str; 4] = [
+    "entity_tokens",
+    "section_tokens",
+    "section_share",
+    "edge_count",
+];
+
+/// One step of a bound's upper end: the value at or above which the
+/// bound stands at `level`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoundStep {
+    pub at_least: f64,
+    pub level: SignalLevel,
+}
+
+/// One step of a share's lower end: the value at or below which the
+/// bound stands at `level`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoundLowerStep {
+    pub at_most: f64,
+    pub level: SignalLevel,
+}
+
+impl BoundDef {
+    /// The step a value stands at: the highest step of the upper end it
+    /// reaches, else the furthest step of the lower end it falls to,
+    /// else none.
+    pub fn step_for(&self, value: f64) -> Option<SignalLevel> {
+        self.thresholds
+            .iter()
+            .rev()
+            .find(|t| value >= t.at_least)
+            .map(|t| t.level)
+            .or_else(|| {
+                self.lower
+                    .iter()
+                    .rev()
+                    .find(|t| value <= t.at_most)
+                    .map(|t| t.level)
+            })
+    }
+
+    /// Whether the bound is measured on one entity
+    /// ([`ENTITY_BOUND_KINDS`]) and not over a set of them.
+    pub fn is_per_entity(&self) -> bool {
+        ENTITY_BOUND_KINDS.contains(&self.kind.as_str())
+    }
+}
+
 /// Closed signal-kind vocabulary. Adding a member is a
 /// format-generation event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -304,7 +428,9 @@ pub struct SignalThreshold {
 /// violation. `warn` participates in `health --strict` like a
 /// warn-tier constraint finding; `notice` never does — that is the
 /// whole difference between the two.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SignalLevel {
     Notice,

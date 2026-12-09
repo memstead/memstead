@@ -9,6 +9,20 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **A schema declares bounds on the front of a mem.** A type, and the
+  schema manifest for the whole mem, take a `bounds:` list. The kinds
+  are a closed list: `entity_count` and `total_tokens` (of a type or of
+  the mem), `entity_tokens` (one entity), `section_tokens` (one section
+  of one entity), `section_share` (a section's share of its entity,
+  with an upper and a lower end, read from a declared entity size
+  upward) and `edge_count` (the edges of a relation set in a direction
+  on one entity). Each bound maps values to the steps `notice` and
+  `warn` by ascending thresholds. A malformed declaration refuses at
+  load and names the declaration and the fault: an unknown kind, steps
+  out of order, a section the type does not declare, a relationship
+  outside the vocabulary, a share outside zero to one, a lower end at
+  or above the upper, a part the kind needs and lacks.
+
 - **A delete on a mem with history buries, and the entity stays
   readable, findable and restorable.** On a git-branch mem every
   delete (`memstead delete`, `memstead_delete`, a deletion a proposal

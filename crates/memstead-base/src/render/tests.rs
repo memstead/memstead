@@ -622,6 +622,7 @@ fn summary_pair_falls_back_when_schema_has_no_required_sections() {
         required_outgoing: vec![],
         must_reach: vec![],
         signals: vec![],
+        bounds: Vec::new(),
         constraints: vec![],
         declared_metadata_keys: vec![],
     };

@@ -10,6 +10,13 @@
         "null"
       ]
     },
+    "bounds": {
+      "description": "Declared bounds on the whole mem (see\n[`crate::types::BoundDef`]): how many live entities it may hold\nand how many tokens they may come to together\n([`crate::types::MEM_BOUND_KINDS`]). Bounds on one type stand on\nthe type.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BoundDef"
+      }
+    },
     "community": {
       "$ref": "#/$defs/CommunityConfig"
     },
@@ -72,6 +79,104 @@
     "community"
   ],
   "$defs": {
+    "BoundDef": {
+      "description": "One declared bound: a size the front of a mem may grow to, measured\nagainst the live entities and mapped by steps to `notice` and `warn`.\nA bound is a count or a token figure with thresholds, nothing more:\nnothing is scored, and the figure is the one a read reports.\n\nThe kinds are a closed list ([`BOUND_KINDS`]):\n\n- `entity_count`: the live entities, of the type or of the mem.\n- `total_tokens`: the tokens of those entities together.\n- `entity_tokens`: the tokens of one entity of the type.\n- `section_tokens`: the tokens of one section (`section`) of one\n  entity.\n- `section_share`: that section's share of its entity's tokens, with\n  an upper end (`thresholds`) and a lower end (`lower`), read only on\n  an entity of at least `min_entity_tokens`.\n- `edge_count`: the edges of a relation set (`relationships`) in a\n  direction (`direction`) on one entity, both ends live entities of\n  the mem. An upper end only.\n\nOn a type every kind may be declared; for the whole mem (the\nmanifest's `bounds`) the two that range over all entities:\n`entity_count` and `total_tokens` ([`MEM_BOUND_KINDS`]).",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "`in` or `out`, for `edge_count`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReachDirection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "description": "One of [`BOUND_KINDS`]. Kept as written so the loader refuses an\nunknown kind by name with the closed list.",
+          "type": "string"
+        },
+        "lower": {
+          "description": "The lower end, for `section_share` only: steps with strictly\ndescending `at_most`, all below the upper end.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundLowerStep"
+          }
+        },
+        "min_entity_tokens": {
+          "description": "The entity size from which a `section_share` is read. A small\nentity's shares say nothing.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "relationships": {
+          "description": "The relation set, for `edge_count`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "section": {
+          "description": "The section key, for `section_tokens` and `section_share`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thresholds": {
+          "description": "The upper end: steps with strictly ascending `at_least`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundStep"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "BoundLowerStep": {
+      "description": "One step of a share's lower end: the value at or below which the\nbound stands at `level`.",
+      "type": "object",
+      "properties": {
+        "at_most": {
+          "type": "number",
+          "format": "double"
+        },
+        "level": {
+          "$ref": "#/$defs/SignalLevel"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_most",
+        "level"
+      ]
+    },
+    "BoundStep": {
+      "description": "One step of a bound's upper end: the value at or above which the\nbound stands at `level`.",
+      "type": "object",
+      "properties": {
+        "at_least": {
+          "type": "number",
+          "format": "double"
+        },
+        "level": {
+          "$ref": "#/$defs/SignalLevel"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_least",
+        "level"
+      ]
+    },
     "Cardinality": {
       "description": "Allowed cardinality ranges for `RelationshipDef::cardinality_per_source`.\nStringly-typed parsing rejected — typos surface at YAML load time via\n`serde`, the warning builder gets exhaustive matches, and the wire\npayload renders via `Display`.",
       "type": "string",
@@ -314,6 +419,14 @@
       "required": [
         "mode",
         "definitions"
+      ]
+    },
+    "SignalLevel": {
+      "description": "Signal levels — deliberately NOT [`ConstraintSeverity`]: a signal\nlevel is the output of a threshold, not the severity of a\nviolation. `warn` participates in `health --strict` like a\nwarn-tier constraint finding; `notice` never does — that is the\nwhole difference between the two.",
+      "type": "string",
+      "enum": [
+        "notice",
+        "warn"
       ]
     },
     "SupportWalk": {

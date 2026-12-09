@@ -43,6 +43,13 @@ pub struct SchemaManifest {
     /// fails with `SchemaLoadError::AliasTargetRelTypeNotDeclared`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias_target_rel_type: Option<String>,
+    /// Declared bounds on the whole mem (see
+    /// [`crate::types::BoundDef`]): how many live entities it may hold
+    /// and how many tokens they may come to together
+    /// ([`crate::types::MEM_BOUND_KINDS`]). Bounds on one type stand on
+    /// the type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<crate::types::BoundDef>,
 }
 
 /// One outbound cross-mem declaration — a target schema domain

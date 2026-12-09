@@ -10,6 +10,13 @@
         "type": "string"
       }
     },
+    "bounds": {
+      "description": "Declared bounds on entities of this type (see [`BoundDef`]):\nhow many there may be, how large they and their sections may\ngrow, how many edges of a relation set they may carry. Empty for\na type that declares none, and such a type reads byte-identically\nto before the key existed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BoundDef"
+      }
+    },
     "burial": {
       "description": "The type's declared burial policy (see [`BurialPolicy`]): whether\nan entity of this type that others still cite may be buried.\nAbsent means the referrer guard stands as it always did: a delete\nof a cited entity refuses. A schema without any `burial:` behaves\nbyte-identically to before the key existed.",
       "anyOf": [
@@ -187,6 +194,104 @@
     "write_rules"
   ],
   "$defs": {
+    "BoundDef": {
+      "description": "One declared bound: a size the front of a mem may grow to, measured\nagainst the live entities and mapped by steps to `notice` and `warn`.\nA bound is a count or a token figure with thresholds, nothing more:\nnothing is scored, and the figure is the one a read reports.\n\nThe kinds are a closed list ([`BOUND_KINDS`]):\n\n- `entity_count`: the live entities, of the type or of the mem.\n- `total_tokens`: the tokens of those entities together.\n- `entity_tokens`: the tokens of one entity of the type.\n- `section_tokens`: the tokens of one section (`section`) of one\n  entity.\n- `section_share`: that section's share of its entity's tokens, with\n  an upper end (`thresholds`) and a lower end (`lower`), read only on\n  an entity of at least `min_entity_tokens`.\n- `edge_count`: the edges of a relation set (`relationships`) in a\n  direction (`direction`) on one entity, both ends live entities of\n  the mem. An upper end only.\n\nOn a type every kind may be declared; for the whole mem (the\nmanifest's `bounds`) the two that range over all entities:\n`entity_count` and `total_tokens` ([`MEM_BOUND_KINDS`]).",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "`in` or `out`, for `edge_count`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReachDirection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "description": "One of [`BOUND_KINDS`]. Kept as written so the loader refuses an\nunknown kind by name with the closed list.",
+          "type": "string"
+        },
+        "lower": {
+          "description": "The lower end, for `section_share` only: steps with strictly\ndescending `at_most`, all below the upper end.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundLowerStep"
+          }
+        },
+        "min_entity_tokens": {
+          "description": "The entity size from which a `section_share` is read. A small\nentity's shares say nothing.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "relationships": {
+          "description": "The relation set, for `edge_count`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "section": {
+          "description": "The section key, for `section_tokens` and `section_share`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thresholds": {
+          "description": "The upper end: steps with strictly ascending `at_least`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundStep"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "BoundLowerStep": {
+      "description": "One step of a share's lower end: the value at or below which the\nbound stands at `level`.",
+      "type": "object",
+      "properties": {
+        "at_most": {
+          "type": "number",
+          "format": "double"
+        },
+        "level": {
+          "$ref": "#/$defs/SignalLevel"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_most",
+        "level"
+      ]
+    },
+    "BoundStep": {
+      "description": "One step of a bound's upper end: the value at or above which the\nbound stands at `level`.",
+      "type": "object",
+      "properties": {
+        "at_least": {
+          "type": "number",
+          "format": "double"
+        },
+        "level": {
+          "$ref": "#/$defs/SignalLevel"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_least",
+        "level"
+      ]
+    },
     "BurialPolicy": {
       "description": "A type's declared **burial policy**: whether an entity of this type\nmay be buried while entities in writable mems still cite it. Burial is\nwhat a delete does on a mem whose storage keeps history; on a storage\nthat holds one state a delete is final, and the referrer guard stands\nthere whatever this declares.\n\n`cited` takes one of three values. `refuse` is the default and the\nbehaviour of a schema that declares nothing: the delete refuses\n`HAS_INCOMING_REFS` until the citations are cut. `allow` buries the\ncited entity; the citing entities are not rewritten and their edges\nresolve to the buried entity. `check` buries it only when the entity\ncarries a fresh confirming check of `check_kind` on its current\ncontent, recorded by an identity that wrote none of it: the standing\nthe self-check transition gate reads. An uncited entity is buried\nfreely under every value.\n\nValidated at schema load ([`crate::loader`]): `cited` one of the\nthree, `check_kind` present exactly under `check` and an engine kind\nor a well-formed `x-` kind. `cited` is kept as written so the loader\ncan refuse a value outside the three by name, with the allowed set.",
       "type": "object",

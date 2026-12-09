@@ -171,6 +171,19 @@ pub enum SchemaLoadError {
         reason: String,
     },
 
+    /// A `bounds:` declaration the engine cannot measure as written:
+    /// an unknown kind, steps out of order, a section the type does not
+    /// declare, a relationship outside the vocabulary, a share outside
+    /// zero to one, a lower end above the upper, a part the kind needs
+    /// and lacks or does not read.
+    #[error("{scope} bound `{kind}` is invalid: {reason}")]
+    InvalidBound {
+        /// `type '<name>'`, or `the mem's` for a manifest-level bound.
+        scope: String,
+        kind: String,
+        reason: String,
+    },
+
     /// A metadata field's `value_pattern` is not a valid regular
     /// expression.
     #[error(
@@ -902,6 +915,9 @@ fn load_with_context(
         .iter()
         .map(|d| d.name.clone())
         .collect();
+
+    // The bounds declared for the whole mem.
+    validate_bounds("the mem's", &manifest.bounds, None, &rel_names, &mut errors);
 
     // Validate that the schema-level alias_target_rel_type pointer (if
     // set) names a declared rel-type. The synthesis pass later relies
@@ -1860,6 +1876,13 @@ fn validate_type(
     validate_due(td, rel_names, available_rels, errors);
     validate_resolution(td, errors);
     validate_burial(td, errors);
+    validate_bounds(
+        &format!("type '{}'", td.name),
+        &td.bounds,
+        Some(td),
+        rel_names,
+        errors,
+    );
     validate_catch_all(td, errors);
     validate_field_references(td, errors);
     validate_metadata_defaults(td, errors);
@@ -2604,6 +2627,186 @@ fn validate_resolution(td: &TypeDefinition, errors: &mut Vec<SchemaLoadError>) {
                          kind (lowercase letters, digits, hyphens)"
                     .to_string(),
             });
+        }
+    }
+}
+
+/// The declared bounds of one scope: a type (`td` given) or the whole
+/// mem. Every fault is named with the declaration it stands in.
+pub(crate) fn validate_bounds(
+    scope: &str,
+    bounds: &[crate::types::BoundDef],
+    td: Option<&TypeDefinition>,
+    rel_names: &HashSet<String>,
+    errors: &mut Vec<SchemaLoadError>,
+) {
+    use crate::types::{BOUND_KINDS, MEM_BOUND_KINDS};
+    // What a bound is about: kind, section, relation set, direction.
+    type About = (
+        String,
+        Option<String>,
+        Vec<String>,
+        Option<crate::types::ReachDirection>,
+    );
+    let mut seen: Vec<About> = Vec::new();
+    for bound in bounds {
+        let mut fault = |reason: String| {
+            errors.push(SchemaLoadError::InvalidBound {
+                scope: scope.to_string(),
+                kind: bound.kind.clone(),
+                reason,
+            });
+        };
+        let kind = bound.kind.as_str();
+        if !BOUND_KINDS.contains(&kind) {
+            fault(format!(
+                "unknown kind; the kinds are: {}",
+                BOUND_KINDS.join(", ")
+            ));
+            continue;
+        }
+        if td.is_none() && !MEM_BOUND_KINDS.contains(&kind) {
+            fault(format!(
+                "this kind is measured on one entity or one type and is declared on a type; \
+                 for the whole mem the kinds are: {}",
+                MEM_BOUND_KINDS.join(", ")
+            ));
+            continue;
+        }
+        let key = (
+            bound.kind.clone(),
+            bound.section.clone(),
+            {
+                let mut rels = bound.relationships.clone();
+                rels.sort();
+                rels
+            },
+            bound.direction,
+        );
+        if seen.contains(&key) {
+            fault("declared twice for the same thing".to_string());
+            continue;
+        }
+        seen.push(key);
+
+        // The parts each kind reads, and no other.
+        let wants_section = matches!(kind, "section_tokens" | "section_share");
+        match (&bound.section, wants_section) {
+            (None, true) => fault("needs a `section`".to_string()),
+            (Some(_), false) => fault("reads no `section`".to_string()),
+            (Some(section), true) => {
+                if let Some(td) = td
+                    && !td.sections.iter().any(|s| s.key == *section)
+                {
+                    fault(format!(
+                        "section `{section}` is not declared by the type; its sections are: {}",
+                        td.sections
+                            .iter()
+                            .map(|s| s.key.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            (None, false) => {}
+        }
+        let wants_edges = kind == "edge_count";
+        if wants_edges {
+            if bound.relationships.is_empty() {
+                fault("needs `relationships`, the relation set it counts".to_string());
+            }
+            if bound.direction.is_none() {
+                fault("needs a `direction`: in or out".to_string());
+            }
+            for name in &bound.relationships {
+                if !rel_names.contains(name) {
+                    fault(format!(
+                        "relationship `{name}` is not in the schema's vocabulary"
+                    ));
+                }
+            }
+        } else if !bound.relationships.is_empty() || bound.direction.is_some() {
+            fault("reads no `relationships` and no `direction`".to_string());
+        }
+        let is_share = kind == "section_share";
+        match (bound.min_entity_tokens, is_share) {
+            (None, true) => fault(
+                "needs `min_entity_tokens`, the entity size from which the share is read"
+                    .to_string(),
+            ),
+            (Some(_), false) => fault("reads no `min_entity_tokens`".to_string()),
+            _ => {}
+        }
+        if !is_share && !bound.lower.is_empty() {
+            fault("has an upper end only: `lower` is read on a section share".to_string());
+        }
+
+        // The steps.
+        if bound.thresholds.is_empty() && (!is_share || bound.lower.is_empty()) {
+            fault(if is_share {
+                "needs at least one step, in `thresholds` or in `lower`".to_string()
+            } else {
+                "needs at least one step in `thresholds`".to_string()
+            });
+        }
+        let in_range = |v: f64| {
+            if is_share {
+                (0.0..=1.0).contains(&v)
+            } else {
+                v >= 0.0 && v.fract() == 0.0
+            }
+        };
+        let range = if is_share {
+            "a share lies between 0 and 1"
+        } else {
+            "a count or a token figure is a whole number, zero or more"
+        };
+        for step in &bound.thresholds {
+            if !in_range(step.at_least) {
+                fault(format!(
+                    "`at_least: {}` is out of range: {range}",
+                    step.at_least
+                ));
+            }
+        }
+        for step in &bound.lower {
+            if !in_range(step.at_most) {
+                fault(format!(
+                    "`at_most: {}` is out of range: {range}",
+                    step.at_most
+                ));
+            }
+        }
+        if bound
+            .thresholds
+            .windows(2)
+            .any(|w| w[1].at_least <= w[0].at_least || w[1].level <= w[0].level)
+        {
+            fault(
+                "the steps of `thresholds` must ascend: each `at_least` above the one before, \
+                 `notice` before `warn`"
+                    .to_string(),
+            );
+        }
+        if bound
+            .lower
+            .windows(2)
+            .any(|w| w[1].at_most >= w[0].at_most || w[1].level <= w[0].level)
+        {
+            fault(
+                "the steps of `lower` must descend: each `at_most` below the one before, \
+                 `notice` before `warn`"
+                    .to_string(),
+            );
+        }
+        if let (Some(lowest_upper), Some(highest_lower)) = (
+            bound.thresholds.iter().map(|t| t.at_least).reduce(f64::min),
+            bound.lower.iter().map(|t| t.at_most).reduce(f64::max),
+        ) && highest_lower >= lowest_upper
+        {
+            fault(format!(
+                "the lower end ({highest_lower}) lies at or above the upper end ({lowest_upper})"
+            ));
         }
     }
 }
