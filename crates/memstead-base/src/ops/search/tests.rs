@@ -1116,6 +1116,28 @@ fn list_entities() {
     assert!(result.total_tokens > 0);
 }
 
+/// A character that changes its byte length when lowercased sits before
+/// or inside the match. The cut used to be made with offsets of the
+/// lowercased text and landed inside a character: a panic that left an
+/// MCP search unanswered.
+#[test]
+fn build_snippet_survives_characters_that_change_length_when_lowercased() {
+    assert_eq!(
+        build_snippet("İstanbul ĲSSEL Łódź", "ĳssel"),
+        "İstanbul **ĲSSEL** Łódź"
+    );
+    assert_eq!(
+        build_snippet("İİİ engine room", "ENGINE"),
+        "İİİ **engine** room"
+    );
+    // A match that ends inside the lowercased form of one character
+    // takes the whole character.
+    assert_eq!(build_snippet("xİy", "xi"), "**xİ**y");
+    // No match, and an empty query, fall back to the head of the text.
+    assert_eq!(build_snippet("İstanbul", "zzz"), "İstanbul");
+    assert_eq!(build_snippet("İstanbul", ""), "İstanbul");
+}
+
 #[test]
 fn build_snippet_basic() {
     let content = "The graph engine processes queries efficiently.";

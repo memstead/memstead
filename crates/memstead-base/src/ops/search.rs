@@ -1060,13 +1060,41 @@ fn snippet_for(
 }
 
 /// Build a snippet showing context around the match.
+///
+/// The match is found in the lowercased text and cut out of the
+/// original, and the two do not share byte offsets: a character can
+/// change its length when lowercased (`İ` grows by a byte), and the
+/// query's own length is not the matched text's. So every byte of the
+/// lowercased form remembers the offset of the character it came from,
+/// and the cut is made on those.
 pub(crate) fn build_snippet(content: &str, query: &str) -> String {
-    let lower = content.to_lowercase();
     let lower_query = query.to_lowercase();
-    let pos = match lower.find(&lower_query) {
-        Some(p) => p,
-        None => return content.chars().take(100).collect(),
+    let mut lower = String::with_capacity(content.len());
+    let mut origin: Vec<usize> = Vec::with_capacity(content.len());
+    for (offset, ch) in content.char_indices() {
+        for lowered in ch.to_lowercase() {
+            lower.push(lowered);
+            origin.extend(std::iter::repeat_n(offset, lowered.len_utf8()));
+        }
+    }
+    let found = if lower_query.is_empty() {
+        None
+    } else {
+        lower.find(&lower_query)
     };
+    let Some(found) = found else {
+        return content.chars().take(100).collect();
+    };
+    let pos = origin[found];
+    // The match ends where the first character begins that it does not
+    // reach into: a match ending inside the lowercased form of one
+    // character takes that whole character.
+    let last = origin[found + lower_query.len() - 1];
+    let end_of_match = content[last..]
+        .char_indices()
+        .nth(1)
+        .map(|(i, _)| last + i)
+        .unwrap_or(content.len());
 
     let context = 50;
     let start = content[..pos]
@@ -1075,7 +1103,6 @@ pub(crate) fn build_snippet(content: &str, query: &str) -> String {
         .nth(context)
         .map(|(i, _)| i)
         .unwrap_or(0);
-    let end_of_match = pos + query.len();
     let end = content[end_of_match..]
         .char_indices()
         .nth(context)

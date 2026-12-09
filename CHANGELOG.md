@@ -109,6 +109,15 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   An installed mem answers `memstead entity <id> --provenance` for the
   carried entities as before.
 
+### Fixed
+
+- **A search no longer panics on a title or section whose characters
+  change length when lowercased.** The summary snippet was cut with
+  byte offsets of the lowercased text (`İ` grows by a byte there), so a
+  match after such a character could land inside another one. Over MCP
+  the call was never answered. The cut is now made on the original
+  text's own offsets.
+
 ### Security
 
 - **`serde_json` 1.0.157 and `curve25519-dalek` 5.1.0.** The lock moves
