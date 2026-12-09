@@ -441,8 +441,9 @@ A mem that agents keep filling grows without end unless its schema says
 how large it should be. A **bound** is that statement: a count or a token
 figure with thresholds, declared per type and for the whole mem. The
 engine measures each bound against the live entities and shows how full
-the mem stands wherever a writer looks before writing. Nothing is
-refused on a bound declared this way: the steps are `notice` and `warn`.
+the mem stands wherever a writer looks before writing. The steps
+`notice` and `warn` announce and refuse nothing; a bound that also
+declares a `limit` refuses the write that would grow past it (below).
 
 On a type (`types/<name>.yaml`), one bound of each kind:
 
@@ -454,6 +455,8 @@ bounds:
     thresholds:
       - { at_least: 300, level: notice }
       - { at_least: 400, level: warn }
+    # Optional, on any kind: the value no write may grow past.
+    limit: 500
   # Their tokens together.
   - kind: total_tokens
     thresholds:
@@ -548,6 +551,37 @@ workspace that writes it.
   `notice` never does. Neither can be acknowledged: the way out of a
   bound is to make room or to declare other numbers.
 
+**A limit refuses.** Any bound may add `limit`, a number at or above its
+steps (a bound may also declare a limit and no step). A write that would
+leave the value above the limit, and higher than it stood before, is
+refused with `BOUND_EXCEEDED` before anything is written. A value at the
+limit is within it. The details carry `kind`, `scope`, `limit`,
+`value_before`, `value_after` and `exits`: the ways out, from the closed
+vocabulary `remove_entities`, `shrink_content`, `split_entity` and
+`remove_edges` (the split of an entity is named only where one more
+entity would fit). The engine never chooses what leaves.
+
+- The rule is growth. A write that lowers a value or keeps it passes,
+  however far above the limit the mem stands, so a full mem can always
+  be worked on and worked down. A mem comes to stand above a limit by a
+  switch to a schema with a lower one; it then loads and reads as
+  before, every surface above serves the bound with its `limit` and the
+  step `over`, and `health --strict` fails on it.
+- It is asked on create, update, relate and retype, on the three batch
+  forms (judged on their net effect, landing whole or not at all), on a
+  create onto a buried id, on a proposal merge and on the conflict
+  resolution. The rehearsal (`--dry-run`, `dry_run`) answers with the
+  refusal the real call would give. A rename and a delete are not
+  judged, and no read, load, pull, fetch, install or schema switch
+  refuses on a bound.
+- The standing is read beforehand where the steps are read: the
+  overview's entry for the mem (counts and totals), the entity read
+  (the entity's own), `memstead health --include bounds`, and the
+  schema reply or `memstead type` for the declared numbers.
+- Declare a limit where an oversize front costs every reader, and leave
+  room between `warn` and the limit: the warning is what lets a writer
+  make room before it is refused.
+
 A schema that declares no bound changes nothing on any of these
 surfaces. Bounds are declared in the schema and nowhere else: a mem that
 needs other numbers pins a schema that declares them. The loader
@@ -555,7 +589,8 @@ validates the declaration at install and names the declaration and the
 fault: an unknown kind, steps out of order, a section the type does not
 declare, a relationship outside the vocabulary, a share outside zero to
 one, a lower end at or above the upper, a part a kind needs and lacks
-(`section_share` without `min_entity_tokens`) or does not read.
+(`section_share` without `min_entity_tokens`) or does not read, a limit
+below a step or outside the kind's range.
 
 ## 9. Declare a section's markdown shape
 

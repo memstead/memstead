@@ -927,6 +927,10 @@ staleness_threshold_days: 180
 #                              thresholds:
 #                                - { at_least: 300, level: notice }
 #                                - { at_least: 400, level: warn }
+#                              limit: 500
+#                        A bound with a `limit` refuses the write that
+#                        would grow past it (`BOUND_EXCEEDED`); without
+#                        one it announces and refuses nothing.
 # REQUIRED (it may be an empty list). Prose guidance served to agents
 # writing entities of this type.
 write_rules:
