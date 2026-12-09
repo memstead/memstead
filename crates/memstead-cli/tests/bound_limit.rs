@@ -1,0 +1,1005 @@
+//! The limit of a declared bound: a write that would leave the value
+//! above the limit and higher than it stood before is refused with
+//! `BOUND_EXCEEDED`, and a write that lowers a value or keeps it passes.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+fn memstead() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_memstead"));
+    cmd.env_remove("MEMSTEAD_IDENTITY");
+    cmd
+}
+
+fn run(ws: &Path, args: &[&str]) -> std::process::Output {
+    memstead()
+        .current_dir(ws)
+        .args(args)
+        .arg("--quiet")
+        .output()
+        .unwrap()
+}
+
+fn ok(ws: &Path, args: &[&str]) -> String {
+    let out = run(ws, args);
+    assert!(
+        out.status.success(),
+        "`memstead {}` failed:\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+/// A mem-repo workspace whose package `widgets` has two types, `note`
+/// and `task` (a copy of the scaffold's one), with `type_bounds` on
+/// `note`, `task_bounds` on `task` and `mem_bounds` on the mem, and a
+/// mem `kept` pinned to it. Cited entities may be buried, so a test can
+/// make room whatever points at what.
+fn workspace(root: &Path, type_bounds: &str, task_bounds: &str, mem_bounds: &str) -> PathBuf {
+    let ws = root.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["mem-repo", "init", "."]);
+    ok(&ws, &["workspace", "allow-create", "--schema", "*", "*"]);
+    ok(&ws, &["schema", "new", "widgets"]);
+    package(&ws, type_bounds, task_bounds, mem_bounds);
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    ws
+}
+
+/// Write the two type files and the manifest's bounds into the
+/// scaffolded package folder.
+fn package(ws: &Path, type_bounds: &str, task_bounds: &str, mem_bounds: &str) {
+    let note = ws.join("widgets/types/note.yaml");
+    let pristine = ws.join("widgets/types/note.pristine");
+    if !pristine.exists() {
+        fs::copy(&note, &pristine).unwrap();
+        let manifest = ws.join("widgets/schema.yaml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            text.replace("types:\n  - note\n", "types:\n  - note\n  - task\n"),
+        )
+        .unwrap();
+        fs::copy(&manifest, ws.join("widgets/schema.pristine")).unwrap();
+    }
+    let base = fs::read_to_string(&pristine).unwrap();
+    let burial = "burial:\n  cited: allow\n";
+    fs::write(&note, format!("{base}{burial}{type_bounds}")).unwrap();
+    fs::write(
+        ws.join("widgets/types/task.yaml"),
+        format!(
+            "{}{burial}{task_bounds}",
+            base.replace("name: note", "name: task")
+        ),
+    )
+    .unwrap();
+    let manifest = fs::read_to_string(ws.join("widgets/schema.pristine")).unwrap();
+    fs::write(
+        ws.join("widgets/schema.yaml"),
+        format!("{manifest}{mem_bounds}"),
+    )
+    .unwrap();
+}
+
+const SHORT: &str = "summary=One line.";
+const LONG: &str = "summary=A line that says a good deal more than the first one did, so that \
+the entity grows past forty tokens in its body and the bound on its size is reached by it.";
+
+fn create_args<'a>(kind: &'a str, title: &'a str, section: &'a str) -> Vec<&'a str> {
+    vec![
+        "create",
+        "--mem",
+        "kept",
+        "--type",
+        kind,
+        "--title",
+        title,
+        "--section",
+        section,
+        "--note",
+        "seed",
+    ]
+}
+
+fn create(ws: &Path, kind: &str, title: &str, section: &str) -> String {
+    ok(ws, &create_args(kind, title, section))
+}
+
+/// The refusal a command ends with, as its JSON envelope.
+fn refusal(ws: &Path, args: &[&str]) -> Value {
+    let mut all = args.to_vec();
+    all.push("--json");
+    let out = run(ws, &all);
+    assert!(
+        !out.status.success(),
+        "`memstead {}` landed and should have been refused:\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let start = text
+        .find("{\"code\"")
+        .unwrap_or_else(|| panic!("no envelope in: {text}"));
+    serde_json::Deserializer::from_str(&text[start..])
+        .into_iter::<Value>()
+        .next()
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+/// Assert that `envelope` is `BOUND_EXCEEDED` for `kind` with every
+/// detail the refusal carries, and return its details.
+fn exceeded(envelope: &Value, kind: &str) -> Value {
+    assert_eq!(envelope["code"], "BOUND_EXCEEDED", "{envelope}");
+    let d = &envelope["details"];
+    assert_eq!(d["kind"], kind, "{envelope}");
+    for key in ["scope", "limit", "value_after", "exits"] {
+        assert!(!d[key].is_null(), "the refusal names `{key}`: {envelope}");
+    }
+    assert!(
+        d.as_object().unwrap().contains_key("value_before"),
+        "the refusal names the value before: {envelope}"
+    );
+    assert_eq!(d["scope"]["mem"], "kept", "{envelope}");
+    let (limit, after) = (
+        d["limit"].as_f64().unwrap(),
+        d["value_after"].as_f64().unwrap(),
+    );
+    assert!(
+        after > limit,
+        "the value would lie above the limit: {envelope}"
+    );
+    if let Some(before) = d["value_before"].as_f64() {
+        assert!(after > before, "the value would have grown: {envelope}");
+    }
+    let exits: Vec<&str> = d["exits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_str().unwrap())
+        .collect();
+    assert!(!exits.is_empty(), "{envelope}");
+    for exit in exits {
+        assert!(
+            [
+                "remove_entities",
+                "shrink_content",
+                "split_entity",
+                "remove_edges"
+            ]
+            .contains(&exit),
+            "`{exit}` is of the closed vocabulary: {envelope}"
+        );
+    }
+    d.clone()
+}
+
+/// What a refused write must leave as it was: the tip of the mem's
+/// branch, the roster with every hash, the burial records and every
+/// bound's value.
+fn state(ws: &Path) -> String {
+    let tip = Command::new("git")
+        .arg("--git-dir")
+        .arg(ws.join("mem-repo/.git"))
+        .args(["rev-parse", "refs/heads/kept"])
+        .output()
+        .unwrap();
+    format!(
+        "{}\n{}\n{}\n{}",
+        String::from_utf8_lossy(&tip.stdout),
+        ok(ws, &["list", "--mem", "kept", "--json"]),
+        layers(ws),
+        ok(ws, &["overview"])
+            .lines()
+            .filter(|l| l.contains("**Bound:**"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// Every hit of a search over both layers as `id layer`, sorted: the
+/// front and the burial records. (The reply's facet maps are served in
+/// no fixed key order, so the reply is not compared as text.)
+fn layers(ws: &Path) -> String {
+    let reply: Value =
+        serde_json::from_str(&ok(ws, &["search", "line", "--include-buried", "--json"])).unwrap();
+    let mut rows: Vec<String> = reply["hits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|h| format!("{} {}", h["id"], h["layer"]))
+        .collect();
+    rows.sort();
+    rows.join("\n")
+}
+
+/// Run `args`, expect `BOUND_EXCEEDED` for `kind`, and check that the
+/// refused write left nothing behind. Returns the details.
+fn refused(ws: &Path, args: &[&str], kind: &str) -> Value {
+    let before = state(ws);
+    let details = exceeded(&refusal(ws, args), kind);
+    assert_eq!(before, state(ws), "a refused write lands nothing");
+    details
+}
+
+fn file(ws: &Path, name: &str, body: &str) -> String {
+    let path = ws.join(name);
+    fs::write(&path, body).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// A limit is declared beside the steps or alone; one that lies below a
+/// step, or outside the kind's range, refuses at load.
+#[test]
+fn a_limit_is_declared_beside_the_steps_and_a_malformed_one_refuses_at_load() {
+    let root = TempDir::new().unwrap();
+    let ws = root.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["mem-repo", "init", "."]);
+    ok(&ws, &["workspace", "allow-create", "--schema", "*", "*"]);
+    ok(&ws, &["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let pristine = fs::read_to_string(&note).unwrap();
+    for (bounds, fault) in [
+        (
+            "bounds:\n  - kind: entity_count\n    thresholds:\n      - { at_least: 5, level: warn }\n    limit: 4\n",
+            "lies below a step",
+        ),
+        (
+            "bounds:\n  - kind: entity_count\n    limit: 2.5\n",
+            "`limit: 2.5` is out of range",
+        ),
+        (
+            "bounds:\n  - kind: section_share\n    section: summary\n    min_entity_tokens: 30\n    limit: 1.5\n",
+            "`limit: 1.5` is out of range",
+        ),
+        (
+            "bounds:\n  - kind: section_share\n    section: summary\n    min_entity_tokens: 30\n    lower:\n      - { at_most: 0.2, level: notice }\n    limit: 0.2\n",
+            "at or below the lower end",
+        ),
+    ] {
+        fs::write(&note, format!("{pristine}{bounds}")).unwrap();
+        let out = run(&ws, &["schema", "validate", "widgets"]);
+        let text = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            !out.status.success()
+                && text.contains("SCHEMA_VALIDATION_FAILED")
+                && text.contains("type 'note' bound")
+                && text.contains(fault),
+            "`{bounds}` refuses naming `{fault}`: {text}"
+        );
+    }
+    // A limit alone, and one at the last step, are well formed.
+    fs::write(
+        &note,
+        format!(
+            "{pristine}bounds:\n  - kind: entity_count\n    thresholds:\n      - {{ at_least: 3, level: warn }}\n    limit: 3\n  - kind: entity_tokens\n    limit: 400\n"
+        ),
+    )
+    .unwrap();
+    ok(&ws, &["schema", "validate", "widgets"]);
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    let words = ok(&ws, &["type", "note", "--mem", "kept"]);
+    assert!(
+        words.contains("- entity_count: warn from 3, limit 3")
+            && words.contains("- entity_tokens: limit 400"),
+        "the type's words state the limits: {words}"
+    );
+}
+
+/// The count of a type and of the mem: a create, a batch create, a
+/// retype into the type and a create onto a buried id refuse past the
+/// limit, a value at the limit is within it, and the exit works.
+#[test]
+fn the_entity_count_refuses_growth_past_its_limit_on_every_route() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_count\n    thresholds:\n      - { at_least: 2, level: notice }\n    limit: 3\n",
+        "bounds:\n  - kind: entity_count\n    limit: 1\n",
+        "",
+    );
+    for title in ["A", "B", "C"] {
+        create(&ws, "note", title, SHORT);
+    }
+    // The standing and the limit are read before any write.
+    let overview = ok(&ws, &["overview"]);
+    assert!(
+        overview.contains(
+            "**Bound:** entity_count of type note in kept: 3 (notice from 2, limit 3), step notice"
+        ),
+        "{overview}"
+    );
+    // create, and its rehearsal with the same envelope.
+    let d = refused(&ws, &create_args("note", "D", SHORT), "entity_count");
+    assert_eq!(d["scope"]["type"], "note");
+    assert_eq!(
+        (
+            d["limit"].as_u64(),
+            d["value_before"].as_u64(),
+            d["value_after"].as_u64()
+        ),
+        (Some(3), Some(3), Some(4))
+    );
+    assert_eq!(d["exits"], serde_json::json!(["remove_entities"]));
+    let mut rehearsal = create_args("note", "D", SHORT);
+    rehearsal.push("--dry-run");
+    assert_eq!(
+        refusal(&ws, &rehearsal),
+        refusal(&ws, &create_args("note", "D", SHORT)),
+        "the rehearsal answers with the real call's envelope"
+    );
+    // batch create: judged whole, nothing of it lands.
+    let creates = file(
+        &ws,
+        "creates.json",
+        r#"{"creates":[{"mem":"kept","title":"T1","entity_type":"task","sections":{"summary":"One line."},"note":"seed"},{"mem":"kept","title":"D","entity_type":"note","sections":{"summary":"One line."},"note":"seed"}]}"#,
+    );
+    refused(&ws, &["batch-create", "--from", &creates], "entity_count");
+    let mut rehearsal = vec!["batch-create", "--from", creates.as_str(), "--dry-run"];
+    exceeded(&refusal(&ws, &rehearsal), "entity_count");
+    rehearsal.pop();
+    // The other type has room for one; the mem for two more.
+    create(&ws, "task", "T1", SHORT);
+    let d = refused(&ws, &create_args("task", "T2", SHORT), "entity_count");
+    assert_eq!(d["scope"]["type"], "task");
+    // retype: a note that becomes a task joins the task count.
+    let d = refused(
+        &ws,
+        &[
+            "retype",
+            "kept--a",
+            "--type",
+            "task",
+            "--auto-hash",
+            "--note",
+            "move",
+        ],
+        "entity_count",
+    );
+    assert_eq!(d["scope"]["type"], "task");
+    exceeded(
+        &refusal(
+            &ws,
+            &[
+                "retype",
+                "kept--a",
+                "--type",
+                "task",
+                "--auto-hash",
+                "--note",
+                "move",
+                "--dry-run",
+            ],
+        ),
+        "entity_count",
+    );
+    // The exit the refusal names: remove an entity, and the same write lands.
+    ok(&ws, &["delete", "kept--c", "--note", "room"]);
+    create(&ws, "note", "D", SHORT);
+    // A create onto the buried id would bring the fourth note back.
+    let d = refused(&ws, &create_args("note", "C", SHORT), "entity_count");
+    assert_eq!(d["value_after"].as_u64(), Some(4));
+    ok(&ws, &["delete", "kept--d", "--note", "room"]);
+    create(&ws, "note", "C", SHORT);
+}
+
+/// The bounds declared for the whole mem refuse as a type's do, and
+/// name the mem alone.
+#[test]
+fn the_mems_own_count_and_total_refuse_growth_past_their_limits() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "",
+        "",
+        "bounds:\n  - kind: entity_count\n    limit: 2\n",
+    );
+    create(&ws, "note", "A", SHORT);
+    create(&ws, "task", "T", SHORT);
+    let d = refused(&ws, &create_args("note", "B", SHORT), "entity_count");
+    assert!(
+        d["scope"]["type"].is_null(),
+        "the mem's bound names no type: {d}"
+    );
+    assert_eq!(d["exits"], serde_json::json!(["remove_entities"]));
+    // A retype moves an entity between types and leaves the mem's count.
+    ok(
+        &ws,
+        &[
+            "retype",
+            "kept--a",
+            "--type",
+            "task",
+            "--auto-hash",
+            "--note",
+            "move",
+        ],
+    );
+
+    let second = TempDir::new().unwrap();
+    let ws = workspace(
+        second.path(),
+        "",
+        "",
+        "bounds:\n  - kind: total_tokens\n    limit: 40\n",
+    );
+    create(&ws, "note", "A", SHORT);
+    create(&ws, "task", "T", SHORT);
+    let d = refused(&ws, &create_args("task", "U", LONG), "total_tokens");
+    assert!(d["scope"]["type"].is_null(), "{d}");
+    // The exit: shrink or remove, and the same write lands.
+    ok(&ws, &["delete", "kept--a", "--note", "room"]);
+    ok(&ws, &["delete", "kept--t", "--note", "room"]);
+    create(&ws, "task", "U", SHORT);
+}
+
+/// The token kinds: the total of a type, the size of one entity, the
+/// size of a section and a section's share refuse growth past their
+/// limits on create, update and the batch forms; a share is judged only
+/// from the declared entity size upward.
+#[test]
+fn the_token_kinds_refuse_growth_past_their_limits_on_every_route() {
+    let root = TempDir::new().unwrap();
+    // total_tokens of a type.
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: total_tokens\n    limit: 40\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    create(&ws, "note", "B", SHORT);
+    let d = refused(&ws, &create_args("note", "C", LONG), "total_tokens");
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["remove_entities", "shrink_content"])
+    );
+    let grow = [
+        "update",
+        "kept--b",
+        "--section",
+        LONG,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    refused(&ws, &grow, "total_tokens");
+    let mut rehearsal = grow.to_vec();
+    rehearsal.push("--dry-run");
+    assert_eq!(refusal(&ws, &rehearsal), refusal(&ws, &grow));
+    let updates = file(
+        &ws,
+        "updates.json",
+        &format!(
+            r#"{{"updates":[{{"id":"kept--a","auto_hash":true,"sections":{{"summary":"{}"}},"note":"grow"}}]}}"#,
+            LONG.trim_start_matches("summary=")
+        ),
+    );
+    refused(&ws, &["batch-update", "--from", &updates], "total_tokens");
+    exceeded(
+        &refusal(&ws, &["batch-update", "--from", &updates, "--dry-run"]),
+        "total_tokens",
+    );
+    // A task is of another type and takes no part in the note total.
+    create(&ws, "task", "T", LONG);
+
+    // entity_tokens and section_tokens.
+    let second = TempDir::new().unwrap();
+    let ws = workspace(
+        second.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 30\n",
+        "bounds:\n  - kind: section_tokens\n    section: summary\n    limit: 20\n",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    let d = refused(&ws, &create_args("note", "B", LONG), "entity_tokens");
+    assert_eq!(d["scope"]["entity"], "kept--b");
+    assert!(
+        d["value_before"].is_null(),
+        "a new entity stood at nothing: {d}"
+    );
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["shrink_content", "split_entity"])
+    );
+    let grow = [
+        "update",
+        "kept--a",
+        "--section",
+        LONG,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    let d = refused(&ws, &grow, "entity_tokens");
+    assert_eq!(d["scope"]["entity"], "kept--a");
+    assert!(d["value_before"].as_u64().is_some(), "{d}");
+    create(&ws, "task", "T", SHORT);
+    let d = refused(
+        &ws,
+        &[
+            "update",
+            "kept--t",
+            "--section",
+            LONG,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+        "section_tokens",
+    );
+    assert_eq!(d["scope"]["section"], "summary");
+    // The other section is not bounded: the same words land there.
+    let details = LONG.replacen("summary=", "details=", 1);
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--t",
+            "--section",
+            &details,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+    );
+
+    // section_share, from the declared entity size upward.
+    let third = TempDir::new().unwrap();
+    let ws = workspace(
+        third.path(),
+        "bounds:\n  - kind: section_share\n    section: summary\n    min_entity_tokens: 30\n    limit: 0.6\n",
+        "",
+        "",
+    );
+    // A small entity's share is not read: it is all summary and lands.
+    create(&ws, "note", "A", SHORT);
+    let d = refused(&ws, &create_args("note", "B", LONG), "section_share");
+    assert_eq!(d["scope"]["section"], "summary");
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["shrink_content", "split_entity"])
+    );
+    refused(
+        &ws,
+        &[
+            "update",
+            "kept--a",
+            "--section",
+            LONG,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+        "section_share",
+    );
+}
+
+/// The edge count: the write that adds the edge refuses and names the
+/// entity, at either end, by every verb that adds an edge; removing an
+/// edge lets the same write land.
+#[test]
+fn the_edge_count_refuses_the_write_that_adds_the_edge_at_either_end() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    limit: 1\n",
+        "bounds:\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: in\n    limit: 1\n",
+        "",
+    );
+    for title in ["A", "B", "C"] {
+        create(&ws, "note", title, SHORT);
+    }
+    create(&ws, "task", "T", SHORT);
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    // relate, at the source.
+    let second = [
+        "relate",
+        "kept--a",
+        "RELATES_TO",
+        "kept--c",
+        "--note",
+        "cite",
+    ];
+    let d = refused(&ws, &second, "edge_count");
+    assert_eq!(d["scope"]["entity"], "kept--a");
+    assert_eq!(d["scope"]["direction"], "out");
+    assert_eq!(
+        d["scope"]["relationships"],
+        serde_json::json!(["RELATES_TO"])
+    );
+    assert_eq!(d["exits"], serde_json::json!(["remove_edges"]));
+    let mut rehearsal = second.to_vec();
+    rehearsal.push("--dry-run");
+    assert_eq!(refusal(&ws, &rehearsal), refusal(&ws, &second));
+    // batch relate.
+    let relates = file(
+        &ws,
+        "relates.json",
+        r#"{"relates":[{"from":"kept--a","rel_type":"RELATES_TO","to":"kept--c","note":"cite"}]}"#,
+    );
+    refused(&ws, &["batch-relate", "--from", &relates], "edge_count");
+    exceeded(
+        &refusal(&ws, &["batch-relate", "--from", &relates, "--dry-run"]),
+        "edge_count",
+    );
+    // update with a declared relation.
+    refused(
+        &ws,
+        &[
+            "update",
+            "kept--a",
+            "--declare-relations",
+            "RELATES_TO:kept--c",
+            "--auto-hash",
+            "--note",
+            "cite",
+        ],
+        "edge_count",
+    );
+    // At the far end: the task takes one incoming edge.
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--b",
+            "RELATES_TO",
+            "kept--t",
+            "--note",
+            "cite",
+        ],
+    );
+    let d = refused(
+        &ws,
+        &[
+            "relate",
+            "kept--c",
+            "RELATES_TO",
+            "kept--t",
+            "--note",
+            "cite",
+        ],
+        "edge_count",
+    );
+    assert_eq!(d["scope"]["entity"], "kept--t");
+    assert_eq!(d["scope"]["direction"], "in");
+    // create with a relation onto the full far end.
+    let mut with_edge = create_args("note", "D", SHORT);
+    with_edge.extend(["--relation", "RELATES_TO:kept--t"]);
+    let d = refused(&ws, &with_edge, "edge_count");
+    assert_eq!(d["scope"]["entity"], "kept--t");
+    // The exit: remove an edge, and the same relate lands.
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--remove",
+            "--note",
+            "room",
+        ],
+    );
+    ok(&ws, &second);
+}
+
+/// A mem above a limit (here by a schema switch to lower limits) loads
+/// and reads, every surface says so, the strict run fails, and it can be
+/// worked on and worked down: only growth is refused.
+#[test]
+fn a_write_that_does_not_grow_passes_above_the_limit_and_no_read_refuses() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_count\n    limit: 10\n  - kind: entity_tokens\n    limit: 400\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", LONG);
+    for title in ["B", "C", "D"] {
+        create(&ws, "note", title, SHORT);
+    }
+    // The switch: the same package one version on, with lower limits.
+    package(
+        &ws,
+        "bounds:\n  - kind: entity_count\n    thresholds:\n      - { at_least: 2, level: warn }\n    limit: 2\n  - kind: entity_tokens\n    limit: 30\n",
+        "",
+        "",
+    );
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "set-schema", "kept", "widgets@0.2.0"]);
+
+    // It loads, and the surfaces report it as over its limit.
+    let overview = ok(&ws, &["overview"]);
+    assert!(
+        overview.contains(
+            "**Bound:** entity_count of type note in kept: 4 (warn from 2, limit 2), step over"
+        ),
+        "{overview}"
+    );
+    let axis: Value =
+        serde_json::from_str(&ok(&ws, &["health", "--include", "bounds", "--json"])).unwrap();
+    assert_eq!(axis["bounds"]["counts"]["over"], 2, "{axis}");
+    let steps: Vec<&str> = axis["bounds"]["bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["step"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        steps,
+        vec!["over", "over"],
+        "the count and the long entity: {axis}"
+    );
+    let health = ok(&ws, &["health", "--include", "bounds"]);
+    assert!(
+        health.contains("## Bounds (notice 0, warn 0, over 2)"),
+        "{health}"
+    );
+    let read = ok(&ws, &["entity", "kept--a"]);
+    assert!(read.contains("limit 30), step over"), "{read}");
+    let strict = run(&ws, &["health", "--strict", "--json"]);
+    let report = String::from_utf8_lossy(&strict.stdout).to_string();
+    assert!(
+        !strict.status.success()
+            && report.contains("MEM_BOUND_WARN")
+            && report.contains("BOUND_WARN"),
+        "the strict run fails on a bound over its limit: {report}"
+    );
+
+    // No reader refuses or degrades.
+    for args in [
+        vec!["entity", "kept--a"],
+        vec!["entity", "kept--a", "--provenance"],
+        vec!["search", "line"],
+        vec!["list", "--mem", "kept"],
+        vec!["overview"],
+        vec!["health"],
+        vec!["type", "note", "--mem", "kept"],
+        vec!["relations", "kept--a"],
+        vec!["context", "kept--a"],
+    ] {
+        ok(&ws, &args);
+    }
+
+    // Growth is refused, at the count and on the long entity.
+    refused(&ws, &create_args("note", "E", SHORT), "entity_count");
+    let longer = format!("{LONG} And one sentence more, so that it grows.");
+    refused(
+        &ws,
+        &[
+            "update",
+            "kept--a",
+            "--section",
+            &longer,
+            "--auto-hash",
+            "--note",
+            "grow",
+        ],
+        "entity_tokens",
+    );
+    // A write that keeps the value lands: the long entity gets a field.
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--a",
+            "--metadata",
+            "status=archived",
+            "--auto-hash",
+            "--note",
+            "keep",
+        ],
+    );
+    // A write that shrinks lands, though the entity stays above its limit.
+    let shorter = LONG.trim_end_matches(" is reached by it.").to_string();
+    ok(
+        &ws,
+        &[
+            "update",
+            "kept--a",
+            "--section",
+            &shorter,
+            "--auto-hash",
+            "--note",
+            "shrink",
+        ],
+    );
+    assert!(ok(&ws, &["entity", "kept--a"]).contains("step over"));
+    // A delete lands; while the count stays at or above the limit a
+    // create is still refused, and below it a create lands.
+    ok(&ws, &["delete", "kept--d", "--note", "room"]);
+    refused(&ws, &create_args("note", "E", SHORT), "entity_count");
+    ok(&ws, &["delete", "kept--c", "--note", "room"]);
+    refused(&ws, &create_args("note", "E", SHORT), "entity_count");
+    ok(&ws, &["delete", "kept--b", "--note", "room"]);
+    create(&ws, "note", "E", SHORT);
+}
+
+/// A batch is judged on its net effect: one that shrinks one entity by
+/// more than it grows another lands though the total stands above its
+/// limit, and one that grows on balance lands nothing.
+#[test]
+fn a_batch_is_judged_on_its_net_effect_and_lands_whole_or_not_at_all() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: total_tokens\n    limit: 400\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", LONG);
+    create(&ws, "note", "B", SHORT);
+    package(
+        &ws,
+        "bounds:\n  - kind: total_tokens\n    limit: 20\n",
+        "",
+        "",
+    );
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "set-schema", "kept", "widgets@0.2.0"]);
+
+    let batch = |a: &str, b: &str| {
+        format!(
+            r#"{{"updates":[{{"id":"kept--a","auto_hash":true,"sections":{{"summary":"{a}"}},"note":"move"}},{{"id":"kept--b","auto_hash":true,"sections":{{"summary":"{b}"}},"note":"move"}}]}}"#
+        )
+    };
+    // B grows by a few words, A grows as well: refused, and neither moved.
+    let grows = file(
+        &ws,
+        "grows.json",
+        &batch(
+            &format!("{} And more.", LONG.trim_start_matches("summary=")),
+            "One line and a second one.",
+        ),
+    );
+    refused(&ws, &["batch-update", "--from", &grows], "total_tokens");
+    // B grows by a few words while A shrinks to one line: the total falls.
+    let moves = file(
+        &ws,
+        "moves.json",
+        &batch("One line.", "One line and a second one."),
+    );
+    ok(&ws, &["batch-update", "--from", &moves]);
+    assert!(ok(&ws, &["entity", "kept--b"]).contains("a second one"));
+}
+
+/// Eight processes against a mem one below its count limit: exactly one
+/// create lands, seven are refused, the count never stands above the
+/// limit and nothing is left behind.
+#[test]
+fn concurrent_writers_at_the_limit_land_exactly_as_many_as_fit() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_count\n    limit: 3\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    create(&ws, "note", "B", SHORT);
+    let gitdir = ws.join("mem-repo/.git");
+    for round in 0..5 {
+        let children: Vec<_> = (0..8)
+            .map(|i| {
+                memstead()
+                    .current_dir(&ws)
+                    .args([
+                        "create",
+                        "--mem",
+                        "kept",
+                        "--type",
+                        "note",
+                        "--title",
+                        &format!("Racer {round} {i}"),
+                        "--section",
+                        SHORT,
+                        "--note",
+                        "race",
+                        "--json",
+                        "--quiet",
+                    ])
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        let mut landed = 0;
+        let mut refusals = 0;
+        for child in children {
+            let out = child.wait_with_output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr);
+            if out.status.success() {
+                landed += 1;
+            } else {
+                assert!(
+                    text.contains("\"code\":\"BOUND_EXCEEDED\""),
+                    "round {round}: a loser is refused at the limit: {text}"
+                );
+                refusals += 1;
+            }
+        }
+        assert_eq!((landed, refusals), (1, 7), "round {round}");
+        let roster: Value =
+            serde_json::from_str(&ok(&ws, &["list", "--mem", "kept", "--json"])).unwrap();
+        let entities = roster["hits"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{roster}"));
+        assert_eq!(
+            entities.len(),
+            3,
+            "round {round}: the count stands at the limit"
+        );
+        // Nothing left behind: no file in the working area, no lock.
+        let status = Command::new("git")
+            .arg("--git-dir")
+            .arg(&gitdir)
+            .args(["fsck", "--no-dangling"])
+            .output()
+            .unwrap();
+        assert!(
+            status.status.success() && status.stderr.is_empty(),
+            "round {round}: fsck: {}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        // Nothing left behind: the working area holds no stray entity
+        // file, and the mem's write lock is free, which the delete below
+        // shows by landing at once (the lock file itself is permanent;
+        // what a process holds is the lock on it).
+        let strays: Vec<_> = walk(&ws)
+            .into_iter()
+            .filter(|p| !p.starts_with(ws.join("mem-repo")) && !p.starts_with(ws.join(".memstead")))
+            .filter(|p| !p.starts_with(ws.join("widgets")))
+            .collect();
+        assert!(strays.is_empty(), "round {round}: files left: {strays:?}");
+        // Make room for the next round: the racer that landed leaves.
+        let racer = entities
+            .iter()
+            .filter_map(|e| e["id"].as_str())
+            .find(|id| id.contains("racer"))
+            .unwrap()
+            .to_string();
+        ok(&ws, &["delete", &racer, "--note", "room"]);
+    }
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
