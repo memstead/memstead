@@ -447,8 +447,14 @@ fn a_store_packs_itself_past_gits_default_threshold() {
         high_water >= 20,
         "the pack came at git's threshold, not long before: bucket at {high_water}"
     );
+    // git estimates the count from one bucket of 256, so the true
+    // count at which the bucket passes 27 scatters widely: it does so
+    // below 4,000 loose objects in about three runs of a thousand (seen
+    // once, at 3,373) and below 2,500 in about one of a million. The
+    // bound tells a pack at git's threshold from one that comes after a
+    // fixed small number of writes, and that it still does.
     assert!(
-        most_loose > 4000,
+        most_loose > 2500,
         "and not below it: {most_loose} loose objects"
     );
     let (loose, _) = objects(&gitdir);

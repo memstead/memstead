@@ -3,7 +3,7 @@ name: tidy
 description: >
   Graph hygiene for your mems — assesses structure (orphans, stubs, thin or missing links,
   stale entries), proposes concrete improvements, and applies only what you approve. When a
-  mem's declared bounds stand at warn it also makes room: it proposes what to bury, uncited
+  mem's declared bounds stand at warn or above it also makes room: it proposes what to bury, uncited
   entities first, and names a successor wherever it condenses. Works entirely through the
   graph: it never reads or writes your sources.
 allowed-tools: mcp__memstead__*
