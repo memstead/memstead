@@ -5327,32 +5327,45 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             "edge_count of RELATES_TO out on big--note-0002: {value} (notice from 2, warn from 3, limit 4), step {step}"
         )
     };
-    // A refusal at a limit, held whole: the kind, the limit, the value
-    // the bound stood at, the value the write would have left, and the
-    // exits. What it says of the standing has to be what stands.
-    let refused = |body: &Value, kind: &str, held: (u64, u64, u64), exits: &[&str]| -> String {
-        assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{body}");
-        let d = &body["details"];
-        assert_eq!(d["kind"], json!(kind), "{body}");
+    // A refusal at a limit, held whole: its code, its details as one
+    // object (kind, scope, limit, the value the bound stood at, the
+    // value the write would have left, the exits) and its message as
+    // one sentence. Nothing of it is compared in part.
+    let refused = |body: &Value,
+                   about: &str,
+                   scope: Value,
+                   held: (u64, u64, u64),
+                   exits: &[&str]|
+     -> String {
+        let kind = about.split(' ').next().unwrap();
         let (before, after, limit) = held;
+        assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{body}");
         assert_eq!(
-            (&d["value_before"], &d["value_after"], &d["limit"]),
-            (&json!(before), &json!(after), &json!(limit)),
-            "the refusal names the standing, the outcome and the limit: {body}"
+            body["details"],
+            json!({
+                "kind": kind,
+                "scope": scope,
+                "limit": limit,
+                "value_before": before,
+                "value_after": after,
+                "exits": exits,
+            }),
+            "the refusal's details, whole: {body}"
         );
-        assert_eq!(d["exits"], json!(exits), "{body}");
-        // The message says the same in words.
-        let message = body["message"].as_str().unwrap_or_default();
-        assert!(
-            message.contains(&format!(
-                " to {after}, above its limit of {limit} (it stands at {before}); nothing was written. Ways out: {}.",
+        assert_eq!(
+            body["message"].as_str().unwrap_or_default(),
+            format!(
+                "this write would take {about} to {after}, above its limit of {limit} (it stands \
+                 at {before}); nothing was written. Ways out: {}. The standing is read \
+                 beforehand: counts and totals in the overview's entry for the mem, an entity's \
+                 own measured bounds on its read, every declared limit in the schema reply",
                 exits.join(", ")
-            )),
-            "the refusal's words name what its details name: {message}"
+            ),
+            "the refusal's message, whole"
         );
         format!(
-            "BOUND_EXCEEDED {kind}: {} -> {}, limit {}, exits {}",
-            d["value_before"], d["value_after"], d["limit"], d["exits"]
+            "BOUND_EXCEEDED {kind}: {before} -> {after}, limit {limit}, exits {}",
+            json!(exits)
         )
     };
 
@@ -5725,7 +5738,8 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "CLI create at the limit: {}",
         refused(
             &body,
-            "entity_count",
+            "entity_count of big",
+            json!({ "mem": "big" }),
             (3030, 3031, 3030),
             &["remove_entities"]
         )
@@ -5773,7 +5787,8 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "CLI batch-create of 2 at the limit: {}",
         refused(
             &body,
-            "entity_count",
+            "entity_count of big",
+            json!({ "mem": "big" }),
             (3030, 3032, 3030),
             &["remove_entities"]
         )
@@ -5938,7 +5953,8 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "CLI update past the limit: {}",
         refused(
             &body,
-            "entity_tokens",
+            "entity_tokens on big--task-0001",
+            json!({ "entity": "big--task-0001", "mem": "big", "type": "task" }),
             (tokens, 80, 70),
             &["shrink_content"]
         )
@@ -5965,7 +5981,8 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "CLI update of a note's summary: {}",
         refused(
             &body,
-            "section_tokens",
+            "section_tokens of section summary on big--note-0001",
+            json!({ "entity": "big--note-0001", "mem": "big", "section": "summary", "type": "note" }),
             (summary_tokens, 66, 60),
             &["shrink_content"]
         )
@@ -6069,7 +6086,13 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(!landed);
     say(format!(
         "CLI relate, the fifth edge: {}",
-        refused(&body, "edge_count", (4, 5, 4), &["remove_edges"])
+        refused(
+            &body,
+            "edge_count of RELATES_TO out on big--note-0002",
+            json!({ "direction": "out", "entity": "big--note-0002", "mem": "big", "relationships": ["RELATES_TO"], "type": "note" }),
+            (4, 5, 4),
+            &["remove_edges"]
+        )
     ));
     let wire = tool(
         &mut server,
@@ -6231,7 +6254,8 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "restore of the buried note at the limit: {}",
         refused(
             &body,
-            "entity_count",
+            "entity_count of big",
+            json!({ "mem": "big" }),
             (3030, 3031, 3030),
             &["remove_entities"]
         )
