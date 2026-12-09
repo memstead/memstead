@@ -834,7 +834,7 @@ pub enum EngineError {
     /// what leaves.
     #[error(
         "this write would take {about} to {value_after}, above its limit of {limit}{was}; \
-         nothing was written. Ways out: {exits}. The standing is read beforehand: counts and \
+         nothing was written. Ways out: {exits}.{also} The standing is read beforehand: counts and \
          totals in the overview's entry for the mem, an entity's own measured bounds on its \
          read, every declared limit in the schema reply"
     )]
@@ -847,8 +847,12 @@ pub enum EngineError {
         /// before the write.
         was: String,
         exits: String,
+        /// One sentence on the further limits the same write would
+        /// pass, or empty where the refusal's own is the only one.
+        also: String,
         /// The wire details: kind, scope, limit, value_before,
-        /// value_after, exits.
+        /// value_after, exits, and under `also` the same for every
+        /// further limit the write would pass.
         details: serde_json::Value,
     },
     /// An `EntityId` reaching a write path (notably `memstead_relate to=`)

@@ -56,30 +56,38 @@ impl Engine {
         removed: &[EntityId],
     ) -> Result<(), EngineError> {
         let judged = self.judge_growth(before.unwrap_or(&self.store), writes, removed)?;
-        let Some((mut first, names, after, written)) = judged else {
+        let Some((mut passed, names, after, written)) = judged else {
             return Ok(());
         };
         self.ensure_mems_loaded(None);
-        self.keep_the_exits_the_engine_takes(
-            before.unwrap_or(&self.store),
-            &after,
-            &mut first,
-            &names,
-            &written,
-        );
-        Err(bound_exceeded(first))
+        // Every limit the write would pass is named, the first as the
+        // refusal's own and the others beside it: a writer who is told
+        // of one alone makes room for it, sends the write again and is
+        // refused for the next, which that room may not help.
+        for exceeded in &mut passed {
+            self.keep_the_exits_the_engine_takes(
+                before.unwrap_or(&self.store),
+                &after,
+                exceeded,
+                &names,
+                &written,
+            );
+        }
+        let first = passed.remove(0);
+        Err(bound_exceeded(first, passed))
     }
 
-    /// The first bound the write would push past its limit, with the
-    /// names of the mem's branch, the store the write would leave and
-    /// the entities it writes; `None` where it pushes none.
+    /// The bounds the write would push past their limits (never empty:
+    /// the bounds over the mem and its types before an entity's own),
+    /// with the names of the mem's branch, the store the write would
+    /// leave and the entities it writes; `None` where it pushes none.
     #[allow(clippy::type_complexity)]
     fn judge_growth(
         &self,
         before: &Store,
         writes: &[Prospective<'_>],
         removed: &[EntityId],
-    ) -> Result<Option<(Exceeded, Vec<String>, Store, Vec<EntityId>)>, EngineError> {
+    ) -> Result<Option<(Vec<Exceeded>, Vec<String>, Store, Vec<EntityId>)>, EngineError> {
         // One branch may be mounted under more than one name, and a
         // token figure counts the ids a mount renders under its own
         // name. A write through one name is therefore judged under every
@@ -165,12 +173,10 @@ impl Engine {
                     }
                 }
             }
-            if let Some(first) = growth_past_a_limit(before, &after, schema, mem, &touched)
-                .into_iter()
-                .next()
-            {
+            let passed = growth_past_a_limit(before, &after, schema, mem, &touched);
+            if !passed.is_empty() {
                 let names = names_of(mem);
-                return Ok(Some((first, names, after, written)));
+                return Ok(Some((passed, names, after, written)));
             }
         }
         Ok(None)
@@ -248,8 +254,29 @@ fn no_exit_by_a_single_write(kind: &str) -> &'static str {
 /// The refusal for one bound a write would push past its limit. The
 /// details are built once and the message is worded from them, so the
 /// two cannot name different values.
-fn bound_exceeded(exceeded: Exceeded) -> EngineError {
-    let details = exceeded.to_json();
+fn bound_exceeded(exceeded: Exceeded, others: Vec<Exceeded>) -> EngineError {
+    let mut details = exceeded.to_json();
+    // The further limits the same write would pass, each in the shape
+    // of the refusal's own details. Absent where there is none, so a
+    // refusal at one limit reads as it always did.
+    let also = if others.is_empty() {
+        String::new()
+    } else {
+        details["also"] = serde_json::Value::Array(others.iter().map(Exceeded::to_json).collect());
+        format!(
+            " The write would pass {} more as well ({}): `details.also` lists each with its \
+             own ways out, so read them together before making room",
+            match others.len() {
+                1 => "one limit".to_string(),
+                n => format!("{n} limits"),
+            },
+            others
+                .iter()
+                .map(Exceeded::about)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    };
     let shown = |key: &str| -> Option<String> {
         details
             .get(key)
@@ -275,6 +302,7 @@ fn bound_exceeded(exceeded: Exceeded) -> EngineError {
         } else {
             exits.join(", ")
         },
+        also,
         details,
     }
 }

@@ -29,6 +29,7 @@ pub mod proposal;
 pub mod redaction;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod search;
+pub mod shape;
 pub mod signals;
 pub mod strict;
 pub mod transport;

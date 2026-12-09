@@ -2461,6 +2461,16 @@ pub fn build_schema_payload_scoped(
         );
     }
 
+    // The declarations on the shape readings of the `vital_signs`
+    // health axis, in both modes: they say what a strict health run
+    // holds the mem to. Absent where the schema declares none.
+    if !manifest.readings.is_empty() {
+        obj.insert(
+            "readings".into(),
+            serde_json::to_value(&manifest.readings).expect("reading declarations serialize"),
+        );
+    }
+
     // Surface `default_writing_guidance` at the top level so plugin-side
     // resolvers can concatenate the schema-generic prose with per-mem
     // additions without parsing schema YAML themselves. FULL mode only —

@@ -561,7 +561,11 @@ refused with `BOUND_EXCEEDED` before anything is written. A value at the
 limit is within it. The details carry `kind`, `scope`, `limit`,
 `value_before`, `value_after` and `exits`: the ways out, from the closed
 vocabulary `remove_entities`, `shrink_content`, `split_entity` and
-`remove_edges`. Only exits the engine would itself take are named: the
+`remove_edges`. A write that would pass more than one limit is told of
+all of them: the details are those of the first (a bound over the mem
+or a type before an entity's own), and `also` lists the others in the
+same shape, each with its own exits, so that room is not made for one
+limit while another still refuses. Only exits the engine would itself take are named: the
 removal of entities where one the bound counts can leave by a write of
 its own (a cited entity leaves only where its type's burial policy
 lets it); the split of an entity where a second entity of its size
@@ -614,6 +618,99 @@ declare, a relationship outside the vocabulary, a share outside zero to
 one, a lower end at or above the upper, a part a kind needs and lacks
 (`section_share` without `min_entity_tokens`) or does not read, a limit
 below a step or outside the kind's range.
+
+## 8f. Declare how the front should be shaped
+
+A bound (section 8e) says how large the front may grow. A reading says
+how it is shaped. `memstead health --include vital_signs` reads seven
+figures per mem under `readings`, a closed list. Each answers one
+question a reader of the mem pays for, and each names what cures it:
+
+| Reading | What it reads | Figures | Cure |
+|---|---|---|---|
+| `type_share` | the share of a declared type among the live entities | `share` | the remodel skill |
+| `uncited_share` | per declared type and relation set, the share of entities no such edge points at | `share` | the tidy skill |
+| `hub_degree` | per type, how many edges its most loaded entities carry, with the top entities listed | `highest`, `p90` | the remodel skill |
+| `depth` | from the declared entry types, how many hops lie to every entity | `highest`, `p90`, `unreachable` | relating entities |
+| `clusters` | how the mem's clusters are sized | `count`, `largest_share`, `single_entity` | the remodel skill |
+| `components` | whether the graph hangs together | `count`, `largest_share` | relating entities |
+| `citing_buried` | how many live entities cite a buried one | `count` | relating entities |
+
+There is no single balance score, on purpose: no one number is the
+balance of a graph, and a score would hide which question it answers.
+
+The readings walk the front of the one mem: its live entities and the
+edges between two of them. An edge to a stub, to a buried entity or into
+another mem is no part of that graph. A degree counts an entity's edges
+in both directions, hops are counted without regard to an edge's
+direction, `p90` is the smallest figure with nine tenths of the values
+at or below it, and a share has four decimal places. The figures are the
+same for the same state of the mem.
+
+Three readings say nothing until the schema says what to read, and read
+`not_declared` without that, never zero: `type_share` and
+`uncited_share` need a `type`, `depth` needs `entry_types`. The others
+are read on every mem. Declare them in the manifest (`schema.yaml`):
+
+```yaml
+readings:
+  - kind: type_share            # how much of the mem sits on one type
+    type: note
+    thresholds:
+      share: [{ at_least: 0.6, level: notice }, { at_least: 0.8, level: warn }]
+  - kind: uncited_share         # notes no RELATES_TO edge points at
+    type: note
+    relationships: [RELATES_TO] # omit to count an edge of any relationship
+    thresholds:
+      share: [{ at_least: 0.5, level: notice }]
+  - kind: depth                 # hops from where a reader starts
+    entry_types: [index]
+    thresholds:
+      highest: [{ at_least: 6, level: notice }]
+      unreachable: [{ at_least: 1, level: warn }]
+  - kind: hub_degree            # omit `type` to hold every type to it
+    thresholds:
+      highest: [{ at_least: 40, level: warn }]
+  - kind: components
+    thresholds:
+      count: [{ at_least: 2, level: notice }]
+```
+
+`thresholds` maps a figure of the reading to its steps, in ascending
+order of `at_least`. A share lies between 0 and 1, every other figure is
+a whole count. The steps are `notice` and `warn`, and that is all a
+reading has: **no reading refuses a write.** The write that tips a ratio
+across a mem is often not its cause, since every new entity is uncited
+at birth and unreachable until something points at it. A `limit`, or a
+level beyond `warn`, fails at load and says so.
+
+- A reading with a figure at `notice` or `warn` shows it beneath its
+  line in the health output, and under `standing` in the structured
+  reply, where every figure with declared steps stands with its value,
+  its steps and its `step` (`none` below the first).
+- A figure at `warn` fails `memstead health --strict` with the
+  condition `MEM_READING_WARN`. The report names the reading, the
+  figure, its value, its steps and the cure. Like a bound, it is not
+  acknowledgeable: the way out is the cure, or other numbers in the
+  schema. One at `notice` passes.
+- `memstead_schema` carries the declarations (`readings`).
+
+The cures are a closed list. **The tidy skill** links what nothing cites
+or proposes it for removal. **The remodel skill** recuts the mem where
+one type, one hub or one cluster holds too much. **Relating entities**
+is an edge that is missing: from an entry towards what cannot be
+reached, between two parts with no path between them, or from an entity
+that still cites a buried one to the live end its buried read names.
+
+Declare a step where you know what the figure should be for your
+subject, and leave the rest undeclared: a reading without steps is still
+read, and costs nothing until health is asked for it. A schema that
+declares no reading changes nothing on any other surface. The loader
+validates the declarations at install and names the kind and the fault:
+an unknown kind, a `type` or `entry_types` a kind needs and lacks or
+does not read, a type or relationship the schema does not declare, a
+figure the kind does not have, a step out of range or out of order, a
+level beyond `warn`, a `limit`, or two declarations for the same thing.
 
 ## 9. Declare a section's markdown shape
 

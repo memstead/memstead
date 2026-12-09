@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T15:11:46Z
-last_modified: 2026-12-09T16:25:32Z
+last_modified: 2026-12-09T19:33:02Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -28,6 +28,8 @@ Declared bounds measure and announce ([[engineering--a-schema-declares-bounds-on
 - Rename and delete are not judged. A rename can move a referrer's token figure by the length of an id; it was left off the closed list of routes.
 - A bound with a limit and no step tells a writer nothing before it refuses, beyond the standing in the overview. The guide advises room between `warn` and the limit.
 - Eight processes started together against a mem one below its count limit land exactly one create; the seven others are refused at the limit, not on a lost race.
+
+- A write that would pass more than one limit is told of all of them (2026-12-09, after a grade found the cost of naming one): the refusal's details are the first bound's, the bounds over the mem and its types before an entity's own, and `also` lists every further one in the same shape with its own exits; the message says how many more there are. Told of one alone, a writer made room for it, sent the write again and was refused for the next, which that room did not help, and on a folder mem the room was a final delete. A refusal at one limit carries no `also` and reads as before.
 
 ## Relationships
 - **MOTIVATED_BY**: [[a-schema-declares-bounds-on-a-mems-front-and-the-engine-measures-and-announces-them]]

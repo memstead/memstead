@@ -55,7 +55,7 @@ pub struct Args {
     /// per verb, with per-code reason breakdowns where the code
     /// carries a closed engine-owned discriminator, whole-ledger plus
     /// a recent 24h window; local-only, values drawn from closed
-    /// engine-defined vocabularies only), vital_signs (per-mem model-truth signals: last-resort type share per community, unclaimed and contested source files, zero-outgoing entities folded into their subject, empty declared sections; counts and capped lists, never a verdict), open_questions (per-mem
+    /// engine-defined vocabularies only), vital_signs (per-mem model-truth signals: last-resort type share per community, unclaimed and contested source files, zero-outgoing entities folded into their subject, empty declared sections; counts and capped lists, never a verdict; and under `readings` the seven shape readings of the mem, each a count that names its cure: `type_share`, the share of a declared type among the live entities, cure the remodel skill; `uncited_share`, per declared type and relation set the share of entities nothing points at, cure the tidy skill; `hub_degree`, per type the highest and the ninetieth-percentile degree with the top entities, cure the remodel skill; `depth`, from the declared entry types the hops to every entity as highest, ninetieth percentile and the count that cannot be reached, cure relating entities; `clusters`, the cluster count, the largest cluster's share and the single-entity clusters, cure the remodel skill; `components`, the connected parts and the largest one's share, cure relating entities; `citing_buried`, the live entities that cite a buried one, cure relating entities. `type_share`, `uncited_share` and `depth` read `not_declared` on a schema that declares none. A schema may declare `notice` and `warn` steps on a figure of a reading (`readings:` in its manifest); one at `warn` fails `--strict`, and no reading refuses a write), open_questions (per-mem
     /// composed worklist of
     /// what the holding does not know: stubs, anchors that are recheck,
     /// unresolvable (artifact gone), unobserved (not measured) or
@@ -116,8 +116,10 @@ pub struct Args {
     /// / `_DIVERGED`, `MOUNT_UNBACKED`, `MEM_QUARANTINED` for a mem
     /// that is out of service, `ANCHORS_SIDECAR_UNREADABLE`,
     /// `SCHEMA_FORMAT_DEFECT`, `MEM_BOUND_WARN` for a declared bound
-    /// over a mem or a type at `warn` and `BOUND_WARN` for one on a
-    /// single entity), and on any `STALE_ACKNOWLEDGEMENT`: an
+    /// over a mem or a type at `warn`, `BOUND_WARN` for one on a
+    /// single entity and `MEM_READING_WARN` for a shape reading of the
+    /// `vital_signs` axis at a declared `warn`, named with its figure
+    /// and its cure), and on any `STALE_ACKNOWLEDGEMENT`: an
     /// acknowledgement that still stands while its finding no longer
     /// occurs. An acknowledgement is a check record on the finding's
     /// entity (`memstead check <id> --verdict failed --finding
@@ -309,6 +311,11 @@ fn render_markdown(v: &Value, mem: Option<&str>) -> String {
                     .map(|r| format!(", reason `{r}`"))
                     .unwrap_or_default()
             ));
+            // A reading at warn is named with its figure and its cure:
+            // no other section of a strict report shows it.
+            if c["code"] == "MEM_READING_WARN" {
+                lines.extend(memstead_base::ops::shape::strict_lines(&c["detail"]));
+            }
         }
         for st in axis
             .get("stale_acknowledgements")
@@ -734,6 +741,8 @@ fn render_markdown(v: &Value, mem: Option<&str>) -> String {
                 count("zero_outgoing_entities"),
                 count("empty_declared_sections"),
             ));
+            // The shape readings, one line each with its cure.
+            lines.extend(memstead_base::ops::shape::reading_lines(&sig["readings"]));
         }
         lines.push(String::new());
     }

@@ -848,6 +848,7 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
                 value_after: s("6"),
                 was: s(" (it stands at 5)"),
                 exits: s("remove_entities"),
+                also: s(""),
                 details: serde_json::json!({
                     "kind": "entity_count",
                     "scope": { "mem": "kept", "type": "note" },

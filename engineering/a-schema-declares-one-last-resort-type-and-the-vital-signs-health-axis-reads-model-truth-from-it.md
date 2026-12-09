@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-09-02T12:41:03Z
-last_modified: 2026-09-08T21:08:57Z
+last_modified: 2026-12-09T19:30:48Z
 status: accepted
 decided_on: 2026-09-02
 deciders: operator (backlog-engine bundle A, go of 2026-09-02), implementing agent
@@ -23,7 +23,12 @@ The axis is byte-identical between CLI and MCP (pinned by test). A quiet fixture
 ## Relationships
 - **GOVERNS**: [[engine:graph-health-report-surface]]
 - **INFORMED_BY**: [[software050-says-what-a-code-projected-mem-can-hold-and-a-field-declares-the-shape-of-its-values]]
+- **REFERENCES**: [[health-reads-the-shape-of-a-mem-as-seven-readings-that-name-their-cure-and-refuse-no-write]]
 
 ## Options
 
 Declaring the last-resort type in place on `software@0.4.0`: rejected, a built-in version is minted for meaning. A verdict on the axis: rejected, model fit is the remodel skill's judgement.
+
+## Notes
+
+2026-12-09 amendment: the axis now also carries the shape readings of a mem, under `readings` beside its signals ([[health-reads-the-shape-of-a-mem-as-seven-readings-that-name-their-cure-and-refuse-no-write]]). The signals keep their keys and stay counts without a threshold in the engine. A reading may carry steps the schema declares, and one at `warn` fails the strict run.

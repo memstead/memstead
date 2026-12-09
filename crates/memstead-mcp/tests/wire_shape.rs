@@ -7851,3 +7851,475 @@ fn preview_of(cli: &Path, ws: &Path, id: &str) -> Value {
     let text = cli_lands(cli, ws, &["delete", id, "--dry-run", "--json"]);
     serde_json::from_str(text[text.find('{').unwrap()..].trim()).unwrap()
 }
+
+/// The package of the shape fixture: the scaffolded `note`, a `task`
+/// and an `index` like it, and the declarations on the shape readings
+/// in `readings` (the manifest's `readings:` block, or nothing).
+fn shape_package(cli: &Path, ws: &Path, readings: &str) {
+    cli_lands(cli, ws, &["schema", "new", "widgets"]);
+    let base = std::fs::read_to_string(ws.join("widgets/types/note.yaml")).unwrap();
+    for name in ["task", "index"] {
+        std::fs::write(
+            ws.join(format!("widgets/types/{name}.yaml")),
+            base.replace("name: note", &format!("name: {name}")),
+        )
+        .unwrap();
+    }
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        format!(
+            "{}{readings}",
+            text.replace(
+                "types:\n  - note\n",
+                "types:\n  - note\n  - task\n  - index\n"
+            )
+        ),
+    )
+    .unwrap();
+    cli_lands(cli, ws, &["schema", "install", "widgets"]);
+}
+
+/// The declarations of the shape fixture: every reading that needs one
+/// is declared, and steps stand on one figure of each reading so that
+/// the fixture leaves some at `none`, some at `notice`, two at `warn`.
+const SHAPE_READINGS: &str = "readings:
+  - kind: type_share
+    type: note
+    thresholds:
+      share: [{ at_least: 0.4, level: notice }, { at_least: 0.6, level: warn }]
+  - kind: type_share
+    type: task
+  - kind: uncited_share
+    type: task
+    thresholds:
+      share: [{ at_least: 0.8, level: warn }]
+  - kind: uncited_share
+    type: note
+    relationships: [PART_OF]
+  - kind: hub_degree
+    thresholds:
+      highest: [{ at_least: 4, level: notice }]
+  - kind: depth
+    entry_types: [index]
+    thresholds:
+      highest: [{ at_least: 5, level: notice }]
+      unreachable: [{ at_least: 3, level: notice }, { at_least: 5, level: warn }]
+  - kind: clusters
+    thresholds:
+      single_entity: [{ at_least: 3, level: notice }]
+  - kind: components
+    thresholds:
+      count: [{ at_least: 6, level: warn }]
+  - kind: citing_buried
+    thresholds:
+      count: [{ at_least: 1, level: notice }]
+";
+
+/// The shape fixture: a mem `shape` of eleven live entities whose
+/// figures are known by construction.
+///
+/// - One index `Start` and the notes N1 and N2 form a triangle (Start
+///   to N1, N1 to N2, N2 to Start).
+/// - The notes N3, N4 and N5 form a second triangle (N3 to N4, N4 to
+///   N5, N5 to N3), N2 points at N3, and N4 is `PART_OF` N3.
+/// - The tasks T1 and T2 are a pair (T1 to T2); T3 and T4 stand alone.
+/// - The task T5 points at `Gone`, a task that was buried before, and
+///   at nothing else.
+fn shape_mem(cli: &Path, ws: &Path, readings: &str) {
+    cli_lands(cli, ws, &["mem-repo", "init", "."]);
+    cli_lands(
+        cli,
+        ws,
+        &["workspace", "allow-create", "--schema", "*", "*"],
+    );
+    shape_package(cli, ws, readings);
+    cli_lands(
+        cli,
+        ws,
+        &["mem", "init", "shape", "--schema", "widgets@0.1.0"],
+    );
+    let create = |kind: &str, title: &str| {
+        cli_lands(
+            cli,
+            ws,
+            &[
+                "create",
+                "--mem",
+                "shape",
+                "--type",
+                kind,
+                "--title",
+                title,
+                "--section",
+                "summary=One line.",
+                "--note",
+                "fixture",
+            ],
+        );
+    };
+    create("index", "Start");
+    for n in 1..=5 {
+        create("note", &format!("N{n}"));
+        create("task", &format!("T{n}"));
+    }
+    create("task", "Gone");
+    cli_lands(cli, ws, &["delete", "shape--gone", "--note", "fixture"]);
+    let relate = |from: &str, rel: &str, to: &str| {
+        cli_lands(
+            cli,
+            ws,
+            &[
+                "relate",
+                &format!("shape--{from}"),
+                rel,
+                &format!("shape--{to}"),
+                "--note",
+                "fixture",
+            ],
+        );
+    };
+    for (from, to) in [
+        ("start", "n1"),
+        ("n1", "n2"),
+        ("n2", "start"),
+        ("n3", "n4"),
+        ("n4", "n5"),
+        ("n5", "n3"),
+        ("n2", "n3"),
+        ("t1", "t2"),
+        ("t5", "gone"),
+    ] {
+        relate(from, "RELATES_TO", to);
+    }
+    relate("n4", "PART_OF", "n3");
+}
+
+/// Each reading of the closed list reports the figure the fixture was
+/// built with, over the command line and over MCP, and two runs on the
+/// same state report the same. The figures, derived from the fixture's
+/// construction ([`shape_mem`]):
+///
+/// - Eleven live entities: 1 index, 5 notes, 5 tasks. A share has four
+///   places.
+/// - Degrees (edges to live entities of the mem, both directions):
+///   Start 2, N1 2, N2 3, N3 4, N4 3, N5 2, T1 1, T2 1, T3 0, T4 0, T5 0
+///   (its one edge ends at a buried entity). The ninetieth percentile
+///   is the nearest rank: of five values the fifth.
+/// - From `Start`: N1 and N2 at one hop, N3 at two, N4 and N5 at three;
+///   the five tasks cannot be reached.
+/// - Connected parts: the six of the two joined triangles, the pair,
+///   and three single tasks. Clusters: each triangle, the pair, and the
+///   three single tasks.
+#[test]
+fn each_shape_reading_reports_the_figures_its_fixture_was_built_with() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    shape_mem(&cli, ws, SHAPE_READINGS);
+
+    let step = |figure: &str, value: Value, thresholds: Value, step: &str, about: Value| {
+        json!({
+            "about": about,
+            "figure": figure,
+            "value": value,
+            "thresholds": thresholds,
+            "step": step,
+        })
+    };
+    let top = |rows: &[(&str, u64)]| {
+        json!({
+            "count": rows.len(),
+            "items": rows
+                .iter()
+                .map(|(id, degree)| json!({ "id": format!("shape--{id}"), "degree": degree }))
+                .collect::<Vec<_>>(),
+        })
+    };
+    let hub_steps = json!([{ "at_least": 4, "level": "notice" }]);
+    let expected = json!({
+        "type_share": {
+            "status": "declared",
+            "cure": "remodel",
+            "count": 2,
+            "items": [
+                { "type": "note", "entities": 5, "of": 11, "share": 0.4545 },
+                { "type": "task", "entities": 5, "of": 11, "share": 0.4545 },
+            ],
+            "standing": [step(
+                "share",
+                json!(0.4545),
+                json!([{ "at_least": 0.4, "level": "notice" }, { "at_least": 0.6, "level": "warn" }]),
+                "notice",
+                json!({ "type": "note" }),
+            )],
+        },
+        "uncited_share": {
+            "status": "declared",
+            "cure": "tidy",
+            "count": 2,
+            "items": [
+                // N3 is the one note a PART_OF edge points at.
+                { "type": "note", "relationships": ["PART_OF"], "uncited": 4, "of": 5, "share": 0.8 },
+                // T2 is the one task anything points at.
+                { "type": "task", "relationships": [], "uncited": 4, "of": 5, "share": 0.8 },
+            ],
+            "standing": [step(
+                "share",
+                json!(0.8),
+                json!([{ "at_least": 0.8, "level": "warn" }]),
+                "warn",
+                json!({ "type": "task", "relationships": [] }),
+            )],
+        },
+        "hub_degree": {
+            "status": "read",
+            "cure": "remodel",
+            "count": 3,
+            "items": [
+                { "type": "index", "entities": 1, "highest": 2, "p90": 2, "top": top(&[("start", 2)]) },
+                {
+                    "type": "note", "entities": 5, "highest": 4, "p90": 4,
+                    "top": top(&[("n3", 4), ("n2", 3), ("n4", 3), ("n1", 2), ("n5", 2)]),
+                },
+                { "type": "task", "entities": 5, "highest": 1, "p90": 1, "top": top(&[("t1", 1), ("t2", 1)]) },
+            ],
+            "standing": [
+                step("highest", json!(2), hub_steps.clone(), "none", json!({ "type": "index" })),
+                step("highest", json!(4), hub_steps.clone(), "notice", json!({ "type": "note" })),
+                step("highest", json!(1), hub_steps, "none", json!({ "type": "task" })),
+            ],
+        },
+        "depth": {
+            "status": "declared",
+            "cure": "relate",
+            "entry_types": ["index"],
+            "entries": 1,
+            "highest": 3,
+            "p90": 3,
+            "unreachable": 5,
+            "unreachable_entities": {
+                "count": 5,
+                "items": ["shape--t1", "shape--t2", "shape--t3", "shape--t4", "shape--t5"],
+            },
+            "standing": [
+                step(
+                    "highest",
+                    json!(3),
+                    json!([{ "at_least": 5, "level": "notice" }]),
+                    "none",
+                    json!({ "entry_types": ["index"] }),
+                ),
+                step(
+                    "unreachable",
+                    json!(5),
+                    json!([{ "at_least": 3, "level": "notice" }, { "at_least": 5, "level": "warn" }]),
+                    "warn",
+                    json!({ "entry_types": ["index"] }),
+                ),
+            ],
+        },
+        "clusters": {
+            "status": "read",
+            "cure": "remodel",
+            "count": 6,
+            "largest": 3,
+            "of": 11,
+            "largest_share": 0.2727,
+            "single_entity": 3,
+            "standing": [step(
+                "single_entity",
+                json!(3),
+                json!([{ "at_least": 3, "level": "notice" }]),
+                "notice",
+                json!({}),
+            )],
+        },
+        "components": {
+            "status": "read",
+            "cure": "relate",
+            "count": 5,
+            "largest": 6,
+            "of": 11,
+            "largest_share": 0.5455,
+            "standing": [step(
+                "count",
+                json!(5),
+                json!([{ "at_least": 6, "level": "warn" }]),
+                "none",
+                json!({}),
+            )],
+        },
+        "citing_buried": {
+            "status": "read",
+            "cure": "relate",
+            "count": 1,
+            "of": 11,
+            "standing": [step(
+                "count",
+                json!(1),
+                json!([{ "at_least": 1, "level": "notice" }]),
+                "notice",
+                json!({}),
+            )],
+        },
+    });
+
+    let over_cli = || -> Value {
+        let text = cli_lands(
+            &cli,
+            ws,
+            &[
+                "health",
+                "--mem",
+                "shape",
+                "--include",
+                "vital_signs",
+                "--json",
+            ],
+        );
+        let health: Value = serde_json::Deserializer::from_str(&text[text.find('{').unwrap()..])
+            .into_iter::<Value>()
+            .next()
+            .unwrap()
+            .unwrap();
+        health["vital_signs"]["shape"]["readings"].clone()
+    };
+    let first = over_cli();
+    assert_eq!(first, expected, "over the command line");
+    assert_eq!(over_cli(), first, "a second run on the same state");
+    // The axis holds the seven readings of the closed list and no other.
+    let kinds: Vec<&str> = first
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut closed = memstead_schema::types::READING_KINDS.to_vec();
+    closed.sort_unstable();
+    assert_eq!(kinds, closed);
+
+    let mut server = WireHarness::start(ws);
+    let over_mcp = |server: &mut WireHarness| -> Value {
+        let reply = server.call_tool(
+            "memstead_health",
+            json!({ "mem": "shape", "include": ["vital_signs"] }),
+        );
+        reply["structuredContent"]["vital_signs"]["shape"]["readings"].clone()
+    };
+    assert_eq!(over_mcp(&mut server), expected, "over MCP");
+    assert_eq!(over_mcp(&mut server), expected, "a second call");
+    // The schema reply carries the declarations, in both modes.
+    for verbosity in ["lite", "full"] {
+        let schema = server.call_tool(
+            "memstead_schema",
+            json!({ "name": "widgets@0.1.0", "verbosity": verbosity }),
+        );
+        let declared = &schema["structuredContent"]["readings"];
+        assert_eq!(
+            declared.as_array().map(Vec::len),
+            Some(9),
+            "{verbosity}: {schema}"
+        );
+        assert_eq!(
+            declared[5],
+            json!({
+                "kind": "depth",
+                "entry_types": ["index"],
+                "thresholds": {
+                    "highest": [{ "at_least": 5, "level": "notice" }],
+                    "unreachable": [
+                        { "at_least": 3, "level": "notice" },
+                        { "at_least": 5, "level": "warn" },
+                    ],
+                },
+            }),
+            "{verbosity}"
+        );
+    }
+    // The command line's text names each reading with its figures and
+    // its cure, and beneath it each figure at notice or warn.
+    let text = cli_lands(
+        &cli,
+        ws,
+        &["health", "--mem", "shape", "--include", "vital_signs"],
+    );
+    for line in [
+        "  - type_share: note 0.4545 (5 of 11); task 0.4545 (5 of 11); cure: the remodel skill",
+        "    - type_share of type note, share: 0.4545 (notice from 0.4, warn from 0.6), step notice",
+        "  - uncited_share: note 0.8 (4 of 5); task 0.8 (4 of 5); cure: the tidy skill",
+        "    - uncited_share of type task, share: 0.8 (warn from 0.8), step warn",
+        "  - hub_degree: index highest 2, p90 2; note highest 4, p90 4; task highest 1, p90 1; cure: the remodel skill",
+        "    - hub_degree of type note, highest: 4 (notice from 4), step notice",
+        "  - depth: highest 3, p90 3, unreachable 5; cure: relating entities",
+        "    - depth from index, unreachable: 5 (notice from 3, warn from 5), step warn",
+        "  - clusters: count 6, largest share 0.2727, single-entity 3; cure: the remodel skill",
+        "  - components: count 5, largest share 0.5455; cure: relating entities",
+        "  - citing_buried: count 1; cure: relating entities",
+        "    - citing_buried, count: 1 (notice from 1), step notice",
+    ] {
+        assert!(
+            text.lines().any(|l| l == line),
+            "no line `{line}` in:\n{text}"
+        );
+    }
+    assert!(
+        !text.contains("components, count: 5"),
+        "a figure below its first step has no line of its own:\n{text}"
+    );
+}
+
+/// On a schema that declares nothing on the readings, the three that
+/// need a declaration read `not_declared`, never a figure, and the
+/// other four are read without steps.
+#[test]
+fn a_reading_that_needs_a_declaration_reads_not_declared_without_one() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    shape_mem(&cli, ws, "");
+    let mut server = WireHarness::start(ws);
+    let reply = server.call_tool(
+        "memstead_health",
+        json!({ "mem": "shape", "include": ["vital_signs"] }),
+    );
+    let readings = &reply["structuredContent"]["vital_signs"]["shape"]["readings"];
+    for kind in ["type_share", "uncited_share", "depth"] {
+        assert_eq!(
+            readings[kind],
+            json!({
+                "status": "not_declared",
+                "cure": memstead_schema::types::reading_cure(kind),
+                "standing": [],
+            }),
+            "{kind}"
+        );
+    }
+    for kind in ["hub_degree", "clusters", "components", "citing_buried"] {
+        assert_eq!(readings[kind]["status"], json!("read"), "{kind}");
+        assert_eq!(readings[kind]["standing"], json!([]), "{kind}");
+    }
+    assert_eq!(readings["components"]["count"], json!(5));
+    let text = cli_lands(
+        &cli,
+        ws,
+        &["health", "--mem", "shape", "--include", "vital_signs"],
+    );
+    for kind in ["type_share", "uncited_share", "depth"] {
+        assert!(
+            text.contains(&format!("  - {kind}: not_declared; cure: ")),
+            "{kind}: {text}"
+        );
+    }
+}

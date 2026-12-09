@@ -839,7 +839,19 @@ pub fn compose_health(
     // workspace check ledger. Last, so every section it reads is there.
     if args.strict {
         let ledger = Some(engine.check_ledger_all());
-        let axis = crate::ops::strict::compose_strict_axis(obj, ledger.as_ref(), vf);
+        // The shape readings that stand at `warn`, for the mems the
+        // report covers. Read only where a schema declares steps on a
+        // reading, so a workspace without such a schema pays nothing.
+        let mut reading_mems: Vec<String> =
+            engine.mem_names().iter().map(|m| m.to_string()).collect();
+        reading_mems.sort();
+        let readings_at_warn: Vec<serde_json::Value> = reading_mems
+            .iter()
+            .filter(|m| vf.is_none_or(|f| f == m.as_str()))
+            .flat_map(|m| crate::ops::shape::readings_at_warn(engine, m))
+            .collect();
+        let axis =
+            crate::ops::strict::compose_strict_axis(obj, ledger.as_ref(), vf, &readings_at_warn);
         obj.insert(
             "strict".into(),
             serde_json::to_value(&axis).unwrap_or_default(),
@@ -1115,6 +1127,10 @@ pub fn render_health_markdown(v: &serde_json::Value) -> String {
                 },
                 count("empty_declared_sections"),
             );
+            // The shape readings, one line each with its cure.
+            for line in crate::ops::shape::reading_lines(&sig["readings"]) {
+                let _ = writeln!(s, "{line}");
+            }
         }
     }
 

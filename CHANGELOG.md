@@ -9,6 +9,44 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Health reads the shape of a mem.** `memstead health --include
+  vital_signs` and `memstead_health` report, per mem under `readings`,
+  seven figures of how the front is shaped. The list is closed, and
+  each reading names its cure (`tidy`, `remodel`, `relate` or `none`):
+  - `type_share`: the share of a declared type among the live entities
+    (cure: the remodel skill).
+  - `uncited_share`: per declared type and relation set, the share of
+    entities no such edge points at (the tidy skill).
+  - `hub_degree`: per type, the highest and the ninetieth-percentile
+    degree, with the top entities listed (the remodel skill).
+  - `depth`: from the declared entry types, the hops to every entity as
+    highest and ninetieth percentile, and the count that cannot be
+    reached (relating entities).
+  - `clusters`: the cluster count, the largest cluster's share and the
+    count of single-entity clusters (the remodel skill).
+  - `components`: the count of connected parts and the largest one's
+    share (relating entities).
+  - `citing_buried`: the count of live entities that cite a buried one
+    (relating entities).
+  The readings walk the live entities of the one mem and the edges
+  between two of them, and report the same figures for the same state.
+  `type_share`, `uncited_share` and `depth` read `not_declared` on a
+  schema that declares none, never zero. They are computed when the
+  axis is asked for, with every list capped as the axis caps its lists.
+  - A schema may declare steps on a figure of a reading: `readings:`
+    in the manifest, each entry a `kind`, what the kind reads (`type`,
+    `relationships`, `entry_types`) and `thresholds` per figure with the
+    levels `notice` and `warn`. `memstead_schema` carries the
+    declarations. A figure at `notice` or `warn` is listed beneath its
+    reading; one at `warn` fails `health --strict` with the new
+    condition `MEM_READING_WARN`, named with its figure, its value and
+    its cure, and not acknowledgeable.
+  - No reading refuses a write. A `limit` on a reading, or a level
+    beyond `warn`, fails at load (`SCHEMA_VALIDATION_FAILED`), as does
+    every other declaration the engine cannot read.
+  - The health coverage note on `vital_signs` says so: the counts stay
+    descriptive, and a declared step on a reading is held by the strict
+    run.
 - **A delete names the successors of what it buries.** `memstead
   delete --successor <id>` (repeatable) and `successors` on
   `memstead_delete` take the entities that carry the deleted one's
@@ -113,9 +151,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     the details carry `kind`, `scope`, `limit`, `value_before`,
     `value_after` and `exits`, the ways out from the closed vocabulary
     `remove_entities`, `shrink_content`, `split_entity`, `remove_edges`
-    (only those the engine would itself take). An entity read shows
-    every bound that declares a limit and measures something on the
-    entity, whatever its step.
+    (only those the engine would itself take). A write that would pass
+    more than one limit is told of all: the details are the first
+    bound's, `also` lists the others in the same shape with their own
+    exits, and the message says how many more there are. An entity
+    read shows every bound that declares a limit and measures something
+    on the entity, whatever its step.
     The rule is growth: a write that lowers a value or keeps it passes
     however far above the limit the mem stands, so a full mem can be
     worked on and worked down, and the engine never chooses what leaves.

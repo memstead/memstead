@@ -80,6 +80,7 @@ pub const CONFIGURATION_CONDITIONS: &[&str] = &[
     "SCHEMA_FORMAT_DEFECT",
     "MEM_BOUND_WARN",
     "BOUND_WARN",
+    "MEM_READING_WARN",
 ];
 
 /// Whether `code` is a health condition an acknowledgement may name.
@@ -286,9 +287,33 @@ pub fn compose_strict_axis(
     report: &serde_json::Map<String, serde_json::Value>,
     ledger: Option<&CheckLedger>,
     mem_filter: Option<&str>,
+    readings_at_warn: &[serde_json::Value],
 ) -> StrictAxis {
     let mut findings: Vec<StrictFinding> = Vec::new();
     let mut configuration: Vec<ConfigurationDefect> = Vec::new();
+    // Shape readings at `warn` ([`crate::ops::shape::readings_at_warn`]):
+    // one row per mem with every such figure, each naming its reading,
+    // its value and its cure. A reading is about the whole mem, so like
+    // a bound it is not acknowledgeable; the way out is the cure it
+    // names, or other numbers in the schema.
+    {
+        let mut rows: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+        for row in readings_at_warn {
+            let mem = row
+                .get("mem")
+                .and_then(|m| m.as_str())
+                .unwrap_or_default()
+                .to_string();
+            rows.entry(mem).or_default().push(row.clone());
+        }
+        for (mem, readings) in rows {
+            configuration.push(ConfigurationDefect {
+                code: "MEM_READING_WARN".to_string(),
+                mem: Some(mem),
+                detail: serde_json::Value::Array(readings),
+            });
+        }
+    }
 
     let arr = |key: &str| -> Vec<serde_json::Value> {
         report
@@ -655,7 +680,7 @@ mod tests {
             {"id": "m--linker", "axis": "consistency", "code": "DANGLING_LINK_TARGET_MISSING", "detail": {"target_id": "m--nowhere"}},
             {"id": "m--linker", "axis": "conformance", "code": "UNKNOWN_SECTION", "detail": {}},
         ]));
-        let axis = compose_strict_axis(&report, Some(&ledger), None);
+        let axis = compose_strict_axis(&report, Some(&ledger), None, &[]);
 
         assert_eq!(axis.evaluated, STRICT_INCLUDES.to_vec());
         assert_eq!(axis.findings.len(), 3, "{:?}", axis.findings);
@@ -699,7 +724,7 @@ mod tests {
         assert!(axis.summary().contains("STALE_ACKNOWLEDGEMENT: 1"));
 
         // A mem filter drops stale acknowledgements of other mems.
-        let scoped = compose_strict_axis(&report, Some(&ledger), Some("other"));
+        let scoped = compose_strict_axis(&report, Some(&ledger), Some("other"), &[]);
         assert!(scoped.stale_acknowledgements.is_empty());
     }
 
@@ -727,7 +752,7 @@ mod tests {
             {"id": "m--loud", "axis": "signals", "code": "SIGNAL_WARN", "detail": {}},
             {"id": "m--quiet", "axis": "signals", "code": "SIGNAL_WARN", "detail": {}},
         ]));
-        let axis = compose_strict_axis(&report, Some(&ledger), None);
+        let axis = compose_strict_axis(&report, Some(&ledger), None, &[]);
         let by: BTreeMap<&str, bool> = axis
             .findings
             .iter()
@@ -751,7 +776,7 @@ mod tests {
             ],
         });
         let report = report.as_object().unwrap();
-        let axis = compose_strict_axis(report, None, None);
+        let axis = compose_strict_axis(report, None, None, &[]);
         assert_eq!(axis.configuration.len(), 1, "{:?}", axis.configuration);
         assert_eq!(axis.configuration[0].code, "MEM_QUARANTINED");
         assert_eq!(axis.configuration[0].mem.as_deref(), Some("held"));
@@ -761,7 +786,7 @@ mod tests {
         );
         assert_eq!(axis.violations, 1);
 
-        let scoped = compose_strict_axis(report, None, Some("live"));
+        let scoped = compose_strict_axis(report, None, Some("live"), &[]);
         assert!(
             scoped.configuration.is_empty(),
             "{:?}",
@@ -773,7 +798,7 @@ mod tests {
     #[test]
     fn clean_axis_is_empty() {
         let report = serde_json::json!({"findings": [], "warnings": []});
-        let axis = compose_strict_axis(report.as_object().unwrap(), None, None);
+        let axis = compose_strict_axis(report.as_object().unwrap(), None, None, &[]);
         assert_eq!(axis.violations, 0);
         assert!(axis.findings.is_empty());
         assert!(axis.summary().is_empty());

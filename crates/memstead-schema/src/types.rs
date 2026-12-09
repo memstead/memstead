@@ -351,6 +351,117 @@ pub struct BoundDef {
     pub limit: Option<f64>,
 }
 
+/// A declaration on one shape reading of the `vital_signs` health axis
+/// (the manifest's `readings`). A reading says how the front of a mem
+/// is shaped: how much of it one type holds, how much of it nothing
+/// cites, how heavily its hubs are loaded, how far its entities lie
+/// from the entry types, how its clusters and its connected parts are
+/// sized, and how much of it cites the buried layer.
+///
+/// A declaration does two things. For the readings that need one it
+/// says what to read: the type of a `type_share`, the type and the
+/// relation set of an `uncited_share`, the entry types of a `depth`.
+/// And for any reading it may give `thresholds`, per figure of the
+/// reading, that map the figure to the steps `notice` and `warn`.
+///
+/// A reading refuses no write. It has no `limit`, and its steps end at
+/// `warn`: the write that tips a ratio across a mem is often not its
+/// cause.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingDef {
+    /// One of [`READING_KINDS`]. Kept as written so the loader refuses
+    /// an unknown kind by name with the closed list.
+    #[serde(deserialize_with = "cited_as_written")]
+    pub kind: String,
+    /// The entity type the reading is about: required for `type_share`
+    /// and `uncited_share`, optional for `hub_degree` (absent, the
+    /// thresholds hold for every type), read by no other kind.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub entity_type: Option<String>,
+    /// The relation set of an `uncited_share`: an entity counts as
+    /// cited when an edge of one of these relationships points at it.
+    /// Empty, every relationship counts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relationships: Vec<String>,
+    /// The entry types of a `depth`: the types a reader starts from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_types: Vec<String>,
+    /// Steps per figure of the reading ([`reading_figures`]), each a
+    /// list with strictly ascending `at_least`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub thresholds: std::collections::BTreeMap<String, Vec<ReadingStep>>,
+    /// Not declarable. Parsed so that the loader refuses it by name: a
+    /// reading refuses no write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+}
+
+/// One step of a reading: the figure at or above which the reading
+/// stands at `level`. The level is kept as written so the loader
+/// refuses anything beyond `notice` and `warn` by name.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingStep {
+    #[serde(serialize_with = "whole_as_integer")]
+    pub at_least: f64,
+    pub level: String,
+}
+
+/// The kinds of [`ReadingDef::kind`]: the closed list of shape readings.
+pub const READING_KINDS: [&str; 7] = [
+    "type_share",
+    "uncited_share",
+    "hub_degree",
+    "depth",
+    "clusters",
+    "components",
+    "citing_buried",
+];
+
+/// The readings that say nothing without a declaration: they read
+/// `not_declared` on a schema that declares none of their kind.
+pub const READING_KINDS_NEEDING_A_DECLARATION: [&str; 3] = ["type_share", "uncited_share", "depth"];
+
+/// The figures of a reading kind, each of which may carry thresholds.
+/// Empty for an unknown kind.
+pub fn reading_figures(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "type_share" | "uncited_share" => &["share"],
+        "hub_degree" => &["highest", "p90"],
+        "depth" => &["highest", "p90", "unreachable"],
+        "clusters" => &["count", "largest_share", "single_entity"],
+        "components" => &["count", "largest_share"],
+        "citing_buried" => &["count"],
+        _ => &[],
+    }
+}
+
+/// Whether a figure is a share between zero and one (else a whole count).
+pub fn reading_figure_is_a_share(figure: &str) -> bool {
+    matches!(figure, "share" | "largest_share")
+}
+
+/// The cures a reading may name: the closed list.
+pub const READING_CURES: [&str; 4] = ["tidy", "remodel", "relate", "none"];
+
+/// What cures a reading that stands too high, from [`READING_CURES`]:
+/// `tidy` (the plugin's tidy skill), `remodel` (its remodel skill),
+/// `relate` (relating entities), `none`.
+pub fn reading_cure(kind: &str) -> &'static str {
+    match kind {
+        // The mem's cut: too much on one type, on one hub, in one cluster.
+        "type_share" | "hub_degree" | "clusters" => "remodel",
+        // Entities nothing points at: linked where they belong, or room.
+        "uncited_share" => "tidy",
+        // Entities far from an entry, parts with no path between them,
+        // citations that end in the buried layer: an edge is missing or
+        // points at what has left.
+        "depth" | "components" | "citing_buried" => "relate",
+        _ => "none",
+    }
+}
+
 /// The kinds of [`BoundDef::kind`].
 pub const BOUND_KINDS: [&str; 6] = [
     "entity_count",

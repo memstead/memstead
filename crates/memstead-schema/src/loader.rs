@@ -184,6 +184,15 @@ pub enum SchemaLoadError {
         reason: String,
     },
 
+    /// A `readings:` declaration the engine cannot read as written: an
+    /// unknown kind, a part the kind needs and lacks or does not read,
+    /// a type or relationship outside the schema, a figure the kind
+    /// does not have, steps out of order or out of range, a level
+    /// beyond `notice` and `warn`, or a `limit` (a reading refuses no
+    /// write).
+    #[error("reading `{kind}` is invalid: {reason}")]
+    InvalidReading { kind: String, reason: String },
+
     /// A metadata field's `value_pattern` is not a valid regular
     /// expression.
     #[error(
@@ -918,6 +927,8 @@ fn load_with_context(
 
     // The bounds declared for the whole mem.
     validate_bounds("the mem's", &manifest.bounds, None, &rel_names, &mut errors);
+    // The declarations on the shape readings.
+    validate_readings(&manifest.readings, &manifest.types, &rel_names, &mut errors);
 
     // Validate that the schema-level alias_target_rel_type pointer (if
     // set) names a declared rel-type. The synthesis pass later relies
@@ -2627,6 +2638,154 @@ fn validate_resolution(td: &TypeDefinition, errors: &mut Vec<SchemaLoadError>) {
                          kind (lowercase letters, digits, hyphens)"
                     .to_string(),
             });
+        }
+    }
+}
+
+/// The declarations on the shape readings. Every fault is named with
+/// the kind it stands under.
+pub(crate) fn validate_readings(
+    readings: &[crate::types::ReadingDef],
+    type_names: &[String],
+    rel_names: &HashSet<String>,
+    errors: &mut Vec<SchemaLoadError>,
+) {
+    use crate::types::{READING_KINDS, reading_figure_is_a_share, reading_figures};
+    // What a declaration is about: kind, type, relation set.
+    let mut seen: Vec<(String, Option<String>, Vec<String>)> = Vec::new();
+    for reading in readings {
+        let mut fault = |reason: String| {
+            errors.push(SchemaLoadError::InvalidReading {
+                kind: reading.kind.clone(),
+                reason,
+            });
+        };
+        let kind = reading.kind.as_str();
+        if !READING_KINDS.contains(&kind) {
+            fault(format!(
+                "unknown kind; the kinds are: {}",
+                READING_KINDS.join(", ")
+            ));
+            continue;
+        }
+        // A reading refuses no write.
+        if reading.limit.is_some() {
+            fault(
+                "a reading refuses no write: `limit` is declarable on a bound, and a reading's \
+                 steps end at `warn`"
+                    .to_string(),
+            );
+        }
+        let mut rels = reading.relationships.clone();
+        rels.sort();
+        let key = (reading.kind.clone(), reading.entity_type.clone(), rels);
+        // One depth is read per mem: its entry types are one set.
+        if seen.iter().any(|k| {
+            *k == key || (kind == "depth" && k.0 == "depth") || (kind == "hub_degree" && *k == key)
+        }) {
+            fault("declared twice for the same thing".to_string());
+            continue;
+        }
+        seen.push(key);
+
+        // The parts each kind reads, and no other.
+        let declared = |name: &String| type_names.iter().any(|t| t == name);
+        let types_listed = || type_names.join(", ");
+        match (kind, &reading.entity_type) {
+            ("type_share" | "uncited_share", None) => {
+                fault("needs a `type`, the entity type it is read on".to_string())
+            }
+            ("type_share" | "uncited_share" | "hub_degree", Some(name)) => {
+                if !declared(name) {
+                    fault(format!(
+                        "type `{name}` is not declared by the schema; its types are: {}",
+                        types_listed()
+                    ));
+                }
+            }
+            ("hub_degree", None) => {}
+            (_, Some(_)) => fault("reads no `type`".to_string()),
+            (_, None) => {}
+        }
+        if kind == "uncited_share" {
+            for name in &reading.relationships {
+                // `_default` is the definitions block's fallback
+                // weight, no relationship an edge can carry.
+                if name == "_default" || !rel_names.contains(name) {
+                    fault(format!(
+                        "relationship `{name}` is not in the schema's vocabulary"
+                    ));
+                }
+            }
+        } else if !reading.relationships.is_empty() {
+            fault("reads no `relationships`".to_string());
+        }
+        if kind == "depth" {
+            if reading.entry_types.is_empty() {
+                fault("needs `entry_types`, the types a reader starts from".to_string());
+            }
+            for name in &reading.entry_types {
+                if !declared(name) {
+                    fault(format!(
+                        "entry type `{name}` is not declared by the schema; its types are: {}",
+                        types_listed()
+                    ));
+                }
+            }
+        } else if !reading.entry_types.is_empty() {
+            fault("reads no `entry_types`".to_string());
+        }
+
+        // The steps, per figure.
+        let figures = reading_figures(kind);
+        for (figure, steps) in &reading.thresholds {
+            if !figures.contains(&figure.as_str()) {
+                fault(format!(
+                    "has no figure `{figure}`; its figures are: {}",
+                    figures.join(", ")
+                ));
+                continue;
+            }
+            if steps.is_empty() {
+                fault(format!("figure `{figure}` lists no step"));
+            }
+            let is_share = reading_figure_is_a_share(figure);
+            for step in steps {
+                let in_range = if is_share {
+                    (0.0..=1.0).contains(&step.at_least)
+                } else {
+                    step.at_least >= 0.0 && step.at_least.fract() == 0.0
+                };
+                if !in_range {
+                    fault(format!(
+                        "figure `{figure}`: `at_least: {}` is out of range: {}",
+                        step.at_least,
+                        if is_share {
+                            "a share lies between 0 and 1"
+                        } else {
+                            "a count is a whole number, zero or more"
+                        }
+                    ));
+                }
+                if !matches!(step.level.as_str(), "notice" | "warn") {
+                    fault(format!(
+                        "figure `{figure}`: level `{}` is not declarable; a reading's levels \
+                         are notice and warn, and it refuses no write",
+                        step.level
+                    ));
+                }
+            }
+            for pair in steps.windows(2) {
+                if pair[1].at_least <= pair[0].at_least {
+                    fault(format!(
+                        "figure `{figure}`: the steps are not in strictly ascending order of \
+                         `at_least`"
+                    ));
+                }
+                if pair[0].level == "warn" && pair[1].level == "notice" {
+                    fault(format!("figure `{figure}`: `notice` stands above `warn`"));
+                }
+            }
         }
     }
 }

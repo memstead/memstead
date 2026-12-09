@@ -85,6 +85,11 @@ pub const VITAL_SIGNS_ITEM_CAP: usize = 20;
 ///   defect; the count says where a reader of the front is led into the
 ///   depth.
 ///
+/// Beside the signals stand the shape `readings` of the mem, a closed
+/// list of seven ([`crate::ops::shape`]): how the front is shaped, each
+/// a count that names its cure, with the step it stands at where the
+/// schema declares thresholds on it. They refuse no write.
+///
 /// Reuse, never recompute: the community partition, the anchor sidecar
 /// reads and the source enumeration are the ones the other axes use.
 pub fn health_vital_signs_axis(
@@ -333,6 +338,7 @@ pub fn health_vital_signs_axis(
                 "zero_outgoing_entities": zero_v,
                 "empty_declared_sections": capped(empty_sections),
                 "citing_buried_entities": capped(citing_buried),
+                "readings": crate::ops::shape::shape_readings(engine, mem, cap),
             }),
         );
     }

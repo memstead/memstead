@@ -260,7 +260,7 @@ pub const HEALTH_COVERAGE: AxisCoverage = AxisCoverage {
         ("open_questions", "descriptive listing of open questions"),
         (
             "vital_signs",
-            "descriptive model-truth counts; the remodel skill holds the thresholds",
+            "descriptive model-truth counts and shape readings; the remodel skill holds the thresholds of the counts, and a step a schema declares on a reading is held by the strict run",
         ),
         (
             "stale_derivations",

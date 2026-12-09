@@ -50,6 +50,13 @@ pub struct SchemaManifest {
     /// the type.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<crate::types::BoundDef>,
+    /// Declarations on the shape readings of the `vital_signs` health
+    /// axis (see [`crate::types::ReadingDef`]): what the readings that
+    /// need a declaration are read on, and the thresholds at which a
+    /// reading stands at `notice` or `warn`. A reading refuses no
+    /// write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readings: Vec<crate::types::ReadingDef>,
 }
 
 /// One outbound cross-mem declaration — a target schema domain

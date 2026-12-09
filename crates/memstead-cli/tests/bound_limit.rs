@@ -2108,3 +2108,62 @@ fn the_writes_own_target_is_not_an_entity_that_can_leave_on_a_mem_with_history()
 fn the_writes_own_target_is_not_an_entity_that_can_leave_on_a_folder_mem() {
     the_writes_own_target_is_not_an_entity_that_can_leave(folder_workspace);
 }
+
+/// A write that would pass two limits is told of both. The refusal's
+/// own details name the first, the bound over the mem; `also` names the
+/// entity's own with its ways out, and the message says that there is
+/// one more. A writer who made room for the first alone would send the
+/// write again and be refused for the second, which no removal helps.
+/// A write that passes one limit carries no `also`.
+#[test]
+fn a_write_that_passes_two_limits_is_told_of_both() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 40\n",
+        "",
+        "bounds:\n  - kind: entity_count\n    limit: 2\n",
+    );
+    create(&ws, "note", "One", SHORT);
+    create(&ws, "note", "Two", SHORT);
+
+    // A third note, and a long one: over the count and over its size.
+    let envelope = refusal(&ws, &create_args("note", "Three", LONG));
+    let details = exceeded(&envelope, "entity_count");
+    assert_eq!(details["exits"], serde_json::json!(["remove_entities"]));
+    let also = details["also"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no `also`: {envelope}"));
+    assert_eq!(also.len(), 1, "{envelope}");
+    assert_eq!(also[0]["kind"], "entity_tokens", "{envelope}");
+    assert_eq!(also[0]["scope"]["entity"], "kept--three", "{envelope}");
+    assert_eq!(also[0]["limit"], 40, "{envelope}");
+    assert!(also[0]["value_before"].is_null(), "{envelope}");
+    assert!(also[0]["value_after"].as_u64().unwrap() > 40, "{envelope}");
+    // No removal makes the entity smaller, and with the count at its
+    // limit a second entity does not fit either: shrinking is the way.
+    assert_eq!(also[0]["exits"], serde_json::json!(["shrink_content"]));
+    let message = envelope["message"].as_str().unwrap();
+    assert!(
+        message.contains(
+            "The write would pass one limit more as well (entity_tokens on kept--three): \
+             `details.also` lists each with its own ways out, so read them together before \
+             making room"
+        ),
+        "{message}"
+    );
+
+    // One limit in the way: the refusal is what it was, with no `also`.
+    let envelope = refusal(&ws, &create_args("note", "Three", SHORT));
+    let details = exceeded(&envelope, "entity_count");
+    assert!(details.get("also").is_none(), "{envelope}");
+    assert!(
+        !envelope["message"].as_str().unwrap().contains("as well"),
+        "{envelope}"
+    );
+    // The rehearsal says the same as the real call.
+    let mut dry = create_args("note", "Three", LONG);
+    dry.push("--dry-run");
+    let rehearsed = refusal(&ws, &dry);
+    assert_eq!(rehearsed["details"]["also"][0]["kind"], "entity_tokens");
+}

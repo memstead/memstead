@@ -44,6 +44,13 @@
     "name": {
       "type": "string"
     },
+    "readings": {
+      "description": "Declarations on the shape readings of the `vital_signs` health\naxis (see [`crate::types::ReadingDef`]): what the readings that\nneed a declaration are read on, and the thresholds at which a\nreading stands at `notice` or `warn`. A reading refuses no\nwrite.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReadingDef"
+      }
+    },
     "relationships": {
       "$ref": "#/$defs/RelationshipVocabulary"
     },
@@ -307,6 +314,77 @@
       "enum": [
         "out",
         "in"
+      ]
+    },
+    "ReadingDef": {
+      "description": "A declaration on one shape reading of the `vital_signs` health axis\n(the manifest's `readings`). A reading says how the front of a mem\nis shaped: how much of it one type holds, how much of it nothing\ncites, how heavily its hubs are loaded, how far its entities lie\nfrom the entry types, how its clusters and its connected parts are\nsized, and how much of it cites the buried layer.\n\nA declaration does two things. For the readings that need one it\nsays what to read: the type of a `type_share`, the type and the\nrelation set of an `uncited_share`, the entry types of a `depth`.\nAnd for any reading it may give `thresholds`, per figure of the\nreading, that map the figure to the steps `notice` and `warn`.\n\nA reading refuses no write. It has no `limit`, and its steps end at\n`warn`: the write that tips a ratio across a mem is often not its\ncause.",
+      "type": "object",
+      "properties": {
+        "entry_types": {
+          "description": "The entry types of a `depth`: the types a reader starts from.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "One of [`READING_KINDS`]. Kept as written so the loader refuses\nan unknown kind by name with the closed list.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Not declarable. Parsed so that the loader refuses it by name: a\nreading refuses no write.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "relationships": {
+          "description": "The relation set of an `uncited_share`: an entity counts as\ncited when an edge of one of these relationships points at it.\nEmpty, every relationship counts.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "thresholds": {
+          "description": "Steps per figure of the reading ([`reading_figures`]), each a\nlist with strictly ascending `at_least`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ReadingStep"
+            }
+          }
+        },
+        "type": {
+          "description": "The entity type the reading is about: required for `type_share`\nand `uncited_share`, optional for `hub_degree` (absent, the\nthresholds hold for every type), read by no other kind.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "ReadingStep": {
+      "description": "One step of a reading: the figure at or above which the reading\nstands at `level`. The level is kept as written so the loader\nrefuses anything beyond `notice` and `warn` by name.",
+      "type": "object",
+      "properties": {
+        "at_least": {
+          "type": "number",
+          "format": "double"
+        },
+        "level": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_least",
+        "level"
       ]
     },
     "RelationshipDef": {
