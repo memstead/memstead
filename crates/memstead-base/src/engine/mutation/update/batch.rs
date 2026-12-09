@@ -311,7 +311,7 @@ impl Engine {
         // store as the batch found it against all it would write. The
         // batch lands whole or not at all.
         let writes: Vec<_> = prepared.iter().map(|p| p.prospective()).collect();
-        if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &[]) {
+        if let Err(e) = self.refuse_growth_past_a_limit(Some(&store_snapshot), &writes, &[]) {
             self.store = store_snapshot;
             self.discard_all_pending();
             return Err(e);

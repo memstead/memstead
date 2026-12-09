@@ -18,7 +18,7 @@ impl Engine {
     /// Synthesise, render and judge the composed entity; return the
     /// dry-run outcome or the prepared write.
     pub(super) fn compose_create(
-        &self,
+        &mut self,
         validated: ValidatedCreate,
     ) -> Result<CreatePrepareOutcome, EngineError> {
         let ValidatedCreate {
@@ -325,7 +325,9 @@ impl Engine {
             // A rehearsal refuses at a declared limit as the real call
             // would (the real single create asks in `create_entity`; a
             // batch and a merge ask once for all they write).
-            self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
+            // (The provider reads the engine; it is done with here.)
+            drop(check_provider);
+            self.refuse_growth_past_a_limit(None, &[prepared.prospective()], &[])?;
             // `created_date` from the in-memory entity (the
             // metadata-construction loop already set the
             // init_timestamp default to `today_iso`-equivalent).

@@ -269,7 +269,7 @@ Two pitfalls this avoids:
 
 > The type vocabulary that constrains a mem's content — what entity types exist, what sections each type has, which sections are required, what relationship types are allowed, what metadata fields are valid.
 
-A schema is the contract that makes a mem a *typed* model rather than a raw markdown collection. Entities in a schema-pinned mem must conform to one of the schema's declared types; mutations are validated against the schema's section, metadata, and relationship rules at the engine boundary.
+A schema is the contract that makes a mem a *typed* model rather than a raw markdown collection. Entities in a schema-pinned mem must conform to one of the schema's declared types; mutations are validated at the engine boundary against the schema's section, metadata, and relationship rules, and are refused where they would grow the mem past a limit the schema declares.
 
 **Three roles the term plays.**
 

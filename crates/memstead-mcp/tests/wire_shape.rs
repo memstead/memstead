@@ -5263,22 +5263,69 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         (landed, value)
     };
     // The bound warnings of a reply, as `kind value step`.
+    // One reading in the words every text surface uses, built from its
+    // wire form: kind, scope, value, steps, limit and step.
+    let line_of = |b: &Value| -> String {
+        let scope = &b["scope"];
+        let mut about = b["kind"].as_str().unwrap().to_string();
+        if let Some(section) = scope["section"].as_str() {
+            about.push_str(&format!(" of section {section}"));
+        }
+        if let Some(rels) = scope["relationships"].as_array() {
+            let names: Vec<&str> = rels.iter().filter_map(|r| r.as_str()).collect();
+            about.push_str(&format!(
+                " of {} {}",
+                names.join("/"),
+                scope["direction"].as_str().unwrap_or("out")
+            ));
+        }
+        let of = match (scope["entity"].as_str(), scope["type"].as_str()) {
+            (Some(entity), _) => format!("on {entity}"),
+            (None, Some(kind)) => format!("of type {kind} in {}", scope["mem"].as_str().unwrap()),
+            (None, None) => format!("of {}", scope["mem"].as_str().unwrap()),
+        };
+        let mut steps: Vec<String> = b["thresholds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| format!("{} from {}", t["level"].as_str().unwrap(), t["at_least"]))
+            .collect();
+        if !b["limit"].is_null() {
+            steps.push(format!("limit {}", b["limit"]));
+        }
+        format!(
+            "{about} {of}: {} ({}), step {}",
+            b["value"],
+            steps.join(", "),
+            b["step"].as_str().unwrap()
+        )
+    };
+    // The bound warnings of a reply, each as the line its details make.
     let announced = |body: &Value| -> Vec<String> {
         body["warnings"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|w| w["code"] == json!("BOUND_APPROACHING"))
-            .map(|w| {
-                let d = &w["details"];
-                format!(
-                    "{} {} {}",
-                    d["kind"].as_str().unwrap(),
-                    d["value"],
-                    d["step"].as_str().unwrap()
-                )
-            })
+            .map(|w| line_of(&w["details"]))
             .collect()
+    };
+    // What each bound of the run reads when it stands at a value and a
+    // step: the whole line, with the declared steps and the limit.
+    let count_line = |value: u64, step: &str| {
+        format!(
+            "entity_count of big: {value} (notice from 3010, warn from 3020, limit 3030), step {step}"
+        )
+    };
+    let task_line = |value: u64, step: &str| {
+        format!(
+            "entity_tokens on big--task-0001: {value} (notice from 40, warn from 55, limit 70), step {step}"
+        )
+    };
+    let edges_line = |value: u64, step: &str| {
+        format!(
+            "edge_count of RELATES_TO out on big--note-0002: {value} (notice from 2, warn from 3, limit 4), step {step}"
+        )
     };
     let refused = |body: &Value, kind: &str| -> String {
         assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{body}");
@@ -5411,13 +5458,14 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             .trim_start_matches("- ")
             .to_string()
     };
-    // A line a surface shows, held against the value and the step the
-    // mem stands at: a line that is there and says something else is
-    // no announcement found.
-    let expect = |line: String, value: u64, step: &str| -> String {
-        assert!(
-            line.contains(&format!(": {value} (")) && line.ends_with(&format!("step {step}")),
-            "the surface shows {value} at step {step}: {line}"
+    // A line a surface shows, held whole against what the mem stands
+    // at: value, steps, limit and step. A line that is there and says
+    // something else is no announcement found.
+    let exact = |line: String, expected: String| -> String {
+        assert_eq!(
+            line.trim_start_matches("**Bound:** "),
+            expected,
+            "the surface shows the reading as it stands"
         );
         line
     };
@@ -5425,7 +5473,8 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let value_said = |said: &[String], kind: &str| -> u64 {
         said.iter()
             .find(|s| s.starts_with(kind))
-            .and_then(|s| s.split(' ').nth(1))
+            .and_then(|s| s.split(": ").nth(1))
+            .and_then(|s| s.split(' ').next())
             .unwrap_or_else(|| panic!("no {kind} in {said:?}"))
             .parse()
             .unwrap()
@@ -5453,22 +5502,13 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             "memstead_health",
             json!({ "include": ["bounds"], "mem": "big" }),
         );
-        // The same reading over MCP: its line, built from kind, scope,
-        // value and step, is the CLI's line.
+        // The same reading over MCP: the line its wire form makes is
+        // the CLI's line, steps and limit included.
         let listed = wire["structuredContent"]["bounds"]["bounds"]
             .as_array()
             .unwrap_or_else(|| panic!("{wire}"))
             .iter()
-            .any(|b| {
-                let kind = b["kind"].as_str().unwrap();
-                let about_it = match b["scope"]["entity"].as_str() {
-                    Some(entity) => format!("on {entity}: {} (", b["value"]),
-                    None => format!("of big: {} (", b["value"]),
-                };
-                cli_line.starts_with(kind)
-                    && cli_line.contains(&about_it)
-                    && cli_line.ends_with(&format!("step {}", b["step"].as_str().unwrap()))
-            });
+            .any(|b| line_of(b) == cli_line);
         assert!(
             listed,
             "the axis over MCP lists the reading `{cli_line}`: {wire}"
@@ -5479,7 +5519,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     // ---- Before any write: the standing and the limit ----
     say(format!(
         "overview (CLI = MCP): {}",
-        expect(overview_line(&mut server), 3000, "none")
+        exact(overview_line(&mut server), count_line(3000, "none"))
     ));
     let schema = tool(
         &mut server,
@@ -5487,7 +5527,18 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         json!({ "name": "widgets@0.1.0", "verbosity": "lite" }),
     );
     let declared = schema["structuredContent"]["bounds"][0].clone();
-    assert_eq!(declared["limit"], json!(3030), "{schema}");
+    assert_eq!(
+        schema["structuredContent"]["bounds"],
+        json!([{
+            "kind": "entity_count",
+            "thresholds": [
+                { "at_least": 3010, "level": "notice" },
+                { "at_least": 3020, "level": "warn" },
+            ],
+            "limit": 3030,
+        }]),
+        "{schema}"
+    );
     say(format!("memstead_schema: the mem's bounds {declared}"));
     let declared_on = |kind: &str| -> Value {
         schema["structuredContent"]["types_summary"]
@@ -5508,7 +5559,18 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         ]),
         "{schema}"
     );
-    assert_eq!(declared_on("task")[0]["limit"], json!(70), "{schema}");
+    assert_eq!(
+        declared_on("task"),
+        json!([{
+            "kind": "entity_tokens",
+            "thresholds": [
+                { "at_least": 40, "level": "notice" },
+                { "at_least": 55, "level": "warn" },
+            ],
+            "limit": 70,
+        }]),
+        "{schema}"
+    );
     say(format!(
         "memstead_schema: the note's bounds {}",
         declared_on("note")
@@ -5538,30 +5600,36 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     }
     say("memstead_schema at full verbosity: the same declarations".into());
     let note_words = run(&["type", "note", "--mem", "big"]);
-    say(format!(
-        "memstead type note: {}; {}",
+    let (section_words, edge_words) = (
         bound_line(&note_words, "section_tokens of section summary"),
-        bound_line(&note_words, "edge_count of RELATES_TO out")
-    ));
-    say(format!(
-        "memstead type task: {}",
-        bound_line(&run(&["type", "task", "--mem", "big"]), "entity_tokens")
-    ));
+        bound_line(&note_words, "edge_count of RELATES_TO out"),
+    );
+    assert_eq!(section_words, "section_tokens of section summary: limit 60");
+    assert_eq!(
+        edge_words,
+        "edge_count of RELATES_TO out: notice from 2, warn from 3, limit 4"
+    );
+    say(format!("memstead type note: {section_words}; {edge_words}"));
+    let task_words = bound_line(&run(&["type", "task", "--mem", "big"]), "entity_tokens");
+    assert_eq!(
+        task_words,
+        "entity_tokens: notice from 40, warn from 55, limit 70"
+    );
+    say(format!("memstead type task: {task_words}"));
 
     // ---- The count: to notice (CLI), to warn (MCP), to the limit (CLI) ----
     let body = batch("more.json", generated_batch("log", 301, 10, |_| None));
-    assert_eq!(announced(&body), ["entity_count 3010 notice"], "{body}");
+    assert_eq!(announced(&body), [count_line(3010, "notice")], "{body}");
     say(format!("CLI batch-create of 10: {:?}", announced(&body)));
     say(format!(
         "overview: {}",
-        expect(overview_line(&mut server), 3010, "notice")
+        exact(overview_line(&mut server), count_line(3010, "notice"))
     ));
     say(format!(
         "health axis: {}",
-        expect(
+        exact(
             axis_line(&mut server, "entity_count of big"),
-            3010,
-            "notice"
+            count_line(3010, "notice")
         )
     ));
     let mut last = Value::Null;
@@ -5582,7 +5650,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     }
     assert_eq!(
         announced(&last["structuredContent"]),
-        ["entity_count 3020 warn"],
+        [count_line(3020, "warn")],
         "{last}"
     );
     say(format!(
@@ -5591,25 +5659,31 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     ));
     say(format!(
         "overview: {}",
-        expect(overview_line(&mut server), 3020, "warn")
+        exact(overview_line(&mut server), count_line(3020, "warn"))
     ));
     say(format!(
         "health axis: {}",
-        expect(axis_line(&mut server, "entity_count of big"), 3020, "warn")
+        exact(
+            axis_line(&mut server, "entity_count of big"),
+            count_line(3020, "warn")
+        )
     ));
     let body = batch("more.json", generated_batch("log", 321, 10, |_| None));
-    assert_eq!(announced(&body), ["entity_count 3030 warn"], "{body}");
+    assert_eq!(announced(&body), [count_line(3030, "warn")], "{body}");
     say(format!(
         "CLI batch-create of 10, to the limit: {:?}",
         announced(&body)
     ));
     say(format!(
         "overview: {}",
-        expect(overview_line(&mut server), 3030, "warn")
+        exact(overview_line(&mut server), count_line(3030, "warn"))
     ));
     say(format!(
         "health axis: {}",
-        expect(axis_line(&mut server, "entity_count of big"), 3030, "warn")
+        exact(
+            axis_line(&mut server, "entity_count of big"),
+            count_line(3030, "warn")
+        )
     ));
 
     // ---- Refused at the limit, on both surfaces, rehearsed and real ----
@@ -5704,13 +5778,18 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             .any(|s| s.starts_with("entity_tokens") && s.ends_with("notice")),
         "{wire}"
     );
+    let tokens = value_said(&said, "entity_tokens");
+    assert!(said.contains(&task_line(tokens, "notice")), "{wire}");
+    assert!(
+        run(&["entity", "big--task-0001"]).contains(&format!("_tokens: {tokens}\n")),
+        "the bound's figure is the figure the read states"
+    );
     say(format!("MCP memstead_update of a task: {said:?}"));
     say(format!(
         "health axis: {}",
-        expect(
+        exact(
             axis_line(&mut server, "entity_tokens on big--task-0001"),
-            value_said(&said, "entity_tokens"),
-            "notice"
+            task_line(value_said(&said, "entity_tokens"), "notice")
         )
     ));
     let read = tool(
@@ -5728,19 +5807,23 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         json!(value_said(&said, "entity_tokens")),
         "{read}"
     );
+    assert_eq!(
+        line_of(&read["structuredContent"]["_bounds"][0]),
+        task_line(tokens, "notice"),
+        "{read}"
+    );
     say(format!(
         "MCP memstead_entity `_bounds`: {}",
         read["structuredContent"]["_bounds"]
     ));
     say(format!(
         "CLI entity read, closing line: {}",
-        expect(
+        exact(
             bound_line(
                 &run(&["entity", "big--task-0001"]),
                 "entity_tokens on big--task-0001"
             ),
-            value_said(&said, "entity_tokens"),
-            "notice"
+            task_line(value_said(&said, "entity_tokens"), "notice")
         )
     ));
     let (landed, body) = reply(&[
@@ -5759,16 +5842,21 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             .any(|s| s.starts_with("entity_tokens") && s.ends_with("warn")),
         "{body}"
     );
+    let tokens = value_said(&said, "entity_tokens");
+    assert!(said.contains(&task_line(tokens, "warn")), "{body}");
+    assert!(
+        run(&["entity", "big--task-0001"]).contains(&format!("_tokens: {tokens}\n")),
+        "the bound's figure is the figure the read states"
+    );
     say(format!("CLI update of the task: {said:?}"));
     say(format!(
         "CLI entity read, closing line: {}",
-        expect(
+        exact(
             bound_line(
                 &run(&["entity", "big--task-0001"]),
                 "entity_tokens on big--task-0001"
             ),
-            value_said(&said, "entity_tokens"),
-            "warn"
+            task_line(value_said(&said, "entity_tokens"), "warn")
         )
     ));
     let read = tool(
@@ -5784,13 +5872,17 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         (&json!("warn"), &json!(value_said(&said, "entity_tokens"))),
         "{read}"
     );
-    say("MCP memstead_entity `_bounds`: the same value at step warn".into());
+    assert_eq!(
+        line_of(&read["structuredContent"]["_bounds"][0]),
+        task_line(tokens, "warn"),
+        "{read}"
+    );
+    say("MCP memstead_entity `_bounds`: the same reading at step warn".into());
     say(format!(
         "health axis: {}",
-        expect(
+        exact(
             axis_line(&mut server, "entity_tokens on big--task-0001"),
-            value_said(&said, "entity_tokens"),
-            "warn"
+            task_line(value_said(&said, "entity_tokens"), "warn")
         )
     ));
     let (landed, body) = reply(&[
@@ -5839,17 +5931,17 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         announced(&body)
     ));
     assert!(
-        announced(&body).iter().any(|s| s == "edge_count 2 notice"),
+        announced(&body).contains(&edges_line(2, "notice")),
         "{body}"
     );
     // The entity's own bound on its read, on both surfaces, and on the
     // axis: at each step the run reaches.
-    let edges_read = |server: &mut WireHarness, step: &str| -> String {
+    let edges_read = |server: &mut WireHarness, value: u64, step: &str| -> String {
         let line = bound_line(
             &run(&["entity", "big--note-0002"]),
             "edge_count of RELATES_TO out on big--note-0002",
         );
-        assert!(line.ends_with(&format!("step {step}")), "{line}");
+        assert_eq!(line, edges_line(value, step), "the CLI's entity read");
         let wire = tool(server, "memstead_entity", json!({ "id": "big--note-0002" }));
         let own = wire["structuredContent"]["_bounds"]
             .as_array()
@@ -5858,26 +5950,21 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             .find(|b| b["kind"] == json!("edge_count"))
             .cloned()
             .unwrap_or_else(|| panic!("{wire}"));
-        assert_eq!(own["step"], json!(step), "{wire}");
-        assert!(
-            line.contains(&format!(": {} (", own["value"])),
-            "{line} / {own}"
-        );
+        assert_eq!(line_of(&own), line, "the entity read over MCP: {wire}");
         line
     };
     say(format!(
         "entity read (CLI = MCP): {}",
-        edges_read(&mut server, "notice")
+        edges_read(&mut server, 2, "notice")
     ));
     say(format!(
         "health axis: {}",
-        expect(
+        exact(
             axis_line(
                 &mut server,
                 "edge_count of RELATES_TO out on big--note-0002"
             ),
-            2,
-            "notice"
+            edges_line(2, "notice")
         )
     ));
     let wire = tool(
@@ -5886,46 +5973,41 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         json!({ "relations": [{ "from": "big--note-0002", "to": note_id(5), "rel_type": "RELATES_TO" }], "note": "cite" }),
     );
     let said = announced(&wire["structuredContent"]);
-    assert!(said.iter().any(|s| s == "edge_count 3 warn"), "{wire}");
+    assert!(said.contains(&edges_line(3, "warn")), "{wire}");
     say(format!("MCP memstead_relate, the third edge: {said:?}"));
     say(format!(
         "entity read (CLI = MCP): {}",
-        edges_read(&mut server, "warn")
+        edges_read(&mut server, 3, "warn")
     ));
     say(format!(
         "health axis: {}",
-        expect(
+        exact(
             axis_line(
                 &mut server,
                 "edge_count of RELATES_TO out on big--note-0002"
             ),
-            3,
-            "warn"
+            edges_line(3, "warn")
         )
     ));
     let (landed, body) = relate("big--note-0002", 6);
     assert!(landed, "the fourth edge stands at the limit");
-    assert!(
-        announced(&body).iter().any(|s| s == "edge_count 4 warn"),
-        "{body}"
-    );
+    assert!(announced(&body).contains(&edges_line(4, "warn")), "{body}");
     say(format!(
         "CLI relate, the fourth edge, to the limit: {:?}",
         announced(&body)
     ));
     say(format!(
         "entity read (CLI = MCP): {}",
-        edges_read(&mut server, "warn")
+        edges_read(&mut server, 4, "warn")
     ));
     say(format!(
         "health axis: {}",
-        expect(
+        exact(
             axis_line(
                 &mut server,
                 "edge_count of RELATES_TO out on big--note-0002"
             ),
-            4,
-            "warn"
+            edges_line(4, "warn")
         )
     ));
     let (landed, body) = relate("big--note-0002", 7);
@@ -5951,7 +6033,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     }
     say(format!(
         "buried 2 uncited logs; overview: {}",
-        expect(overview_line(&mut server), 3028, "warn")
+        exact(overview_line(&mut server), count_line(3028, "warn"))
     ));
     let (landed, body) = reply(&one_more);
     assert!(landed, "{body}");
@@ -5966,7 +6048,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let _ = assert_success_envelope(&wire);
     say(format!(
         "one create over the CLI and one over MCP land; overview: {}",
-        expect(overview_line(&mut server), 3030, "warn")
+        exact(overview_line(&mut server), count_line(3030, "warn"))
     ));
 
     // ---- A cited note under the check policy ----
@@ -6099,7 +6181,7 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     assert!(landed, "{body}");
     say(format!(
         "after one uncited log is buried the restore lands; overview: {}",
-        expect(overview_line(&mut server), 3030, "warn")
+        exact(overview_line(&mut server), count_line(3030, "warn"))
     ));
     assert!(run(&["entity", "big--note-0011"]).contains("brought back"));
 
@@ -6764,4 +6846,134 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
     if let Ok(path) = std::env::var("MEMSTEAD_LIMIT_MATRIX") {
         std::fs::write(path, format!("{text}\n")).unwrap();
     }
+}
+
+/// A refusal names its exits from what the engine knows of every mem.
+/// A long-running server that has not loaded a mem yet loads it before
+/// it names them: an entity cited from that mem cannot leave, and the
+/// refusal says so on its first call as a fresh process would.
+#[test]
+fn a_refusal_names_its_exits_with_every_mem_loaded() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let run = |args: &[&str]| {
+        let out = Command::new(&cli)
+            .current_dir(ws)
+            .args(args)
+            .arg("--quiet")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "memstead {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["mem-repo", "init", "."]);
+    run(&["workspace", "allow-create", "--schema", "*", "*"]);
+    run(&["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let mut body = std::fs::read_to_string(&note).unwrap();
+    body.push_str("bounds:\n  - kind: entity_count\n    limit: 2\n");
+    std::fs::write(&note, body).unwrap();
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "init", "kept", "--schema", "widgets@0.1.0"]);
+    run(&["mem", "init", "other", "--schema", "widgets@0.1.0"]);
+    run(&["workspace", "grant-cross-link", "other", "kept"]);
+    for title in ["A", "B"] {
+        run(&[
+            "create",
+            "--mem",
+            "kept",
+            "--type",
+            "note",
+            "--title",
+            title,
+            "--section",
+            "summary=One line.",
+            "--note",
+            "seed",
+        ]);
+    }
+    // One entity of the other mem cites both.
+    run(&[
+        "create",
+        "--mem",
+        "other",
+        "--type",
+        "note",
+        "--title",
+        "R",
+        "--section",
+        "summary=One line.",
+        "--relation",
+        "RELATES_TO:kept--a",
+        "--relation",
+        "RELATES_TO:kept--b",
+        "--note",
+        "seed",
+    ]);
+    // The other mem is loaded on first use.
+    let mounts = ws.join(".memstead/state/mounts.json");
+    let mut roster: Value =
+        serde_json::from_str(&std::fs::read_to_string(&mounts).unwrap()).unwrap();
+    fn make_lazy(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if map.get("mem") == Some(&json!("other")) {
+                    map.insert("lifecycle".into(), json!("lazy"));
+                }
+                map.values_mut().for_each(make_lazy);
+            }
+            Value::Array(items) => items.iter_mut().for_each(make_lazy),
+            _ => {}
+        }
+    }
+    make_lazy(&mut roster);
+    assert!(roster.to_string().contains("\"lazy\""), "{roster}");
+    std::fs::write(&mounts, roster.to_string()).unwrap();
+
+    let mut server = WireHarness::start(ws);
+    let create = |dry_run: bool| {
+        json!({
+            "mem": "kept", "title": "C", "entity_type": "note",
+            "sections": { "summary": "One line." }, "note": "seed", "dry_run": dry_run,
+        })
+    };
+    // The server's first call: the refusal already knows the citations.
+    for dry_run in [true, false] {
+        let reply = server.call_tool("memstead_create", create(dry_run));
+        let body = &reply["structuredContent"];
+        assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{reply}");
+        assert_eq!(
+            body["details"]["exits"],
+            json!([]),
+            "both notes are cited from the mem not loaded yet: {reply}"
+        );
+    }
+    // And the delete it would have pointed at is indeed refused.
+    let hash = server.call_tool("memstead_entity", json!({ "id": "kept--a" }))["structuredContent"]
+        ["_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let delete = server.call_tool(
+        "memstead_delete",
+        json!({ "id": "kept--a", "expected_hash": hash, "note": "room" }),
+    );
+    assert_eq!(
+        delete["structuredContent"]["code"],
+        json!("HAS_INCOMING_REFS"),
+        "{delete}"
+    );
 }

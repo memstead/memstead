@@ -527,7 +527,7 @@ impl Engine {
         // joins every count and total of its mem. A mem that stands at a
         // limit takes it after room is made, which the refusal says.
         self.refuse_growth_past_a_limit(
-            &self.store,
+            None,
             &[crate::engine::mutation::Prospective {
                 mem: &mem,
                 file_path: &entry.relative_path,

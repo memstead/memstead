@@ -269,7 +269,7 @@ impl Engine {
             PrepareOutcome::Prepared(prepared) => {
                 // The limit of a declared bound, judged under the write
                 // lock on the reloaded mem, before anything is staged.
-                self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
+                self.refuse_growth_past_a_limit(None, &[prepared.prospective()], &[])?;
                 self.commit_prepared_update(prepared, actor, client, note)
             }
         });

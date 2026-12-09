@@ -40,15 +40,46 @@ pub(in crate::engine) struct Prospective<'a> {
 impl Engine {
     /// Refuse `writes` (and the removal of `removed`) when together they
     /// would push a bound of a mem they touch past its limit. `before` is
-    /// the store as the write found it: the engine's own for a single
-    /// write, the snapshot taken at the start for a batch or a merge.
-    /// A mem whose schema declares no limit is not looked at.
+    /// the store as the write found it: `None` for a single write, which
+    /// found the engine's own; the snapshot taken at the start for a
+    /// batch or a merge. A mem whose schema declares no limit is not
+    /// looked at.
+    ///
+    /// A refusal names its exits from what the engine knows of every
+    /// mem: before it does, the mems not loaded yet are loaded, since an
+    /// entity cited from one of them cannot leave and a delete would
+    /// load them to find that out.
     pub(in crate::engine) fn refuse_growth_past_a_limit(
+        &mut self,
+        before: Option<&Store>,
+        writes: &[Prospective<'_>],
+        removed: &[EntityId],
+    ) -> Result<(), EngineError> {
+        let judged = self.judge_growth(before.unwrap_or(&self.store), writes, removed)?;
+        let Some((mut first, names, after, written)) = judged else {
+            return Ok(());
+        };
+        self.ensure_mems_loaded(None);
+        self.keep_the_exits_the_engine_takes(
+            before.unwrap_or(&self.store),
+            &after,
+            &mut first,
+            &names,
+            &written,
+        );
+        Err(bound_exceeded(first))
+    }
+
+    /// The first bound the write would push past its limit, with the
+    /// names of the mem's branch, the store the write would leave and
+    /// the entities it writes; `None` where it pushes none.
+    #[allow(clippy::type_complexity)]
+    fn judge_growth(
         &self,
         before: &Store,
         writes: &[Prospective<'_>],
         removed: &[EntityId],
-    ) -> Result<(), EngineError> {
+    ) -> Result<Option<(Exceeded, Vec<String>, Store, Vec<EntityId>)>, EngineError> {
         // One branch may be mounted under more than one name, and a
         // token figure counts the ids a mount renders under its own
         // name. A write through one name is therefore judged under every
@@ -85,7 +116,7 @@ impl Engine {
             }
         }
         if mems.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
 
         let mut after = before.clone();
@@ -134,15 +165,15 @@ impl Engine {
                     }
                 }
             }
-            if let Some(mut first) = growth_past_a_limit(before, &after, schema, mem, &touched)
+            if let Some(first) = growth_past_a_limit(before, &after, schema, mem, &touched)
                 .into_iter()
                 .next()
             {
-                self.keep_the_exits_the_engine_takes(before, &after, &mut first, &names_of(mem));
-                return Err(bound_exceeded(first));
+                let names = names_of(mem);
+                return Ok(Some((first, names, after, written)));
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -160,6 +191,7 @@ impl Engine {
         after: &Store,
         exceeded: &mut Exceeded,
         names: &[String],
+        written: &[EntityId],
     ) {
         use crate::ops::bounds::{EXIT_REMOVE_ENTITIES, EXIT_SPLIT_ENTITY, a_second_entity_fits};
         if exceeded.exits.contains(&EXIT_SPLIT_ENTITY)
@@ -184,6 +216,9 @@ impl Engine {
             let one_can_leave = before
                 .all_entities()
                 .filter(|e| !e.stub && e.mem == mem && of_type.is_none_or(|t| e.entity_type == t))
+                // Not the entities the refused write itself writes: one
+                // that left could not take the write any more.
+                .filter(|e| !written.contains(&e.id))
                 .any(|e| {
                     !self.classify_delete_referrers(&e.id).is_cited()
                         || self.cited_burial_verdict(e).buries()

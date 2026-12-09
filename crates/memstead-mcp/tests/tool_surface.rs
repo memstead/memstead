@@ -1457,6 +1457,7 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "CONSTRAINT_UNSATISFIED",
             "INVALID_REL_SHAPE",
             "RETYPE_REFUSED",
+            "BOUND_EXCEEDED",
             "RETYPE_REFERRER_UNPROBEABLE",
             "RETYPE_NO_OP",
             "HASH_MISMATCH",

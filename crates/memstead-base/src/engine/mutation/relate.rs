@@ -247,7 +247,7 @@ impl Engine {
                     // both its ends and adds a line to its source. Asked
                     // before the rehearsal's answer and before the real
                     // write stages anything.
-                    self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
+                    self.refuse_growth_past_a_limit(None, &[prepared.prospective()], &[])?;
                     if dry_run {
                         self.relate_preview(prepared)
                     } else {
@@ -904,7 +904,7 @@ impl Engine {
         // entity several entries wrote counts as its last entry leaves
         // it). The batch lands whole or not at all.
         let writes: Vec<_> = prepared.iter().map(|p| p.prospective()).collect();
-        if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &[]) {
+        if let Err(e) = self.refuse_growth_past_a_limit(Some(&store_snapshot), &writes, &[]) {
             self.store = store_snapshot;
             self.discard_all_pending();
             return Err(e);

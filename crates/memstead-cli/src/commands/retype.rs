@@ -30,7 +30,9 @@ use crate::setup::{CliContext, CliEngine};
 /// included, is re-checked against the target type's relationship pins
 /// and a violation refuses `INVALID_REL_SHAPE` listing the offending
 /// edges; every problem is reported together in one refusal (mixed
-/// classes carry `RETYPE_REFUSED`). The id, file path, and incoming edges
+/// classes carry `RETYPE_REFUSED`). A limit the target type declares on
+/// how large its entities or their number may grow is judged after
+/// these and refuses on its own (`BOUND_EXCEEDED`). The id, file path, and incoming edges
 /// stay; one commit lands with the `retype` provenance kind; check records
 /// and derivation baselines on the entity become stale because its
 /// content hash moves, and the response says so. Referrers in a lazy

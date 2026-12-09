@@ -134,7 +134,10 @@ impl Engine {
     /// Everything a retype decides before it writes: the entity and the
     /// target type, the entity under the target type with every problem
     /// cleared, and the rendered file; a dry run ends here.
-    fn prepare_retype(&self, args: RetypeEntityArgs) -> Result<RetypePrepareOutcome, EngineError> {
+    fn prepare_retype(
+        &mut self,
+        args: RetypeEntityArgs,
+    ) -> Result<RetypePrepareOutcome, EngineError> {
         let resolved = self.resolve_retype(args)?;
         let validated = self.validate_retype(resolved)?;
         let composed = self.compose_retype(validated)?;
@@ -144,7 +147,7 @@ impl Engine {
         {
             let resolved = &composed.validated.resolved;
             self.refuse_growth_past_a_limit(
-                &self.store,
+                None,
                 &[crate::engine::mutation::bound_limit::Prospective {
                     mem: &resolved.mem,
                     file_path: &resolved.entity.file_path,

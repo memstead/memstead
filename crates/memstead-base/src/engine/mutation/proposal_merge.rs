@@ -876,7 +876,9 @@ impl Engine {
                 }
             }
             writes.extend(amends.iter().map(|p| p.prospective()));
-            if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &removed) {
+            if let Err(e) =
+                self.refuse_growth_past_a_limit(Some(&store_snapshot), &writes, &removed)
+            {
                 self.store = store_snapshot;
                 self.discard_all_pending();
                 return Err(e);

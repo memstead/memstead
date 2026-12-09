@@ -675,7 +675,9 @@ impl Engine {
             // A rehearsal refuses at a declared limit as the real call
             // would (the real single update asks in `update_entity`; a
             // batch and a merge ask once for all they write).
-            self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
+            // (The provider reads the engine; it is done with here.)
+            drop(check_provider);
+            self.refuse_growth_past_a_limit(None, &[prepared.prospective()], &[])?;
             return Ok(PrepareOutcome::Done(dry_run_outcome(
                 prepared,
                 title,

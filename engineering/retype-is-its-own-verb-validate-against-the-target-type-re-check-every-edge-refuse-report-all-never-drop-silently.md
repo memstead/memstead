@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-09-02T02:05:26Z
-last_modified: 2026-09-08T21:08:49Z
+last_modified: 2026-12-09T16:54:15Z
 status: accepted
 decided_on: 2026-09-02
 deciders: execute-graph-plan loop, evidence-engine bundle
@@ -25,6 +25,7 @@ The identity triple (`mem` / `id` / `type`) is reserved on `update` by decision,
 - Referrers in a mem that was removed from the roster after the edge was written are outside the engine's knowledge and are not re-checked; the risk is recorded on the plan that landed the verb.
 - Check records and derivation baselines keyed to the previous hash go stale on every retype, by construction; the response says so and leaves re-checking to the author.
 - The criterion that graded the edge re-check named a code that does not exist (`INVALID_RELATIONSHIP_SHAPE`); it was corrected to the engine's one name for the condition, `INVALID_REL_SHAPE`, rather than minting a second code.
+- 2026-12-09: a limit the target type declares on a bound is no part of the report-all envelope. It is judged after the entity has passed it, against the mem as the retype would leave it, and refuses on its own with `BOUND_EXCEEDED`: an entity that would stand above a bound of the target type does not come under it. A retype that has both a conformance problem and a limit in its way meets the two refusals one after the other.
 
 ## Relationships
 - **INFORMED_BY**: [[schema-vocabulary-says-only-true-things-via-leaf-declaration-and-the-self-loop-rename]]

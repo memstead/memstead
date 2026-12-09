@@ -2036,3 +2036,75 @@ fn refused_under(ws: &Path, args: &[&str], kind: &str, mem: &str) {
     assert!(named == mem || named == "kept", "{envelope}");
     assert_eq!(before, state(ws), "a refused write lands nothing");
 }
+
+/// The entity a refused write itself writes is not one that can leave
+/// for it: where it is the only uncited one, a token total names the
+/// shrinking of content alone.
+fn the_writes_own_target_is_not_an_entity_that_can_leave(shape: Shape) {
+    let root = TempDir::new().unwrap();
+    let ws = shape(root.path(), "", "", "");
+    let note = ws.join("widgets/types/note.yaml");
+    let text = fs::read_to_string(&note).unwrap();
+    fs::write(
+        &note,
+        format!(
+            "{}bounds:\n  - kind: total_tokens\n    limit: 70\n",
+            text.replace("burial:\n  cited: allow\n", "")
+        ),
+    )
+    .unwrap();
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("version: 0.1.0", "version: 0.2.0")).unwrap();
+    ok(&ws, &["schema", "install", "widgets"]);
+    ok(&ws, &["mem", "set-schema", "kept", "widgets@0.2.0"]);
+    create(&ws, "note", "A", SHORT);
+    let mut b = create_args("note", "B", SHORT);
+    b.extend(["--relation", "RELATES_TO:kept--a"]);
+    ok(&ws, &b);
+    ok(
+        &ws,
+        &[
+            "relate",
+            "kept--a",
+            "RELATES_TO",
+            "kept--b",
+            "--note",
+            "cite",
+        ],
+    );
+    create(&ws, "note", "C", SHORT);
+    let grow = [
+        "update",
+        "kept--c",
+        "--section",
+        LONG,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    let d = refused(&ws, &grow, "total_tokens");
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["shrink_content"]),
+        "A and B are cited, and C is the write's own target: {d}"
+    );
+    // An uncited entity beside them can leave, and the exit is named.
+    create(&ws, "note", "D", SHORT);
+    let d = refused(&ws, &grow, "total_tokens");
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["remove_entities", "shrink_content"]),
+        "{d}"
+    );
+}
+
+#[test]
+fn the_writes_own_target_is_not_an_entity_that_can_leave_on_a_mem_with_history() {
+    the_writes_own_target_is_not_an_entity_that_can_leave(workspace);
+}
+
+#[test]
+fn the_writes_own_target_is_not_an_entity_that_can_leave_on_a_folder_mem() {
+    the_writes_own_target_is_not_an_entity_that_can_leave(folder_workspace);
+}
