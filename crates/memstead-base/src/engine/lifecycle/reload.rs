@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// Whether `warning` is a nested-prefix warning about a link whose
+/// target the store holds: a real entity, or a buried one (the link
+/// resolves, to the buried layer).
+pub(in crate::engine) fn prefix_warning_resolves(
+    store: &crate::store::Store,
+    warning: &WarningHint,
+) -> bool {
+    match warning {
+        WarningHint::SuspiciousNestedPrefix { resolved_id, .. } => {
+            store.get(resolved_id).is_some_and(|e| !e.stub) || store.is_buried(resolved_id)
+        }
+        _ => false,
+    }
+}
+
 impl Engine {
     /// Re-read the named mount's backend entities and refresh the
     /// in-memory store for that mem. Returns the diff against the
@@ -67,14 +82,7 @@ impl Engine {
                     // not yet carry it; now that its entities exist,
                     // drop any hit the arrival resolves (mirrors the
                     // boot-time retain over the complete store).
-                    let store = &self.store;
-                    self.load_warnings.retain(|w| match w {
-                        crate::ops::WarningHint::SuspiciousNestedPrefix { resolved_id, .. } => {
-                            store.get(resolved_id).is_none_or(|e| e.stub)
-                                && !store.is_buried(resolved_id)
-                        }
-                        _ => true,
-                    });
+                    self.drop_prefix_warnings_that_resolve();
                 }
                 Err(e) => {
                     // Quarantine at the moment of first read — mirror
@@ -103,6 +111,16 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Drop the pending nested-prefix warnings whose target the store
+    /// holds by now, live or buried: the exemption a boot applies once
+    /// every mount is loaded, applied again whenever a load or a reload
+    /// brought a mem's entities in.
+    pub(in crate::engine) fn drop_prefix_warnings_that_resolve(&mut self) {
+        let store = &self.store;
+        self.load_warnings
+            .retain(|w| !prefix_warning_resolves(store, w));
     }
 
     pub fn reload_one_mem(&mut self, mem: &str) -> Result<crate::ops::ReloadResult, EngineError> {
@@ -159,6 +177,15 @@ impl Engine {
         self.load_warnings.retain(|w| w.source_mem() != Some(mem));
         self.load_warnings
             .extend(sink.into_iter().filter(|w| w.source_mem() == Some(mem)));
+        // A link into another mem is scanned against the view this
+        // engine had of that mem when the linking mem was parsed. A
+        // running engine reloads one mem at a time, so the citing mem
+        // may be parsed before the target's mem is brought up to date,
+        // and the warning about a target that "is missing" would stand
+        // although the target is there (or buried) one reload later.
+        // Every reload therefore clears the pending warnings whose
+        // target the store now knows, its own mem's and every other's.
+        self.drop_prefix_warnings_that_resolve();
         // The cross-check a boot makes belongs to the mem's slice of the
         // warnings like the ones the parse produced: the roster row's
         // pin beside the configuration's, where both are set and differ.

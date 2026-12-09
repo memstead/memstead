@@ -4414,3 +4414,95 @@ fn full_reads_see_a_target_another_process_buried_in_another_mem() {
     assert_eq!(body["dangling_links"], json!([]), "{health}");
     assert_eq!(body["stubs"], json!([]), "{health}");
 }
+
+/// A running server reloads one mem at a time. A citing mem that is
+/// parsed before the server has caught up with the target's mem scans
+/// its body links against a view that does not hold the target yet,
+/// and the warning that the target "is missing" must not outlive the
+/// reload that brings the target in, live or buried.
+#[test]
+fn a_running_server_drops_the_missing_target_warning_once_the_target_is_known() {
+    let tmp = TempDir::new().unwrap();
+    let toml = format!("{WORKSPACE_TOML_BODY}\n[cross_mem_links]\nlinker = [\"target\"]\n");
+    // The citing mem is mounted before the mem it cites into.
+    seed_full_workspace_with_toml(
+        tmp.path(),
+        &[("linker", "default@1.0.0"), ("target", "default@1.0.0")],
+        &toml,
+    );
+    let create = |h: &mut WireHarness, mem: &str, title: &str, purpose: &str| -> (String, String) {
+        let r = h.call_tool(
+            "memstead_create",
+            json!({
+                "mem": mem,
+                "title": title,
+                "entity_type": "spec",
+                "sections": { "identity": "seed", "purpose": purpose },
+            }),
+        );
+        let body = &r["structuredContent"];
+        (
+            body["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("create returns id: {r}"))
+                .to_string(),
+            body["_hash"].as_str().expect("a hash").to_string(),
+        )
+    };
+    let health_of_linker = |reader: &mut WireHarness| -> Value {
+        let health = reader.call_tool(
+            "memstead_health",
+            json!({ "mem": "linker", "include": ["vital_signs", "dangling_links"] }),
+        );
+        let _ = assert_success_envelope(&health);
+        health
+    };
+
+    let mut reader = WireHarness::start(tmp.path());
+    let mut writer = WireHarness::start(tmp.path());
+    let _ = health_of_linker(&mut reader);
+
+    // A live target the reader has not seen, cited from the other mem.
+    let live = create(&mut writer, "target", "Live goal", "seed");
+    let _ = create(
+        &mut writer,
+        "linker",
+        "Citer of the live one",
+        &format!("Cites [[{}]].", live.0),
+    );
+    let health = health_of_linker(&mut reader);
+    assert!(
+        !health.to_string().contains("SUSPICIOUS_NESTED_PREFIX"),
+        "the target is there: {health}"
+    );
+
+    // A target created and buried between two looks of the reader, and
+    // cited from the other mem after the burial.
+    let gone = create(&mut writer, "target", "Gone goal", "seed");
+    let del = writer.call_tool(
+        "memstead_delete",
+        json!({ "id": gone.0, "expected_hash": gone.1 }),
+    );
+    assert_eq!(del["structuredContent"]["buried"], json!(true), "{del}");
+    let _ = create(
+        &mut writer,
+        "linker",
+        "Citer of the buried one",
+        &format!("Cites [[{}]].", gone.0),
+    );
+    let health = health_of_linker(&mut reader);
+    assert!(
+        !health.to_string().contains("SUSPICIOUS_NESTED_PREFIX"),
+        "a link to a buried entity resolves: {health}"
+    );
+    assert_eq!(
+        health["structuredContent"]["vital_signs"]["linker"]["citing_buried_entities"]["count"],
+        json!(1),
+        "{health}"
+    );
+    assert_eq!(
+        health["structuredContent"]["dangling_links"],
+        json!([]),
+        "{health}"
+    );
+}

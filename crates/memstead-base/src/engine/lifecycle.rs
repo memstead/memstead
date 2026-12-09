@@ -233,7 +233,7 @@ impl Engine {
 mod export;
 mod mem_settings;
 mod mounts;
-mod reload;
+pub(in crate::engine) mod reload;
 mod schema;
 mod schema_pin;
 

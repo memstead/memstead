@@ -178,6 +178,14 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     beside the branch-named ref and united into it when the mem is
     pushed or renamed. No row is lost, and in a workspace that mounts
     every mem under its branch's name no ref moves at all.
+- **A running server no longer keeps saying that a link's target is
+  missing after the target arrived.** A server reloads one mem at a
+  time. When it parsed a citing mem before it had caught up with the
+  mem the link points into, health carried the warning
+  `SUSPICIOUS_NESTED_PREFIX` ("target missing") for that link on every
+  later call, until a restart or an explicit reload, while the same
+  reply listed nothing dangling. Every reload now clears the pending
+  warnings whose target the store holds, as a boot always did.
 - **A check of an entity no engine write names records the write it
   saw.** A check row names the write whose result the checker saw
   (`checked_write`), read from the notes the engine's own writes

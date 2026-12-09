@@ -617,12 +617,8 @@ impl Engine {
         // in-batch scan already applies when load order permits. A
         // buried target is that case too, as the scan says: the link
         // resolves, to the buried layer.
-        load_warnings.retain(|w| match w {
-            WarningHint::SuspiciousNestedPrefix { resolved_id, .. } => {
-                store.get(resolved_id).is_none_or(|e| e.stub) && !store.is_buried(resolved_id)
-            }
-            _ => true,
-        });
+        load_warnings
+            .retain(|w| !crate::engine::lifecycle::reload::prefix_warning_resolves(&store, w));
 
         // Derive the runtime mem router from the mount list.
         // Mirrors full's `Engine::from_init` step that registers every
