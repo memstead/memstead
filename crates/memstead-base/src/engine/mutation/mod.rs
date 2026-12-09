@@ -19,6 +19,8 @@ use super::EngineError;
 pub(super) use batch::{batch_empty, batch_receipt, batch_refusal};
 
 mod batch;
+mod bound_limit;
+pub(in crate::engine) use bound_limit::Prospective;
 pub mod create;
 pub mod delete;
 mod landing;

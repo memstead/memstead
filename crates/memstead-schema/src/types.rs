@@ -339,6 +339,16 @@ pub struct BoundDef {
     /// descending `at_most`, all below the upper end.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lower: Vec<BoundLowerStep>,
+    /// The limit: a write that would leave the value above it, and
+    /// higher than it stood before, is refused. Absent, the bound
+    /// announces and refuses nothing. At or above every step of
+    /// `thresholds`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole_limit_as_integer"
+    )]
+    pub limit: Option<f64>,
 }
 
 /// The kinds of [`BoundDef::kind`].
@@ -373,6 +383,16 @@ fn whole_as_integer<S: serde::Serializer>(value: &f64, serializer: S) -> Result<
     }
 }
 
+fn whole_limit_as_integer<S: serde::Serializer>(
+    value: &Option<f64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(value) => whole_as_integer(value, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
 /// One step of a bound's upper end: the value at or above which the
 /// bound stands at `level`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -394,6 +414,12 @@ pub struct BoundLowerStep {
 }
 
 impl BoundDef {
+    /// Whether a value stands above the declared limit. A value at the
+    /// limit is within it.
+    pub fn is_over(&self, value: f64) -> bool {
+        self.limit.is_some_and(|limit| value > limit)
+    }
+
     /// The step a value stands at: the highest step of the upper end it
     /// reaches, else the furthest step of the lower end it falls to,
     /// else none.

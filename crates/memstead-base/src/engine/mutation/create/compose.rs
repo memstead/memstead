@@ -322,6 +322,10 @@ impl Engine {
         //     is empty. Stub creation is also skipped (no
         //     in-memory side effects).
         if args.dry_run {
+            // A rehearsal refuses at a declared limit as the real call
+            // would (the real single create asks in `create_entity`; a
+            // batch and a merge ask once for all they write).
+            self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
             // `created_date` from the in-memory entity (the
             // metadata-construction loop already set the
             // init_timestamp default to `today_iso`-equivalent).

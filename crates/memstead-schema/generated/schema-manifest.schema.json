@@ -98,6 +98,14 @@
           "description": "One of [`BOUND_KINDS`]. Kept as written so the loader refuses an\nunknown kind by name with the closed list.",
           "type": "string"
         },
+        "limit": {
+          "description": "The limit: a write that would leave the value above it, and\nhigher than it stood before, is refused. Absent, the bound\nannounces and refuses nothing. At or above every step of\n`thresholds`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "lower": {
           "description": "The lower end, for `section_share` only: steps with strictly\ndescending `at_most`, all below the upper end.",
           "type": "array",

@@ -2744,11 +2744,14 @@ pub(crate) fn validate_bounds(
         }
 
         // The steps.
-        if bound.thresholds.is_empty() && (!is_share || bound.lower.is_empty()) {
+        if bound.thresholds.is_empty()
+            && bound.limit.is_none()
+            && (!is_share || bound.lower.is_empty())
+        {
             fault(if is_share {
-                "needs at least one step, in `thresholds` or in `lower`".to_string()
+                "needs at least one step, in `thresholds` or in `lower`, or a `limit`".to_string()
             } else {
-                "needs at least one step in `thresholds`".to_string()
+                "needs at least one step in `thresholds`, or a `limit`".to_string()
             });
         }
         let in_range = |v: f64| {
@@ -2768,6 +2771,28 @@ pub(crate) fn validate_bounds(
                 fault(format!(
                     "`at_least: {}` is out of range: {range}",
                     step.at_least
+                ));
+            }
+        }
+        // The limit: in the kind's range, and not below a step it would
+        // refuse before the step is ever reached.
+        if let Some(limit) = bound.limit {
+            if !in_range(limit) {
+                fault(format!("`limit: {limit}` is out of range: {range}"));
+            }
+            if let Some(highest) = bound.thresholds.iter().map(|t| t.at_least).reduce(f64::max)
+                && limit < highest
+            {
+                fault(format!(
+                    "the limit ({limit}) lies below a step of `thresholds` ({highest}): a write \
+                     would be refused before the step is reached"
+                ));
+            }
+            if let Some(highest_lower) = bound.lower.iter().map(|t| t.at_most).reduce(f64::max)
+                && limit <= highest_lower
+            {
+                fault(format!(
+                    "the limit ({limit}) lies at or below the lower end ({highest_lower})"
                 ));
             }
         }

@@ -858,6 +858,30 @@ impl Engine {
                 });
             }
         }
+        // The limit of a declared bound, on the merge's net effect: the
+        // store as the merge found it against every file it would write
+        // and every entity it would remove. A merge that takes a mem
+        // past a limit is refused whole, as the same writes one after
+        // the other would be at the first that grows too far.
+        {
+            let mut writes = Vec::new();
+            let mut removed: Vec<EntityId> = Vec::new();
+            for a in &adopted {
+                for l in &a.landings {
+                    match l {
+                        Landing::Update(p) => writes.push(p.prospective()),
+                        Landing::Create(p) => writes.push(p.prospective()),
+                        Landing::Delete { id, .. } => removed.push(id.clone()),
+                    }
+                }
+            }
+            writes.extend(amends.iter().map(|p| p.prospective()));
+            if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &removed) {
+                self.store = store_snapshot;
+                self.discard_all_pending();
+                return Err(e);
+            }
+        }
         // An adopted update that passed a self-check transition on the
         // stored content's record carries that record to the landed bytes,
         // as the single and batch update paths do: after every gate of the

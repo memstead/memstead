@@ -368,7 +368,7 @@ impl Engine {
         }
         crate::ops::bounds::entity_bounds(&self.store, td, entity)
             .into_iter()
-            .filter(|r| r.step.is_some())
+            .filter(|r| r.stands())
             .collect()
     }
 
@@ -400,12 +400,20 @@ impl Engine {
                 ));
             }
         }
-        let count = |level| readings.iter().filter(|r| r.step == Some(level)).count();
+        // By the step each reading is served with: one over its limit is
+        // counted there and under no other step.
+        let count = |level| {
+            readings
+                .iter()
+                .filter(|r| !r.is_over() && r.step == Some(level))
+                .count()
+        };
         serde_json::json!({
             "bounds": readings.iter().map(|r| r.to_json()).collect::<Vec<_>>(),
             "counts": {
                 "notice": count(SignalLevel::Notice),
                 "warn": count(SignalLevel::Warn),
+                "over": readings.iter().filter(|r| r.is_over()).count(),
             },
         })
     }

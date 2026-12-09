@@ -267,6 +267,9 @@ impl Engine {
         let landed = self.prepare_update(args).and_then(|p| match p {
             PrepareOutcome::Done(outcome) => Ok(outcome),
             PrepareOutcome::Prepared(prepared) => {
+                // The limit of a declared bound, judged under the write
+                // lock on the reloaded mem, before anything is staged.
+                self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
                 self.commit_prepared_update(prepared, actor, client, note)
             }
         });

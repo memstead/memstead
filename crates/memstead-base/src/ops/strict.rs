@@ -405,7 +405,7 @@ pub fn compose_strict_axis(
             }
         }
     }
-    // Declared bounds at `warn`. A bound says how large the schema wants
+    // Declared bounds at `warn` or over their limit. A bound says how large the schema wants
     // the front; the way out of one is to make room or to declare other
     // numbers, never to wave it through, so none is acknowledgeable (an
     // acknowledgement is keyed by entity and code and would cover every
@@ -418,7 +418,10 @@ pub fn compose_strict_axis(
         .and_then(|b| b.as_array())
     {
         let mut rows: BTreeMap<(String, &'static str), Vec<serde_json::Value>> = BTreeMap::new();
-        for bound in bounds.iter().filter(|b| s(b, "step") == "warn") {
+        for bound in bounds
+            .iter()
+            .filter(|b| matches!(s(b, "step").as_str(), "warn" | "over"))
+        {
             let scope = bound.get("scope").cloned().unwrap_or_default();
             let code = match scope.get("entity").and_then(|e| e.as_str()) {
                 Some(_) => "BOUND_WARN",

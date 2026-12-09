@@ -138,6 +138,22 @@ impl Engine {
         let resolved = self.resolve_retype(args)?;
         let validated = self.validate_retype(resolved)?;
         let composed = self.compose_retype(validated)?;
+        // The limit of a declared bound: a retype brings the entity
+        // under the target type's counts and totals. Asked for the
+        // rehearsal and the real call alike, before anything is staged.
+        {
+            let resolved = &composed.validated.resolved;
+            self.refuse_growth_past_a_limit(
+                &self.store,
+                &[crate::engine::mutation::bound_limit::Prospective {
+                    mem: &resolved.mem,
+                    file_path: &resolved.entity.file_path,
+                    markdown: &composed.markdown,
+                    type_def: resolved.target_def.as_ref(),
+                }],
+                &[],
+            )?;
+        }
         if composed.validated.resolved.args.dry_run {
             return Ok(RetypePrepareOutcome::Done(Box::new(
                 self.retype_preview(composed)?,

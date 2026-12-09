@@ -522,6 +522,21 @@ impl Engine {
             )?;
         }
 
+        // The limit of a declared bound, as on any other write: the
+        // conflicted file is not in the store, so the resolved side
+        // joins every count and total of its mem. A mem that stands at a
+        // limit takes it after room is made, which the refusal says.
+        self.refuse_growth_past_a_limit(
+            &self.store,
+            &[crate::engine::mutation::Prospective {
+                mem: &mem,
+                file_path: &entry.relative_path,
+                markdown: &resolved,
+                type_def: resolved_type.as_ref(),
+            }],
+            &[],
+        )?;
+
         // A gated value lands here as on any other write: the conflicted
         // file is not in the store, so the resolved side enters every
         // gated value it holds. A self-check gate commits only on a fresh

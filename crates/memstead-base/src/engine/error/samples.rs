@@ -88,6 +88,7 @@ variant_tags!(
         StubNotUpdatable,
         StubNotRenamable,
         EntityBuried,
+        BoundExceeded,
         InvalidEntityId,
         EntityIdTooLong,
         InvalidWikiLinkTarget,
@@ -836,6 +837,24 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
                 id: id(),
                 buried_at: s("2026-01-01T00:00:00Z"),
                 note: Some(s("left the front")),
+            },
+        ),
+        (
+            "BoundExceeded".into(),
+            EngineError::BoundExceeded {
+                about: s("entity_count of type note in kept"),
+                limit: s("5"),
+                value_after: s("6"),
+                was: s(" (it stands at 5)"),
+                exits: s("remove_entities"),
+                details: serde_json::json!({
+                    "kind": "entity_count",
+                    "scope": { "mem": "kept", "type": "note" },
+                    "limit": 5,
+                    "value_before": 5,
+                    "value_after": 6,
+                    "exits": ["remove_entities"],
+                }),
             },
         ),
         (

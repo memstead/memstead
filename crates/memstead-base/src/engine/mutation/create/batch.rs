@@ -297,6 +297,16 @@ impl Engine {
             return Ok(batch_refusal(ids_in_order, errors));
         }
 
+        // The limit of a declared bound, on the batch's net effect: the
+        // store as the batch found it against all it would write. The
+        // batch lands whole or not at all.
+        let writes: Vec<_> = prepared.iter().map(|p| p.prospective()).collect();
+        if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &[]) {
+            self.store = store_snapshot;
+            self.discard_all_pending();
+            return Err(e);
+        }
+
         // Rehearsal: every entry validated against the batch's own
         // graph state (skeletons made intra-batch targets real) and
         // nothing failed — stop before any write. Roll back the

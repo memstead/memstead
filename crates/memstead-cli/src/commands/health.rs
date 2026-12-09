@@ -856,9 +856,10 @@ fn render_markdown(v: &Value, mem: Option<&str>) -> String {
 
     if let Some(axis) = v.get("bounds") {
         lines.push(format!(
-            "## Bounds (notice {}, warn {})",
+            "## Bounds (notice {}, warn {}{})",
             axis["counts"]["notice"].as_u64().unwrap_or(0),
             axis["counts"]["warn"].as_u64().unwrap_or(0),
+            memstead_base::ops::bounds::over_count_words(axis),
         ));
         for bound in axis["bounds"].as_array().into_iter().flatten() {
             lines.push(format!(

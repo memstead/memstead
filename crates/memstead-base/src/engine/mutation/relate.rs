@@ -51,6 +51,18 @@ pub(super) struct PreparedRelate {
     pub(super) type_def: std::sync::Arc<memstead_schema::TypeDefinition>,
 }
 
+impl PreparedRelate {
+    /// The source entity's file as this relate would leave it.
+    pub(in crate::engine) fn prospective(&self) -> super::bound_limit::Prospective<'_> {
+        super::bound_limit::Prospective {
+            mem: &self.source_mem,
+            file_path: &self.file_path,
+            markdown: &self.markdown,
+            type_def: self.type_def.as_ref(),
+        }
+    }
+}
+
 /// What `prepare_relate` resolved to.
 pub(super) enum RelatePrepareOutcome {
     /// No-op path (idempotent re-add / absent remove): the complete
@@ -230,11 +242,17 @@ impl Engine {
                 RelatePrepareOutcome::Done(outcome) => {
                     self.relate_noop_outcome(outcome, dry_run, actor, client, note)
                 }
-                RelatePrepareOutcome::Prepared(prepared) if dry_run => {
-                    self.relate_preview(prepared)
-                }
                 RelatePrepareOutcome::Prepared(prepared) => {
-                    self.commit_prepared_relate(prepared, actor, client, note)
+                    // The limit of a declared bound: an edge counts on
+                    // both its ends and adds a line to its source. Asked
+                    // before the rehearsal's answer and before the real
+                    // write stages anything.
+                    self.refuse_growth_past_a_limit(&self.store, &[prepared.prospective()], &[])?;
+                    if dry_run {
+                        self.relate_preview(prepared)
+                    } else {
+                        self.commit_prepared_relate(prepared, actor, client, note)
+                    }
                 }
             });
         self.drop_stubs_of_an_unlanded_write(&stubs_before, &landed, dry_run);
@@ -878,6 +896,17 @@ impl Engine {
                 items.into_iter().map(|(id, _)| id).collect(),
                 errors,
             ));
+        }
+
+        // The limit of a declared bound, on the batch's net effect: the
+        // store as the batch found it against all it would write (an
+        // entity several entries wrote counts as its last entry leaves
+        // it). The batch lands whole or not at all.
+        let writes: Vec<_> = prepared.iter().map(|p| p.prospective()).collect();
+        if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &[]) {
+            self.store = store_snapshot;
+            self.discard_all_pending();
+            return Err(e);
         }
 
         // Rehearsal: every entry validated in order against the state

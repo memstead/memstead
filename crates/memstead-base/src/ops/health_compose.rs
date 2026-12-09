@@ -946,9 +946,10 @@ pub fn render_health_markdown(v: &serde_json::Value) -> String {
     if let Some(axis) = v.get("bounds") {
         let _ = writeln!(
             s,
-            "\n## Bounds (notice {}, warn {})",
+            "\n## Bounds (notice {}, warn {}{})",
             axis["counts"]["notice"].as_u64().unwrap_or(0),
             axis["counts"]["warn"].as_u64().unwrap_or(0),
+            crate::ops::bounds::over_count_words(axis),
         );
         for bound in axis["bounds"].as_array().into_iter().flatten() {
             let _ = writeln!(s, "- {}", crate::ops::bounds::line_of_json(bound));

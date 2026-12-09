@@ -60,6 +60,23 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     `notice` never does. The strict run evaluates the axis
     on every workspace, so its report and the coverage line of every
     health report name `bounds` whatever the schema declares.
+  - A bound may declare a `limit`, at or above its steps. A write that
+    would leave the value above the limit and higher than it stood
+    before is refused with `BOUND_EXCEEDED`, before anything is staged;
+    the details carry `kind`, `scope`, `limit`, `value_before`,
+    `value_after` and `exits`, the ways out from the closed vocabulary
+    `remove_entities`, `shrink_content`, `split_entity`, `remove_edges`.
+    The rule is growth: a write that lowers a value or keeps it passes
+    however far above the limit the mem stands, so a full mem can be
+    worked on and worked down, and the engine never chooses what leaves.
+    Asked on create, update, relate, retype, the three batch forms (on
+    their net effect, whole or not at all), a create onto a buried id, a
+    proposal merge and the conflict resolution; the rehearsal
+    (`dry_run`) answers with the refusal the real call would give.
+    Loading, pulling, fetching, installing and a schema switch never
+    refuse on a bound: a mem above a limit loads and reads, every bound
+    surface serves it with `limit` and the step `over`, the health axis
+    counts it under `over`, and `health --strict` fails on it.
   - No built-in schema declares a bound, and a schema that declares
     none reads as before on every one of these surfaces. The authoring
     guide (section 8e) carries a worked example of each kind.

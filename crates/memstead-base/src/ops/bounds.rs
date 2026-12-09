@@ -35,7 +35,13 @@ pub struct BoundReading {
     pub lower: Vec<BoundLowerStep>,
     /// `None` below the first step: wire step `none`.
     pub step: Option<SignalLevel>,
+    /// The declared limit, where the bound has one: a write that would
+    /// leave the value above it, and higher than before, is refused.
+    pub limit: Option<f64>,
 }
+
+/// The wire literal of a bound that stands above its limit.
+pub const STEP_OVER: &str = "over";
 
 /// The wire literal of a step.
 pub fn step_wire(step: Option<SignalLevel>) -> &'static str {
@@ -56,8 +62,28 @@ fn number(value: f64) -> serde_json::Value {
 }
 
 impl BoundReading {
+    /// The step as every surface spells it: `over` for a value above
+    /// the declared limit, else the step the value has reached.
     pub fn step_wire(&self) -> &'static str {
-        step_wire(self.step)
+        if self.is_over() {
+            STEP_OVER
+        } else {
+            step_wire(self.step)
+        }
+    }
+
+    /// Whether the value stands above the declared limit. A mem can
+    /// come to stand there by a schema switch to a lower limit or by a
+    /// write of an engine that knew no limit; no write of this engine
+    /// takes it further.
+    pub fn is_over(&self) -> bool {
+        self.limit.is_some_and(|limit| self.value > limit)
+    }
+
+    /// Whether the bound is one a reader is told of: at `notice` or
+    /// above, or over its limit.
+    pub fn stands(&self) -> bool {
+        self.step.is_some() || self.is_over()
     }
 
     /// What the bound is about, as every surface reports it.
@@ -127,6 +153,9 @@ impl BoundReading {
         if let Some(min) = self.min_entity_tokens {
             out.insert("min_entity_tokens".into(), min.into());
         }
+        if let Some(limit) = self.limit {
+            out.insert("limit".into(), number(limit));
+        }
         out.insert("step".into(), self.step_wire().into());
         serde_json::Value::Object(out)
     }
@@ -164,6 +193,9 @@ impl BoundReading {
                 .iter()
                 .map(|t| format!("{} down to {}", t.level, show(t.at_most))),
         );
+        if let Some(limit) = self.limit {
+            steps.push(format!("limit {}", show(limit)));
+        }
         format!(
             "{about} {of}: {} ({}), step {}",
             show(self.value),
@@ -186,6 +218,7 @@ impl BoundReading {
             thresholds: def.thresholds.clone(),
             lower: def.lower.clone(),
             step: def.step_for(value),
+            limit: def.limit,
         }
     }
 }
@@ -240,6 +273,9 @@ pub fn line_of_json(bound: &serde_json::Value) -> String {
             .flatten()
             .map(|t| format!("{} down to {}", text(t, "level"), t["at_most"])),
     );
+    if let Some(limit) = bound.get("limit").filter(|l| !l.is_null()) {
+        steps.push(format!("limit {limit}"));
+    }
     format!(
         "{about} {of}: {} ({}), step {}",
         bound["value"],
@@ -276,6 +312,9 @@ pub fn declaration_line(def: &BoundDef) -> String {
             .iter()
             .map(|t| format!("{} down to {}", t.level, show(t.at_most))),
     );
+    if let Some(limit) = def.limit {
+        steps.push(format!("limit {}", show(limit)));
+    }
     let from = def
         .min_entity_tokens
         .map(|min| format!(" (read on an entity of {min} tokens or more)"))
@@ -365,36 +404,47 @@ pub fn entity_bounds(store: &Store, td: &TypeDefinition, entity: &Entity) -> Vec
         return Vec::new();
     }
     let mut out = Vec::new();
-    let whole = tokens_of(entity);
-    let section_tokens = |key: &str| -> Option<u64> {
-        entity
-            .sections
-            .contains_key(key)
-            .then(|| crate::render::rendered_body_tokens(entity, Some(&[key.to_string()])) as u64)
-    };
     for def in td.bounds.iter().filter(|d| d.is_per_entity()) {
-        let value = match def.kind.as_str() {
-            "entity_tokens" => Some(whole as f64),
-            "section_tokens" => def
-                .section
-                .as_deref()
-                .and_then(section_tokens)
-                .map(|t| t as f64),
-            "section_share" => def
-                .section
-                .as_deref()
-                .and_then(section_tokens)
-                .filter(|_| whole > 0 && def.min_entity_tokens.is_none_or(|min| whole >= min))
-                .map(|t| t as f64 / whole as f64),
-            _ => Some(edge_count(store, def, entity) as f64),
-        };
-        if let Some(value) = value {
+        if let Some(value) = measure_on_entity(store, def, entity) {
             let mut reading = BoundReading::of(def, &entity.mem, Some(&td.name), value);
             reading.entity = Some(entity.id.clone());
             out.push(reading);
         }
     }
     out
+}
+
+/// The value of one per-entity bound on one entity, whatever the
+/// entity's type; `None` where the bound reads nothing there (a stub, a
+/// section the entity does not carry, a share on an entity below the
+/// declared size).
+fn measure_on_entity(store: &Store, def: &BoundDef, entity: &Entity) -> Option<f64> {
+    if entity.stub {
+        return None;
+    }
+    let section_tokens = |key: &str| -> Option<u64> {
+        entity
+            .sections
+            .contains_key(key)
+            .then(|| crate::render::rendered_body_tokens(entity, Some(&[key.to_string()])) as u64)
+    };
+    match def.kind.as_str() {
+        "entity_tokens" => Some(tokens_of(entity) as f64),
+        "section_tokens" => def
+            .section
+            .as_deref()
+            .and_then(section_tokens)
+            .map(|t| t as f64),
+        "section_share" => {
+            let whole = tokens_of(entity);
+            def.section
+                .as_deref()
+                .and_then(section_tokens)
+                .filter(|_| whole > 0 && def.min_entity_tokens.is_none_or(|min| whole >= min))
+                .map(|t| t as f64 / whole as f64)
+        }
+        _ => Some(edge_count(store, def, entity) as f64),
+    }
 }
 
 /// The edges of the declared relation set in the declared direction
@@ -426,7 +476,7 @@ fn edge_count(store: &Store, def: &BoundDef, entity: &Entity) -> usize {
 pub fn standing_bounds(store: &Store, schema: &Schema, mem: &str) -> Vec<BoundReading> {
     let mut out: Vec<BoundReading> = set_bounds(store, schema, mem)
         .into_iter()
-        .filter(|r| r.step.is_some())
+        .filter(|r| r.stands())
         .collect();
     let mut entities: Vec<&Entity> = live(store, mem).collect();
     entities.sort_by(|a, b| a.id.0.cmp(&b.id.0));
@@ -435,7 +485,7 @@ pub fn standing_bounds(store: &Store, schema: &Schema, mem: &str) -> Vec<BoundRe
             out.extend(
                 entity_bounds(store, td, entity)
                     .into_iter()
-                    .filter(|r| r.step.is_some()),
+                    .filter(|r| r.stands()),
             );
         }
     }
@@ -514,7 +564,7 @@ pub fn approaching_warnings(
             own.extend(
                 entity_bounds(store, td, entity)
                     .into_iter()
-                    .filter(|r| r.step.is_some()),
+                    .filter(|r| r.stands()),
             );
         }
     }
@@ -524,7 +574,7 @@ pub fn approaching_warnings(
             continue;
         };
         set.extend(set_bounds(store, schema, mem).into_iter().filter(|r| {
-            r.step.is_some()
+            r.stands()
                 && r.entity_type
                     .as_ref()
                     .is_none_or(|t| types.iter().any(|w| w == t))
@@ -541,4 +591,176 @@ pub fn approaching_warnings(
         .into_iter()
         .map(|reading| crate::ops::WarningHint::BoundApproaching { reading })
         .collect()
+}
+
+/// Whether a schema declares a limit on any bound. A schema that
+/// declares none is never judged, so a write to its mems costs what it
+/// cost before.
+pub fn declares_a_limit(schema: &Schema) -> bool {
+    schema.manifest.bounds.iter().any(|d| d.limit.is_some())
+        || schema
+            .types
+            .values()
+            .any(|t| t.bounds.iter().any(|d| d.limit.is_some()))
+}
+
+/// The closed vocabulary of the ways out a refusal names.
+pub const EXIT_REMOVE_ENTITIES: &str = "remove_entities";
+pub const EXIT_SHRINK_CONTENT: &str = "shrink_content";
+pub const EXIT_SPLIT_ENTITY: &str = "split_entity";
+pub const EXIT_REMOVE_EDGES: &str = "remove_edges";
+
+/// One bound a write would push past its limit: the reading as the
+/// write would leave it, the value it stood at before, and the ways out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exceeded {
+    pub reading: BoundReading,
+    /// The value before the write; `None` where the bound read nothing
+    /// (the entity is new, or the bound did not apply to it yet).
+    pub before: Option<f64>,
+    pub exits: Vec<&'static str>,
+}
+
+impl Exceeded {
+    /// What the bound is about, as a bound line names it: `entity_count
+    /// of type note in kept`.
+    pub fn about(&self) -> String {
+        let line = self.reading.line();
+        line.split_once(": ")
+            .map(|(about, _)| about.to_string())
+            .unwrap_or(line)
+    }
+
+    /// The value as the surfaces spell it.
+    pub fn shown(value: f64) -> String {
+        number(value).to_string()
+    }
+
+    /// The details of the refusal: kind, scope, limit, the value before
+    /// the write, the value the write would produce, and the exits.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": self.reading.kind,
+            "scope": self.reading.scope_json(),
+            "limit": self.reading.limit.map(number),
+            "value_before": self.before.map(number),
+            "value_after": number(self.reading.value),
+            "exits": self.exits,
+        })
+    }
+}
+
+/// The bounds of `mem` a write would push past their limit: `before` is
+/// the store as it stands, `after` the store as the write would leave
+/// it, `touched` the entities whose own bounds the write can have moved
+/// (the entities written and the other ends of their edges). The rule is
+/// growth: a bound is named when its value after the write lies above
+/// its limit and above its value before. A write that lowers a value or
+/// keeps it passes, however far above the limit the mem stands, so a
+/// full mem can be worked on and worked down.
+pub fn growth_past_a_limit(
+    before: &Store,
+    after: &Store,
+    schema: &Schema,
+    mem: &str,
+    touched: &[EntityId],
+) -> Vec<Exceeded> {
+    let mut out = Vec::new();
+    let grew = |after: f64, before: Option<f64>| before.is_none_or(|b| after > b);
+
+    // The bounds over the mem and over a type. The two stores are read
+    // by the same schema in the same order, so the readings pair up.
+    let has_set_limit = schema.manifest.bounds.iter().any(|d| d.limit.is_some())
+        || schema.types.values().any(|t| {
+            t.bounds
+                .iter()
+                .any(|d| !d.is_per_entity() && d.limit.is_some())
+        });
+    let set_after = if has_set_limit {
+        set_bounds(after, schema, mem)
+    } else {
+        Vec::new()
+    };
+    if set_after.iter().any(|r| r.is_over()) {
+        let set_before = set_bounds(before, schema, mem);
+        for (reading, was) in set_after.iter().zip(set_before.iter()) {
+            if reading.is_over() && grew(reading.value, Some(was.value)) {
+                let exits = if reading.kind == "entity_count" {
+                    vec![EXIT_REMOVE_ENTITIES]
+                } else {
+                    vec![EXIT_REMOVE_ENTITIES, EXIT_SHRINK_CONTENT]
+                };
+                out.push(Exceeded {
+                    reading: reading.clone(),
+                    before: Some(was.value),
+                    exits,
+                });
+            }
+        }
+    }
+
+    // Each touched entity's own bounds, measured before the write by the
+    // declarations that hold after it: a retype brings an entity under
+    // another type's bounds without growing it.
+    for id in touched {
+        let Some(entity) = after.get(id).filter(|e| !e.stub && e.mem == mem) else {
+            continue;
+        };
+        let Some(td) = schema.types.get(entity.entity_type.as_str()) else {
+            continue;
+        };
+        let was = before.get(id).filter(|e| !e.stub);
+        for def in td
+            .bounds
+            .iter()
+            .filter(|d| d.is_per_entity() && d.limit.is_some())
+        {
+            let Some(value) = measure_on_entity(after, def, entity) else {
+                continue;
+            };
+            if !def.is_over(value) {
+                continue;
+            }
+            let value_before = was.and_then(|e| measure_on_entity(before, def, e));
+            if !grew(value, value_before) {
+                continue;
+            }
+            let mut reading = BoundReading::of(def, mem, Some(&td.name), value);
+            reading.entity = Some(id.clone());
+            let exits = if def.kind == "edge_count" {
+                vec![EXIT_REMOVE_EDGES]
+            } else if a_new_entity_fits(before, schema, mem, &td.name) {
+                vec![EXIT_SHRINK_CONTENT, EXIT_SPLIT_ENTITY]
+            } else {
+                vec![EXIT_SHRINK_CONTENT]
+            };
+            out.push(Exceeded {
+                reading,
+                before: value_before,
+                exits,
+            });
+        }
+    }
+    out
+}
+
+/// Whether one more entity of `entity_type` could be created in `mem`
+/// as it stands: no count or token total over the mem or the type at or
+/// above its limit. A refusal names the split of an entity as a way out
+/// only where the engine would let the new entity in.
+fn a_new_entity_fits(store: &Store, schema: &Schema, mem: &str, entity_type: &str) -> bool {
+    !set_bounds(store, schema, mem).iter().any(|r| {
+        r.entity_type.as_deref().is_none_or(|t| t == entity_type)
+            && r.limit.is_some_and(|limit| r.value >= limit)
+    })
+}
+
+/// The words a health heading adds for the bounds over their limit:
+/// `, over 2`, and nothing where none stands there, so a report without
+/// one reads as it did before limits existed.
+pub fn over_count_words(axis: &serde_json::Value) -> String {
+    match axis["counts"]["over"].as_u64().unwrap_or(0) {
+        0 => String::new(),
+        n => format!(", over {n}"),
+    }
 }

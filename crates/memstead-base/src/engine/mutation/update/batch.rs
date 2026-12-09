@@ -306,6 +306,16 @@ impl Engine {
             ));
         }
 
+        // The limit of a declared bound, on the batch's net effect: the
+        // store as the batch found it against all it would write. The
+        // batch lands whole or not at all.
+        let writes: Vec<_> = prepared.iter().map(|p| p.prospective()).collect();
+        if let Err(e) = self.refuse_growth_past_a_limit(&store_snapshot, &writes, &[]) {
+            self.store = store_snapshot;
+            self.discard_all_pending();
+            return Err(e);
+        }
+
         // Rehearsal: every item validated (the pass above is the same
         // one a real batch runs), nothing failed — stop before any
         // write. Roll back the prepare pass's store effects, discard

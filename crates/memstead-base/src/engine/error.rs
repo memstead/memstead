@@ -807,6 +807,31 @@ pub enum EngineError {
         buried_at: String,
         note: Option<String>,
     },
+    /// A write would leave a declared bound above its limit and higher
+    /// than it stood before ([`crate::ops::bounds::growth_past_a_limit`]).
+    /// Nothing was written. A write that lowers the value or keeps it
+    /// passes, so the way out is always open: the refusal names it from
+    /// a closed vocabulary (`remove_entities`, `shrink_content`,
+    /// `split_entity`, `remove_edges`), and the engine never chooses
+    /// what leaves.
+    #[error(
+        "this write would take {about} to {value_after}, above its limit of {limit}{was}; \
+         nothing was written. Ways out: {exits}. The standing is read beforehand in the \
+         overview's entry for the mem, on the entity read and on the health axis `bounds`"
+    )]
+    BoundExceeded {
+        /// What the bound is about, in the words a bound line uses.
+        about: String,
+        limit: String,
+        value_after: String,
+        /// ` (it stands at N)`, or empty where the bound read nothing
+        /// before the write.
+        was: String,
+        exits: String,
+        /// The wire details: kind, scope, limit, value_before,
+        /// value_after, exits.
+        details: serde_json::Value,
+    },
     /// An `EntityId` reaching a write path (notably `memstead_relate to=`)
     /// does not match the wiki-link grammar
     /// (`^[a-z0-9-]+(/[a-z0-9-]+)*$` for the slug; `^[a-z0-9-]+$` for
@@ -1860,6 +1885,7 @@ impl EngineError {
             EngineError::StubNotUpdatable { .. } => "STUB_NOT_UPDATABLE",
             EngineError::StubNotRenamable { .. } => "STUB_NOT_RENAMABLE",
             EngineError::EntityBuried { .. } => "ENTITY_BURIED",
+            EngineError::BoundExceeded { .. } => "BOUND_EXCEEDED",
             EngineError::InvalidEntityId { .. } => "INVALID_ENTITY_ID",
             EngineError::EntityIdTooLong { .. } => "INVALID_ENTITY_ID",
             EngineError::InvalidWikiLinkTarget { .. } => "INVALID_WIKI_LINK_TARGET",
@@ -2636,6 +2662,7 @@ impl EngineError {
             | EngineError::StubNotUpdatable { id }
             | EngineError::StubNotRenamable { id }
             | EngineError::NotConflicted { id } => serde_json::json!({ "id": id }),
+            EngineError::BoundExceeded { details, .. } => details.clone(),
             EngineError::EntityBuried {
                 id,
                 buried_at,
