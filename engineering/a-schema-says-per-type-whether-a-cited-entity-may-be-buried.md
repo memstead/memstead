@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T00:21:19Z
-last_modified: 2026-12-09T00:45:08Z
+last_modified: 2026-12-09T01:03:51Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -47,3 +47,6 @@ The delete guard refuses any delete while an entity in a writable mem refers to 
 - The check that buries is the standing the self-check transition gate derives, held to the entity's own writers whatever else the entity is. The gate compares the checker of an entity that verifies a plan with the plan's executors, which answers whether the work was checked by another party. A burial asks about the entry itself, so whoever wrote any of it cannot be the one whose check buries it, and a write of it without an identity leaves nothing to compare.
 - The confirming check is one recorded in a checking role (`checker` or `verifier`), and the newest record of the kind decides.
 - A read that says something about a target in another mem reads that mem fresh. The entity read over MCP probes the mems its edges point into, and health probes every mem, before answering.
+
+
+2026-12-09, second amendment, settled by the second grade: the checker is compared with the entity's own writers and with no one else. The first amendment kept the transition gate's comparison with a plan's executors beside it; that refused an identity that wrote none of the entry, which no surface said and which answers another question than a burial asks. Accepted: a check stays fresh while the entity's content hash is the one it was recorded against, so an edit reverted to identical bytes inside the second of the last write does not stale it.

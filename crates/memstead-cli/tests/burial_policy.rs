@@ -455,12 +455,24 @@ fn the_burial_check_is_held_to_the_entitys_own_writers() {
     check(&ws, "kept--own", "ok", "checker-c");
     let deleted = json(&ws, &["delete", "kept--own", "--note", "checked"]);
     assert_eq!(deleted["buried"], true);
+
+    // The plan's own writer wrote none of this entry, so its check
+    // confirms: the comparison is with the entry's writers and no one
+    // else's.
+    verifier("Third", "writer-a");
+    note(&ws, "kept", "Cites third", "Cites [[third]].", "writer-b");
+    check(&ws, "kept--third", "ok", "writer-z");
+    let deleted = json(&ws, &["delete", "kept--third", "--note", "checked"]);
+    assert_eq!(deleted["buried"], true);
 }
 
 #[test]
 fn a_malformed_burial_declaration_fails_to_load_naming_the_allowed_values() {
     for (declaration, names) in [
         ("burial:\n  cited: maybe\n", "maybe"),
+        // No scalar at all: still the declaration's own refusal.
+        ("burial:\n  cited: [allow]\n", "- allow"),
+        ("burial:\n  cited:\n    allow: true\n", "allow: true"),
         ("burial:\n  cited: check\n", "check_kind"),
         (
             "burial:\n  cited: allow\n  check_kind: x-burial\n",

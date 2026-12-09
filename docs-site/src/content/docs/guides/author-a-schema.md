@@ -374,11 +374,13 @@ burial:
 - `check`: the delete buries the cited entity only when it carries a
   fresh confirming check of `check_kind` on its current content,
   recorded in the role `checker` or `verifier` by an identity that wrote
-  none of it. This is the standing the `transition_requires_self_check`
-  constraint reads, held to the entity's own writers whatever else the
-  entity is: whoever wrote any of it cannot be the one whose check
-  buries it, and a write of it without an identity leaves nothing to
-  compare. The newest record of the kind decides. Without a confirming
+  none of it. The standing is read as the `transition_requires_self_check`
+  constraint reads it, with the checker compared with the entity's own
+  writers whatever else the entity is: whoever wrote any of it cannot be
+  the one whose check buries it, a write of it without an identity
+  leaves nothing to compare, and any other identity confirms. The newest
+  record of the kind decides, and it is fresh while the entity's content
+  hash is the one it was recorded against. Without a confirming
   standing the delete refuses `HAS_INCOMING_REFS`, and
   `details.burial_check` names the kind and the standing:
   `never_checked`, `check_stale` (the entity changed after the check),

@@ -546,31 +546,33 @@ impl Engine {
     }
 
     /// The standing a burial reads for `entity` under check kind `kind`
-    /// (`burial.cited: check`): the one the self-check transition gate
-    /// derives, and never weaker than the reading over the entity's own
-    /// writers. The two differ for an entity that verifies a plan: the
-    /// gate then compares the checker with the plan's executors, which
-    /// is the right question for "was the work checked by another
-    /// party" and the wrong one for "may this entry leave the front on
-    /// this check". A burial is about the entry, so whoever wrote any
-    /// of it cannot be the one whose check buries it, and a write of it
-    /// without an identity leaves nothing to compare.
+    /// (`burial.cited: check`): the state and the role as the self-check
+    /// transition gate derives them, and the independence read over the
+    /// entity's own writers, whatever else the entity is. The gate
+    /// compares the checker of an entity that verifies a plan with the
+    /// plan's executors, which answers "was the work checked by another
+    /// party". A burial asks "may this entry leave the front on this
+    /// check", and that is about the entry: whoever wrote any of it
+    /// cannot be the one whose check buries it, a write of it without
+    /// an identity leaves nothing to compare, and an identity that
+    /// wrote none of it confirms, executor of some plan or not.
     pub(crate) fn burial_check_standing(
         &self,
         entity: &crate::entity::Entity,
         kind: &str,
     ) -> CheckStanding {
         let standing = self.check_standing_provider()(entity, kind);
-        if standing.independence != Some(Independence::ConfirmedIndependent)
-            || self.is_archive_mount(&entity.mem)
-        {
+        if standing.state != CheckState::CheckedOk || self.is_archive_mount(&entity.mem) {
             return standing;
         }
         let Some(check) = self.latest_check_record(&entity.mem, &entity.id.0, kind) else {
             return standing;
         };
         let Some(checker) = check.identity.as_deref() else {
-            return standing;
+            return CheckStanding {
+                independence: Some(Independence::Unconfirmable),
+                ..standing
+            };
         };
         let touches = self.mem_touches(&entity.mem);
         CheckStanding {

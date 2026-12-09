@@ -870,12 +870,31 @@ pub struct ResolutionAxis {
 #[serde(deny_unknown_fields)]
 pub struct BurialPolicy {
     /// `refuse` | `allow` | `check`.
+    #[serde(deserialize_with = "cited_as_written")]
     pub cited: String,
     /// The check kind `cited: check` reads: `verification`,
     /// `conformance`, or an `x-<name>` kind. Required under `check`,
     /// refused under the other two values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_kind: Option<String>,
+}
+
+/// Take whatever stands under `cited` as text: a scalar as written, a
+/// list or a map in its YAML form on one line. The loader then refuses
+/// anything outside the three values by name and with the allowed set,
+/// where a type error from the parser would name neither.
+fn cited_as_written<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_yaml_ng::Value::deserialize(deserializer)? {
+        serde_yaml_ng::Value::String(text) => text,
+        other => serde_yaml_ng::to_string(&other)
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    })
 }
 
 /// The three values of [`BurialPolicy::cited`].

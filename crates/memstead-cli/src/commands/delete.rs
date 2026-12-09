@@ -178,7 +178,7 @@ fn run_filesystem(
 
     let relations_removed = outcome.relations_removed;
     if ctx.json {
-        print_json(&serde_json::json!({
+        let mut body = serde_json::json!({
             "id": outcome.id.as_ref(),
             "file_path": outcome.file_path,
             "relations_removed": relations_removed,
@@ -188,13 +188,17 @@ fn run_filesystem(
             // Whether the entity is buried (readable from history) or
             // gone: `false` on a folder mem, whose delete is final.
             "buried": outcome.buried,
-            // The writable entities that still cite the buried one
-            // (empty unless the type's burial policy let it be buried).
-            "cited_by": outcome.cited_by,
             // Engine-emitted warnings (e.g. `NOTE_MISSING` under
             // `[mutations].require_notes`).
             "warnings": outcome.warnings,
-        }))?;
+        });
+        // The writable entities that still cite the buried one: present
+        // only where the type's burial policy let a cited entity be
+        // buried, as on the mem-repo path and over MCP.
+        if !outcome.cited_by.is_empty() {
+            body["cited_by"] = serde_json::json!(outcome.cited_by);
+        }
+        print_json(&body)?;
     } else {
         let mut body = format!(
             "# Deleted `{}`\n\n- Relations removed: {}",

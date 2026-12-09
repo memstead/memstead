@@ -82,7 +82,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   kind or an `x-` kind) buries it only when it carries a fresh
   confirming check of that kind on its current content by an identity
   that wrote none of it, the standing the self-check transition gate
-  reads, held to the entity's own writers whatever else the entity is;
+  reads, with the checker compared with the entity's own writers
+  whatever else the entity is;
   without it the refusal's `details.burial_check` names the kind and
   the standing, and the message says so. The citing entities are
   not rewritten, their `_hash` stays and their edges resolve to the
