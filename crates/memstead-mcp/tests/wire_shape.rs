@@ -5110,3 +5110,669 @@ fn a_write_past_a_declared_limit_is_refused_over_the_wire() {
         "entity_count",
     );
 }
+
+/// The generator of the run at real size: one batch-create payload of
+/// `count` entities of `kind`, numbered from `first`, each with one
+/// plain sentence and, where `target` names one, a `RELATES_TO` edge.
+/// The tree holds this function and no generated entity file.
+fn generated_batch(
+    kind: &str,
+    first: usize,
+    count: usize,
+    target: impl Fn(usize) -> Option<String>,
+) -> String {
+    let creates: Vec<Value> = (first..first + count)
+        .map(|n| {
+            let mut entity = json!({
+                "mem": "big",
+                "title": format!("{}{} {n:04}", kind[..1].to_uppercase(), &kind[1..]),
+                "entity_type": kind,
+                "sections": {
+                    "summary": format!(
+                        "Entry {n} of the generated fixture. It holds one plain sentence."
+                    )
+                },
+                "note": "generated",
+            });
+            if let Some(target) = target(n) {
+                entity["relations"] = json!([{ "target": target, "rel_type": "RELATES_TO" }]);
+            }
+            entity
+        })
+        .collect();
+    json!({ "creates": creates }).to_string()
+}
+
+/// The run at real size: a generated git-branch mem of 3,000 entities
+/// of three types joined by edges, on a schema with a count limit, a
+/// token limit, a section limit, an edge-count limit and a check gated
+/// burial policy. One scripted run through the built binaries, over the
+/// CLI and over MCP, fills it to notice, to warn and to the limit, is
+/// refused there, makes room by burying and writes again. The run's
+/// transcript goes to stdout, and to the file `MEMSTEAD_REAL_SIZE_TRANSCRIPT`
+/// names when it is set.
+#[test]
+fn the_run_at_real_size_passes_on_a_generated_fixture() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let cli = Path::new(memstead_mcp_bin())
+        .parent()
+        .expect("binary has a parent dir")
+        .join("memstead");
+    assert!(
+        cli.exists(),
+        "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
+    );
+    let transcript = std::cell::RefCell::new(Vec::<String>::new());
+    let say = |line: String| transcript.borrow_mut().push(line);
+    // One CLI call: whether it landed, and its output.
+    let call = |args: &[&str]| -> (bool, String) {
+        let out = Command::new(&cli)
+            .current_dir(ws)
+            .args(args)
+            .arg("--quiet")
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let run = |args: &[&str]| -> String {
+        let (landed, text) = call(args);
+        assert!(landed, "memstead {}: {text}", args.join(" "));
+        text
+    };
+    // The first JSON document a `--json` call printed.
+    let reply = |args: &[&str]| -> (bool, Value) {
+        let mut all = args.to_vec();
+        all.push("--json");
+        let (landed, text) = call(&all);
+        let start = text
+            .find('{')
+            .unwrap_or_else(|| panic!("no JSON from memstead {}: {text}", args.join(" ")));
+        let value = serde_json::Deserializer::from_str(&text[start..])
+            .into_iter::<Value>()
+            .next()
+            .unwrap()
+            .unwrap_or_else(|e| panic!("{e}: {text}"));
+        (landed, value)
+    };
+    // The bound warnings of a reply, as `kind value step`.
+    let announced = |body: &Value| -> Vec<String> {
+        body["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w["code"] == json!("BOUND_APPROACHING"))
+            .map(|w| {
+                let d = &w["details"];
+                format!(
+                    "{} {} {}",
+                    d["kind"].as_str().unwrap(),
+                    d["value"],
+                    d["step"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let refused = |body: &Value, kind: &str| -> String {
+        assert_eq!(body["code"], json!("BOUND_EXCEEDED"), "{body}");
+        let d = &body["details"];
+        assert_eq!(d["kind"], json!(kind), "{body}");
+        format!(
+            "BOUND_EXCEEDED {kind}: {} -> {}, limit {}, exits {}",
+            d["value_before"], d["value_after"], d["limit"], d["exits"]
+        )
+    };
+
+    // What a refusal says, on either surface. (A running server adds
+    // its notice of a sibling's write beside it; that is not part of it.)
+    let envelope = |body: &Value| {
+        (
+            body["code"].clone(),
+            body["details"].clone(),
+            body["message"].clone(),
+        )
+    };
+
+    // ---- The schema: three types, the limits, the burial policy ----
+    run(&["mem-repo", "init", "."]);
+    run(&["workspace", "allow-create", "--schema", "*", "*"]);
+    run(&["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let base = std::fs::read_to_string(&note).unwrap();
+    std::fs::write(
+        &note,
+        format!(
+            "{base}burial:\n  cited: check\n  check_kind: x-burial\nbounds:\n  - kind: section_tokens\n    section: summary\n    limit: 60\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    thresholds:\n      - {{ at_least: 2, level: notice }}\n      - {{ at_least: 3, level: warn }}\n    limit: 4\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("widgets/types/task.yaml"),
+        format!(
+            "{}burial:\n  cited: allow\nbounds:\n  - kind: entity_tokens\n    thresholds:\n      - {{ at_least: 40, level: notice }}\n      - {{ at_least: 55, level: warn }}\n    limit: 70\n",
+            base.replace("name: note", "name: task")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("widgets/types/log.yaml"),
+        format!(
+            "{}burial:\n  cited: allow\n",
+            base.replace("name: note", "name: log")
+        ),
+    )
+    .unwrap();
+    let manifest = ws.join("widgets/schema.yaml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        format!(
+            "{}bounds:\n  - kind: entity_count\n    thresholds:\n      - {{ at_least: 3010, level: notice }}\n      - {{ at_least: 3020, level: warn }}\n    limit: 3030\n",
+            text.replace("types:\n  - note\n", "types:\n  - note\n  - task\n  - log\n")
+        ),
+    )
+    .unwrap();
+    run(&["schema", "install", "widgets"]);
+    run(&["mem", "init", "big", "--schema", "widgets@0.1.0"]);
+
+    // ---- The generated mem: 2,000 notes, 700 tasks, 300 logs ----
+    let note_id = |n: usize| format!("big--note-{n:04}");
+    let batch = |name: &str, body: String| {
+        let path = ws.join(name);
+        std::fs::write(&path, body).unwrap();
+        let (landed, body) = reply(&[
+            "batch-create",
+            "--from",
+            path.to_str().unwrap(),
+            "--identity",
+            "author-a1",
+            "--role",
+            "author",
+        ]);
+        std::fs::remove_file(&path).unwrap();
+        assert!(landed, "{body}");
+        body
+    };
+    for part in 0..4 {
+        // Every tenth note points at the next one.
+        batch(
+            "notes.json",
+            generated_batch("note", part * 500 + 1, 500, |n| {
+                (n % 10 == 0 && n < 2000).then(|| note_id(n + 1))
+            }),
+        );
+    }
+    batch(
+        "tasks.json",
+        generated_batch("task", 1, 500, |n| Some(note_id(n))),
+    );
+    batch(
+        "tasks.json",
+        generated_batch("task", 501, 200, |n| Some(note_id(n))),
+    );
+    batch(
+        "logs.json",
+        generated_batch("log", 1, 300, |n| Some(note_id(n))),
+    );
+    let total = |r: &Value| r["_total"].as_u64().unwrap();
+    let count_of =
+        |kind: &str| total(&reply(&["list", "--mem", "big", "--type", kind, "--limit", "1"]).1);
+    assert_eq!(
+        (count_of("note"), count_of("task"), count_of("log")),
+        (2000, 700, 300)
+    );
+    say("generated: 3000 entities (2000 note, 700 task, 300 log), 1199 edges, one mem `big` on a git branch".into());
+
+    let mut server = WireHarness::start(ws);
+    let tool = |server: &mut WireHarness, name: &str, args: Value| -> Value {
+        server.call_tool(name, args)
+    };
+    let bound_line = |text: &str, about: &str| -> String {
+        text.lines()
+            .find(|l| l.contains(about))
+            .unwrap_or_else(|| panic!("no line about `{about}` in: {text}"))
+            .trim()
+            .trim_start_matches("- ")
+            .to_string()
+    };
+    let overview_line = |server: &mut WireHarness| -> String {
+        let cli_line = bound_line(&run(&["overview", "--mem", "big"]), "entity_count of big");
+        let wire = tool(server, "memstead_overview", json!({ "mem": "big" }));
+        let wire_line = bound_line(
+            wire["content"][0]["text"].as_str().unwrap_or_default(),
+            "entity_count of big",
+        );
+        assert_eq!(
+            cli_line, wire_line,
+            "the overview reads the same on both surfaces"
+        );
+        cli_line
+    };
+    let axis_line = |server: &mut WireHarness, about: &str| -> String {
+        let cli_line = bound_line(
+            &run(&["health", "--include", "bounds", "--mem", "big"]),
+            about,
+        );
+        let wire = tool(
+            server,
+            "memstead_health",
+            json!({ "include": ["bounds"], "mem": "big" }),
+        );
+        let listed = wire["structuredContent"]["bounds"]["bounds"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{wire}"))
+            .iter()
+            .any(|b| cli_line.contains(&format!("step {}", b["step"].as_str().unwrap())));
+        assert!(
+            listed,
+            "the axis over MCP lists what the CLI's lists: {wire}"
+        );
+        cli_line
+    };
+
+    // ---- Before any write: the standing and the limit ----
+    say(format!(
+        "overview (CLI = MCP): {}",
+        overview_line(&mut server)
+    ));
+    let schema = tool(
+        &mut server,
+        "memstead_schema",
+        json!({ "name": "widgets@0.1.0", "verbosity": "lite" }),
+    );
+    let declared = schema["structuredContent"]["bounds"][0].clone();
+    assert_eq!(declared["limit"], json!(3030), "{schema}");
+    say(format!("memstead_schema: the mem's bounds {declared}"));
+    say(format!(
+        "memstead type task: {}",
+        bound_line(&run(&["type", "task", "--mem", "big"]), "entity_tokens")
+    ));
+
+    // ---- The count: to notice (CLI), to warn (MCP), to the limit (CLI) ----
+    let body = batch("more.json", generated_batch("log", 301, 10, |_| None));
+    assert_eq!(announced(&body), ["entity_count 3010 notice"], "{body}");
+    say(format!("CLI batch-create of 10: {:?}", announced(&body)));
+    say(format!("overview: {}", overview_line(&mut server)));
+    say(format!(
+        "health axis: {}",
+        axis_line(&mut server, "entity_count of big")
+    ));
+    let mut last = Value::Null;
+    for n in 311..=320 {
+        last = tool(
+            &mut server,
+            "memstead_create",
+            json!({
+                "mem": "big",
+                "title": format!("Log {n:04}"),
+                "entity_type": "log",
+                "sections": { "summary": format!("Entry {n} of the generated fixture. It holds one plain sentence.") },
+                "note": "generated",
+                "identity": "author-a1",
+            }),
+        );
+        let _ = assert_success_envelope(&last);
+    }
+    assert_eq!(
+        announced(&last["structuredContent"]),
+        ["entity_count 3020 warn"],
+        "{last}"
+    );
+    say(format!(
+        "MCP memstead_create, the tenth of 10: {:?}",
+        announced(&last["structuredContent"])
+    ));
+    say(format!("overview: {}", overview_line(&mut server)));
+    say(format!(
+        "health axis: {}",
+        axis_line(&mut server, "entity_count of big")
+    ));
+    let body = batch("more.json", generated_batch("log", 321, 10, |_| None));
+    assert_eq!(announced(&body), ["entity_count 3030 warn"], "{body}");
+    say(format!(
+        "CLI batch-create of 10, to the limit: {:?}",
+        announced(&body)
+    ));
+    say(format!("overview: {}", overview_line(&mut server)));
+
+    // ---- Refused at the limit, on both surfaces, rehearsed and real ----
+    let one_more = [
+        "create",
+        "--mem",
+        "big",
+        "--type",
+        "log",
+        "--title",
+        "Log 0331",
+        "--section",
+        "summary=One line.",
+        "--note",
+        "one more",
+    ];
+    let (landed, body) = reply(&one_more);
+    assert!(!landed);
+    say(format!(
+        "CLI create at the limit: {}",
+        refused(&body, "entity_count")
+    ));
+    let mut rehearsal = one_more.to_vec();
+    rehearsal.push("--dry-run");
+    assert_eq!(reply(&rehearsal).1, body, "the rehearsal answers alike");
+    let wire_args = json!({
+        "mem": "big", "title": "Log 0331", "entity_type": "log",
+        "sections": { "summary": "One line." }, "note": "one more",
+    });
+    let wire = tool(&mut server, "memstead_create", wire_args.clone());
+    assert_eq!(
+        envelope(&wire["structuredContent"]),
+        envelope(&body),
+        "the wire refuses with the CLI's envelope"
+    );
+    let mut wire_rehearsal = wire_args;
+    wire_rehearsal["dry_run"] = json!(true);
+    assert_eq!(
+        envelope(&tool(&mut server, "memstead_create", wire_rehearsal)["structuredContent"]),
+        envelope(&body)
+    );
+    say("MCP memstead_create at the limit, real and dry_run: the same envelope".into());
+    let (landed, body) = reply(&["batch-create", "--from", {
+        std::fs::write(
+            ws.join("over.json"),
+            generated_batch("log", 331, 2, |_| None),
+        )
+        .unwrap();
+        "over.json"
+    }]);
+    assert!(!landed);
+    say(format!(
+        "CLI batch-create of 2 at the limit: {}",
+        refused(&body, "entity_count")
+    ));
+    std::fs::remove_file(ws.join("over.json")).unwrap();
+    assert_eq!(count_of("log"), 330, "nothing of the refused writes landed");
+
+    // ---- The token limit on one task: notice (MCP), warn (CLI), refused ----
+    let sentence = "Entry 1 of the generated fixture. It holds one plain sentence.";
+    let grown = [
+        format!("{sentence} It was looked at once more."),
+        format!(
+            "{sentence} It was looked at once more. Nothing else was found on that pass, and \
+             the entry stays as it was."
+        ),
+        format!(
+            "{sentence} It was looked at once more. Nothing else was found on that pass, and \
+             the entry stays as it was. A third pass a week later came to the same plain \
+             result and added no word to it."
+        ),
+    ];
+    let hash = tool(
+        &mut server,
+        "memstead_entity",
+        json!({ "id": "big--task-0001" }),
+    )["structuredContent"]["_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let wire = tool(
+        &mut server,
+        "memstead_update",
+        json!({
+            "id": "big--task-0001", "expected_hash": hash,
+            "sections": { "summary": grown[0] }, "note": "grow",
+        }),
+    );
+    let said = announced(&wire["structuredContent"]);
+    assert!(
+        said.iter()
+            .any(|s| s.starts_with("entity_tokens") && s.ends_with("notice")),
+        "{wire}"
+    );
+    say(format!("MCP memstead_update of a task: {said:?}"));
+    let read = tool(
+        &mut server,
+        "memstead_entity",
+        json!({ "id": "big--task-0001" }),
+    );
+    assert_eq!(
+        read["structuredContent"]["_bounds"][0]["step"],
+        json!("notice"),
+        "{read}"
+    );
+    say(format!(
+        "MCP memstead_entity `_bounds`: {}",
+        read["structuredContent"]["_bounds"]
+    ));
+    let (landed, body) = reply(&[
+        "update",
+        "big--task-0001",
+        "--section",
+        &format!("summary={}", grown[1]),
+        "--auto-hash",
+        "--note",
+        "grow",
+    ]);
+    assert!(landed, "{body}");
+    let said = announced(&body);
+    assert!(
+        said.iter()
+            .any(|s| s.starts_with("entity_tokens") && s.ends_with("warn")),
+        "{body}"
+    );
+    say(format!("CLI update of the task: {said:?}"));
+    say(format!(
+        "CLI entity read, closing line: {}",
+        bound_line(
+            &run(&["entity", "big--task-0001"]),
+            "entity_tokens on big--task-0001"
+        )
+    ));
+    say(format!(
+        "health axis: {}",
+        axis_line(&mut server, "entity_tokens on big--task-0001")
+    ));
+    let (landed, body) = reply(&[
+        "update",
+        "big--task-0001",
+        "--section",
+        &format!("summary={}", grown[2]),
+        "--auto-hash",
+        "--note",
+        "grow",
+    ]);
+    assert!(!landed);
+    say(format!(
+        "CLI update past the limit: {}",
+        refused(&body, "entity_tokens")
+    ));
+
+    // ---- The section limit on one note ----
+    let (landed, body) = reply(&[
+        "update",
+        "big--note-0001",
+        "--section",
+        &format!("summary={}", grown[2]),
+        "--auto-hash",
+        "--note",
+        "grow",
+    ]);
+    assert!(!landed);
+    say(format!(
+        "CLI update of a note's summary: {}",
+        refused(&body, "section_tokens")
+    ));
+
+    // ---- The edge-count limit on one note: notice, warn, limit, refused ----
+    let relate = |from: &str, to: usize| {
+        reply(&["relate", from, "RELATES_TO", &note_id(to), "--note", "cite"])
+    };
+    let (_, body) = relate("big--note-0002", 3);
+    assert!(
+        !announced(&body).iter().any(|s| s.starts_with("edge_count")),
+        "one edge is below notice: {body}"
+    );
+    let (_, body) = relate("big--note-0002", 4);
+    say(format!(
+        "CLI relate, the second edge: {:?}",
+        announced(&body)
+    ));
+    assert!(
+        announced(&body).iter().any(|s| s == "edge_count 2 notice"),
+        "{body}"
+    );
+    let wire = tool(
+        &mut server,
+        "memstead_relate",
+        json!({ "relations": [{ "from": "big--note-0002", "to": note_id(5), "rel_type": "RELATES_TO" }], "note": "cite" }),
+    );
+    let said = announced(&wire["structuredContent"]);
+    assert!(said.iter().any(|s| s == "edge_count 3 warn"), "{wire}");
+    say(format!("MCP memstead_relate, the third edge: {said:?}"));
+    let (landed, _) = relate("big--note-0002", 6);
+    assert!(landed, "the fourth edge stands at the limit");
+    let (landed, body) = relate("big--note-0002", 7);
+    assert!(!landed);
+    say(format!(
+        "CLI relate, the fifth edge: {}",
+        refused(&body, "edge_count")
+    ));
+    let wire = tool(
+        &mut server,
+        "memstead_relate",
+        json!({ "relations": [{ "from": "big--note-0002", "to": note_id(7), "rel_type": "RELATES_TO" }], "note": "cite" }),
+    );
+    assert_eq!(
+        envelope(&wire["structuredContent"]),
+        envelope(&body),
+        "the wire refuses alike"
+    );
+
+    // ---- Room: two uncited entities are buried, and two writes land ----
+    for id in ["big--log-0329", "big--log-0330"] {
+        run(&["delete", id, "--note", "room"]);
+    }
+    say(format!(
+        "buried 2 uncited logs; overview: {}",
+        overview_line(&mut server)
+    ));
+    let (landed, body) = reply(&one_more);
+    assert!(landed, "{body}");
+    let wire = tool(
+        &mut server,
+        "memstead_create",
+        json!({
+            "mem": "big", "title": "Log 0332", "entity_type": "log",
+            "sections": { "summary": "One line." }, "note": "one more",
+        }),
+    );
+    let _ = assert_success_envelope(&wire);
+    say(format!(
+        "one create over the CLI and one over MCP land; overview: {}",
+        overview_line(&mut server)
+    ));
+
+    // ---- A cited note under the check policy ----
+    let (landed, body) = reply(&["delete", "big--note-0011", "--note", "retire"]);
+    assert!(!landed);
+    assert_eq!(body["code"], json!("HAS_INCOMING_REFS"), "{body}");
+    say(format!(
+        "delete of a cited note: HAS_INCOMING_REFS, burial_check {}",
+        body["details"]["burial_check"]
+    ));
+    run(&[
+        "check",
+        "big--note-0011",
+        "--kind",
+        "x-burial",
+        "--verdict",
+        "ok",
+        "--method",
+        "Read it: nothing in it is needed on the front.",
+        "--identity",
+        "reviewer-r1",
+        "--role",
+        "checker",
+    ]);
+    let buried = run(&[
+        "delete",
+        "big--note-0011",
+        "--note",
+        "retire",
+        "--identity",
+        "reviewer-r1",
+    ]);
+    assert!(buried.contains("Still cited by"), "{buried}");
+    say("after a confirming `x-burial` check by an identity that wrote none of it: buried, its three citing entities not rewritten".into());
+
+    // ---- The buried entity reads, on both surfaces ----
+    let read = run(&["entity", "big--note-0011"]);
+    assert!(
+        read.contains("_buried:") && read.contains("Entry 11 of the generated fixture"),
+        "{read}"
+    );
+    let wire = tool(
+        &mut server,
+        "memstead_entity",
+        json!({ "id": "big--note-0011" }),
+    );
+    assert!(
+        wire["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Entry 11 of the generated fixture"),
+        "{wire}"
+    );
+    say("the buried note reads with its last body over the CLI and over MCP".into());
+
+    // ---- A restore at the limit is refused, and lands after room is made ----
+    let filler = [
+        "create",
+        "--mem",
+        "big",
+        "--type",
+        "log",
+        "--title",
+        "Log 0333",
+        "--section",
+        "summary=One line.",
+        "--note",
+        "fill",
+    ];
+    run(&filler);
+    let restore = [
+        "create",
+        "--mem",
+        "big",
+        "--type",
+        "note",
+        "--title",
+        "Note 0011",
+        "--section",
+        "summary=Entry 11 of the generated fixture, brought back.",
+        "--note",
+        "restore",
+    ];
+    let (landed, body) = reply(&restore);
+    assert!(!landed);
+    say(format!(
+        "restore of the buried note at the limit: {}",
+        refused(&body, "entity_count")
+    ));
+    run(&["delete", "big--log-0333", "--note", "room"]);
+    let (landed, body) = reply(&restore);
+    assert!(landed, "{body}");
+    say(format!(
+        "after one uncited log is buried the restore lands; overview: {}",
+        overview_line(&mut server)
+    ));
+    assert!(run(&["entity", "big--note-0011"]).contains("brought back"));
+
+    let lines = transcript.borrow().join("\n");
+    println!("{lines}");
+    if let Ok(path) = std::env::var("MEMSTEAD_REAL_SIZE_TRANSCRIPT") {
+        std::fs::write(path, format!("{lines}\n")).unwrap();
+    }
+}
