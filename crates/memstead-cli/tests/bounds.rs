@@ -624,7 +624,7 @@ fn each_bound_kind_is_measured_and_reads_the_same_on_every_surface() {
     }
     let text = ok(&ws, &["entity", "kept--b"]);
     assert!(
-        text.contains("Bounds at notice or above:")
+        text.contains("Bounds at notice or above")
             && text.contains(&format!("entity_tokens on kept--b: {b_tokens} ")),
         "{text}"
     );

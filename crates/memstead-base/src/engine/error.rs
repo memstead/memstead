@@ -816,8 +816,9 @@ pub enum EngineError {
     /// what leaves.
     #[error(
         "this write would take {about} to {value_after}, above its limit of {limit}{was}; \
-         nothing was written. Ways out: {exits}. The standing is read beforehand in the \
-         overview's entry for the mem, on the entity read and on the health axis `bounds`"
+         nothing was written. Ways out: {exits}. The standing is read beforehand: counts and \
+         totals in the overview's entry for the mem, an entity's own bounds on its read, the \
+         declared limits in the schema reply"
     )]
     BoundExceeded {
         /// What the bound is about, in the words a bound line uses.

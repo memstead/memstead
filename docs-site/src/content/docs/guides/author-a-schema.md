@@ -536,8 +536,8 @@ workspace that writes it.
   (`bounds` on the schema and on each type), and `memstead type` states
   a type's in words.
 - An entity read shows the entity's own bounds that stand at `notice`
-  or above (`_bounds` on the structured reply, closing lines in the
-  text).
+  or above, and every one that declares a limit whatever its step
+  (`_bounds` on the structured reply, closing lines in the text).
 - A create, an update, a relate and their batch forms answer with the
   warning `BOUND_APPROACHING` for every bound the write touched that
   stands at `notice` or `warn` afterwards, with `kind`, `scope`,
@@ -558,26 +558,39 @@ refused with `BOUND_EXCEEDED` before anything is written. A value at the
 limit is within it. The details carry `kind`, `scope`, `limit`,
 `value_before`, `value_after` and `exits`: the ways out, from the closed
 vocabulary `remove_entities`, `shrink_content`, `split_entity` and
-`remove_edges` (the split of an entity is named only where one more
-entity would fit). The engine never chooses what leaves.
+`remove_edges`. Only exits the engine would itself take are named: the
+split of an entity where a second entity of its size would fit under
+every count and token total, the removal of an edge where no blocking
+`required_outgoing` holds it in place (a type that requires as many
+edges as it allows names none, and its edge is moved by one batch that
+removes and adds). The engine never chooses what leaves.
 
 - The rule is growth. A write that lowers a value or keeps it passes,
   however far above the limit the mem stands, so a full mem can always
   be worked on and worked down. A mem comes to stand above a limit by a
-  switch to a schema with a lower one; it then loads and reads as
-  before, every surface above serves the bound with its `limit` and the
-  step `over`, and `health --strict` fails on it.
+  switch to a schema with a lower one, or by a rename, which is not
+  judged and changes the ids its referrers carry; it then loads and
+  reads as before, every surface above serves the bound with its
+  `limit` and the step `over`, and `health --strict` fails on it.
 - It is asked on create, update, relate and retype, on the three batch
   forms (judged on their net effect, landing whole or not at all), on a
   create onto a buried id, on a proposal merge and on the conflict
   resolution. The rehearsal (`--dry-run`, `dry_run`) answers with the
-  refusal the real call would give. A rename and a delete are not
-  judged, and no read, load, pull, fetch, install or schema switch
-  refuses on a bound.
-- The standing is read beforehand where the steps are read: the
-  overview's entry for the mem (counts and totals), the entity read
-  (the entity's own), `memstead health --include bounds`, and the
-  schema reply or `memstead type` for the declared numbers.
+  refusal the real call would give. A retype brings the entity under
+  the target type's bounds: it is refused where the entity would stand
+  above one of them. A rename and a delete are not judged, and no read,
+  load, pull, fetch, install or schema switch refuses on a bound.
+- A branch mounted under more than one name is judged under each
+  writable one: a token figure counts the ids a mount renders under its
+  own name, so the same entity reads a few tokens apart, and a write
+  through one name is refused where it would pass a limit under
+  another. The refusal's `scope.mem` says under which.
+- The standing is read beforehand: counts and totals in the overview's
+  entry for the mem, whatever their step; an entity's own bounds on its
+  read, from `notice` on and always where they declare a limit; and the
+  declared numbers in the schema reply (`memstead type` in words for a
+  type's). A new entity has no read yet: its limits are the declared
+  ones. The health axis lists what stands at `notice` or above.
 - Declare a limit where an oversize front costs every reader, and leave
   room between `warn` and the limit: the warning is what lets a writer
   make room before it is refused.

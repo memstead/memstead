@@ -65,14 +65,19 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     before is refused with `BOUND_EXCEEDED`, before anything is staged;
     the details carry `kind`, `scope`, `limit`, `value_before`,
     `value_after` and `exits`, the ways out from the closed vocabulary
-    `remove_entities`, `shrink_content`, `split_entity`, `remove_edges`.
+    `remove_entities`, `shrink_content`, `split_entity`, `remove_edges`
+    (only those the engine would itself take). An entity read shows
+    every bound of the entity that declares a limit, whatever its step.
     The rule is growth: a write that lowers a value or keeps it passes
     however far above the limit the mem stands, so a full mem can be
     worked on and worked down, and the engine never chooses what leaves.
     Asked on create, update, relate, retype, the three batch forms (on
     their net effect, whole or not at all), a create onto a buried id, a
     proposal merge and the conflict resolution; the rehearsal
-    (`dry_run`) answers with the refusal the real call would give.
+    (`dry_run`) answers with the refusal the real call would give. A
+    retype is refused where the entity would stand above a bound of the
+    target type, and a write through one mount name of a branch is
+    judged under every writable name the branch is mounted under.
     Loading, pulling, fetching, installing and a schema switch never
     refuse on a bound: a mem above a limit loads and reads, every bound
     surface serves it with `limit` and the step `over`, the health axis

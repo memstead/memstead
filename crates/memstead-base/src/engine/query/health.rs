@@ -366,9 +366,12 @@ impl Engine {
         if td.bounds.is_empty() {
             return Vec::new();
         }
+        // At notice or above, and every bound with a limit whatever its
+        // step: a write that would pass the limit is refused, so the
+        // distance is shown before the first step as well.
         crate::ops::bounds::entity_bounds(&self.store, td, entity)
             .into_iter()
-            .filter(|r| r.stands())
+            .filter(|r| r.stands() || r.limit.is_some())
             .collect()
     }
 

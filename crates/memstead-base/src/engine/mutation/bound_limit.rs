@@ -49,19 +49,39 @@ impl Engine {
         writes: &[Prospective<'_>],
         removed: &[EntityId],
     ) -> Result<(), EngineError> {
-        let mut mems: Vec<&str> = Vec::new();
+        // One branch may be mounted under more than one name, and a
+        // token figure counts the ids a mount renders under its own
+        // name. A write through one name is therefore judged under every
+        // writable name of its branch: the limit holds for the mem,
+        // whichever name addresses it.
+        let names_of = |mem: &str| -> Vec<String> {
+            self.mount_names_of_the_branch(mem)
+                .into_iter()
+                .filter(|name| {
+                    name == mem
+                        || self.mounts.iter().any(|m| {
+                            m.mount.mem == *name
+                                && !m.deferred
+                                && m.mount.capability == crate::workspace::MountCapability::Write
+                        })
+                })
+                .collect()
+        };
+        let mut mems: Vec<String> = Vec::new();
         for mem in writes
             .iter()
             .map(|w| w.mem)
             .chain(removed.iter().map(|id| id.mem()))
         {
-            if !mems.contains(&mem)
-                && self
-                    .schemas
-                    .get(mem)
-                    .is_some_and(|schema| declares_a_limit(schema))
-            {
-                mems.push(mem);
+            for name in names_of(mem) {
+                if !mems.contains(&name)
+                    && self
+                        .schemas
+                        .get(name.as_str())
+                        .is_some_and(|schema| declares_a_limit(schema))
+                {
+                    mems.push(name);
+                }
             }
         }
         if mems.is_empty() {
@@ -69,21 +89,29 @@ impl Engine {
         }
 
         let mut after = before.clone();
+        let mut gone: Vec<EntityId> = Vec::new();
         for id in removed {
-            after.remove(id);
+            for name in names_of(id.mem()) {
+                let under = EntityId::new(&name, id.path());
+                after.remove(&under);
+                gone.push(under);
+            }
         }
         let fallback = engine_fallback_type();
         let mut written: Vec<EntityId> = Vec::new();
         for write in writes {
-            let parsed = parse_markdown(write.markdown, write.file_path, write.type_def, write.mem)
-                .map_err(|e| EngineError::ParseAfterWrite(e.to_string()))?;
-            written.push(parsed.entity.id.clone());
-            push_entities_into_store(&mut after, vec![parsed], fallback.as_ref(), None);
+            // The file as each name of the branch reads it.
+            for name in names_of(write.mem) {
+                let parsed = parse_markdown(write.markdown, write.file_path, write.type_def, &name)
+                    .map_err(|e| EngineError::ParseAfterWrite(e.to_string()))?;
+                written.push(parsed.entity.id.clone());
+                push_entities_into_store(&mut after, vec![parsed], fallback.as_ref(), None);
+            }
         }
         remap_alias_target_edge_sources(&mut after, &self.schemas);
 
-        for mem in mems {
-            let Some(schema) = self.schemas.get(mem) else {
+        for mem in &mems {
+            let Some(schema) = self.schemas.get(mem.as_str()) else {
                 continue;
             };
             // The entities whose own bounds the write can have moved:
@@ -95,7 +123,7 @@ impl Engine {
                     touched.push(id.clone());
                 }
             };
-            for id in written.iter().chain(removed.iter()) {
+            for id in written.iter().chain(gone.iter()) {
                 touch(id);
                 for store in [before, &after] {
                     for edge in store.outgoing(id) {
@@ -131,7 +159,16 @@ fn bound_exceeded(exceeded: Exceeded) -> EngineError {
             .before
             .map(|before| format!(" (it stands at {})", Exceeded::shown(before)))
             .unwrap_or_default(),
-        exits: exceeded.exits.join(", "),
+        exits: if exceeded.exits.is_empty() {
+            // Reached where a blocking `required_outgoing` holds every
+            // counted edge in place: the engine names no exit it would
+            // itself refuse.
+            "none by a single write: the schema requires as many of these edges as it allows; \
+             on a mem-repo one batch that removes an edge and adds one lands"
+                .to_string()
+        } else {
+            exceeded.exits.join(", ")
+        },
         details: exceeded.to_json(),
     }
 }

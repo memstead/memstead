@@ -323,12 +323,14 @@ pub fn declaration_line(def: &BoundDef) -> String {
 }
 
 /// The closing lines an entity read's text carries for the entity's own
-/// bounds at `notice` or above; nothing when there are none.
+/// bounds: those at `notice` or above, and every one that declares a
+/// limit, whatever its step, so that a writer reads how far the entity
+/// stands from a refusal before it writes. Nothing when there are none.
 pub fn notice(readings: &[BoundReading]) -> Option<String> {
     if readings.is_empty() {
         return None;
     }
-    let mut lines = vec!["Bounds at notice or above:".to_string()];
+    let mut lines = vec!["Bounds at notice or above, and bounds with a limit:".to_string()];
     lines.extend(readings.iter().map(|r| format!("- {}", r.line())));
     Some(lines.join("\n"))
 }
@@ -699,9 +701,10 @@ pub fn growth_past_a_limit(
         }
     }
 
-    // Each touched entity's own bounds, measured before the write by the
-    // declarations that hold after it: a retype brings an entity under
-    // another type's bounds without growing it.
+    // Each touched entity's own bounds. A bound that did not hold for
+    // the entity before the write read nothing then: an entity the write
+    // brings, and one a retype brings under another type's bounds, are
+    // refused whenever they would stand above the limit.
     for id in touched {
         let Some(entity) = after.get(id).filter(|e| !e.stub && e.mem == mem) else {
             continue;
@@ -709,7 +712,9 @@ pub fn growth_past_a_limit(
         let Some(td) = schema.types.get(entity.entity_type.as_str()) else {
             continue;
         };
-        let was = before.get(id).filter(|e| !e.stub);
+        let was = before
+            .get(id)
+            .filter(|e| !e.stub && e.entity_type == entity.entity_type);
         for def in td
             .bounds
             .iter()
@@ -727,9 +732,16 @@ pub fn growth_past_a_limit(
             }
             let mut reading = BoundReading::of(def, mem, Some(&td.name), value);
             reading.entity = Some(id.clone());
+            // Only the exits the engine would itself take: an edge that
+            // a blocking `required_outgoing` holds in place cannot
+            // leave, and a split needs room for a second entity.
             let exits = if def.kind == "edge_count" {
-                vec![EXIT_REMOVE_EDGES]
-            } else if a_new_entity_fits(before, schema, mem, &td.name) {
+                if an_edge_can_leave(before, schema, def, was) {
+                    vec![EXIT_REMOVE_EDGES]
+                } else {
+                    Vec::new()
+                }
+            } else if a_second_entity_fits(after, schema, mem, &td.name, tokens_of(entity)) {
                 vec![EXIT_SHRINK_CONTENT, EXIT_SPLIT_ENTITY]
             } else {
                 vec![EXIT_SHRINK_CONTENT]
@@ -744,15 +756,79 @@ pub fn growth_past_a_limit(
     out
 }
 
-/// Whether one more entity of `entity_type` could be created in `mem`
-/// as it stands: no count or token total over the mem or the type at or
-/// above its limit. A refusal names the split of an entity as a way out
-/// only where the engine would let the new entity in.
-fn a_new_entity_fits(store: &Store, schema: &Schema, mem: &str, entity_type: &str) -> bool {
-    !set_bounds(store, schema, mem).iter().any(|r| {
+/// Whether the mem, as the refused write would leave it, has room for
+/// a second entity of `entity_type` as large as the one refused: no
+/// count over the mem or the type that one more entity would take past
+/// its limit, and no token total that `size` more tokens would. A split
+/// moves content and adds an entity, so it never lowers a total; the
+/// refusal names it only where the engine would let that entity in and
+/// the refused write after it.
+fn a_second_entity_fits(
+    after: &Store,
+    schema: &Schema,
+    mem: &str,
+    entity_type: &str,
+    size: u64,
+) -> bool {
+    !set_bounds(after, schema, mem).iter().any(|r| {
         r.entity_type.as_deref().is_none_or(|t| t == entity_type)
-            && r.limit.is_some_and(|limit| r.value >= limit)
+            && r.limit.is_some_and(|limit| {
+                let more = if r.kind == "entity_count" {
+                    1.0
+                } else {
+                    size as f64
+                };
+                r.value + more > limit
+            })
     })
+}
+
+/// Whether one edge the bound counts on `entity` could be removed by a
+/// write of its own: the entity that carries it must not be left short
+/// of a blocking `required_outgoing` (a schema that requires as many
+/// edges as it allows holds each in place). For an entity the write
+/// itself brings, the exit is taken on the write and is always open.
+fn an_edge_can_leave(
+    store: &Store,
+    schema: &Schema,
+    def: &BoundDef,
+    entity: Option<&Entity>,
+) -> bool {
+    let Some(entity) = entity else {
+        return true;
+    };
+    let in_set = |rel: &str| def.relationships.iter().any(|n| n == rel);
+    // Whether `source` may lose its edge of `rel_type` to `target`.
+    let may_lose = |source: &Entity, rel_type: &str, target: &EntityId| -> bool {
+        let Some(td) = schema.types.get(source.entity_type.as_str()) else {
+            return true;
+        };
+        let mut without = source.clone();
+        let Some(at) = without
+            .relationships
+            .iter()
+            .position(|r| r.rel_type == rel_type && &r.target == target)
+        else {
+            return true;
+        };
+        without.relationships.remove(at);
+        !crate::ops::health::unsatisfied_required_outgoing(&without, td)
+            .iter()
+            .any(|block| block.severity == memstead_schema::ConstraintSeverity::Block)
+    };
+    match def.direction {
+        Some(ReachDirection::In) => store.incoming(&entity.id).iter().any(|edge| {
+            in_set(&edge.rel_type)
+                && store
+                    .get(&edge.from)
+                    .filter(|source| !source.stub && source.mem == entity.mem)
+                    .is_some_and(|source| may_lose(source, &edge.rel_type, &entity.id))
+        }),
+        _ => store
+            .outgoing(&entity.id)
+            .iter()
+            .any(|edge| in_set(&edge.rel_type) && may_lose(entity, &edge.rel_type, &edge.target)),
+    }
 }
 
 /// The words a health heading adds for the bounds over their limit:

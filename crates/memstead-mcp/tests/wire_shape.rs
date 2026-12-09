@@ -5388,6 +5388,15 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         (count_of("note"), count_of("task"), count_of("log")),
         (2000, 700, 300)
     );
+    let status = reply(&["status"]).1;
+    assert_eq!(
+        (
+            status["total_nodes"].as_u64(),
+            status["total_edges"].as_u64()
+        ),
+        (Some(3000), Some(1199)),
+        "{status}"
+    );
     say("generated: 3000 entities (2000 note, 700 task, 300 log), 1199 edges, one mem `big` on a git branch".into());
 
     let mut server = WireHarness::start(ws);
@@ -5425,14 +5434,25 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             "memstead_health",
             json!({ "include": ["bounds"], "mem": "big" }),
         );
+        // The same reading over MCP: its line, built from kind, scope,
+        // value and step, is the CLI's line.
         let listed = wire["structuredContent"]["bounds"]["bounds"]
             .as_array()
             .unwrap_or_else(|| panic!("{wire}"))
             .iter()
-            .any(|b| cli_line.contains(&format!("step {}", b["step"].as_str().unwrap())));
+            .any(|b| {
+                let kind = b["kind"].as_str().unwrap();
+                let about_it = match b["scope"]["entity"].as_str() {
+                    Some(entity) => format!("on {entity}: {} (", b["value"]),
+                    None => format!("of big: {} (", b["value"]),
+                };
+                cli_line.starts_with(kind)
+                    && cli_line.contains(&about_it)
+                    && cli_line.ends_with(&format!("step {}", b["step"].as_str().unwrap()))
+            });
         assert!(
             listed,
-            "the axis over MCP lists what the CLI's lists: {wire}"
+            "the axis over MCP lists the reading `{cli_line}`: {wire}"
         );
         cli_line
     };
@@ -5450,6 +5470,40 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let declared = schema["structuredContent"]["bounds"][0].clone();
     assert_eq!(declared["limit"], json!(3030), "{schema}");
     say(format!("memstead_schema: the mem's bounds {declared}"));
+    let declared_on = |kind: &str| -> Value {
+        schema["structuredContent"]["types_summary"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{schema}"))
+            .iter()
+            .find(|t| t["name"] == json!(kind))
+            .map(|t| t["bounds"].clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        declared_on("note"),
+        json!([
+            { "kind": "section_tokens", "section": "summary", "limit": 60 },
+            { "kind": "edge_count", "relationships": ["RELATES_TO"], "direction": "out",
+              "thresholds": [{ "at_least": 2, "level": "notice" }, { "at_least": 3, "level": "warn" }],
+              "limit": 4 },
+        ]),
+        "{schema}"
+    );
+    assert_eq!(declared_on("task")[0]["limit"], json!(70), "{schema}");
+    say(format!(
+        "memstead_schema: the note's bounds {}",
+        declared_on("note")
+    ));
+    say(format!(
+        "memstead_schema: the task's bounds {}",
+        declared_on("task")
+    ));
+    let note_words = run(&["type", "note", "--mem", "big"]);
+    say(format!(
+        "memstead type note: {}; {}",
+        bound_line(&note_words, "section_tokens of section summary"),
+        bound_line(&note_words, "edge_count of RELATES_TO out")
+    ));
     say(format!(
         "memstead type task: {}",
         bound_line(&run(&["type", "task", "--mem", "big"]), "entity_tokens")
@@ -5501,6 +5555,10 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         announced(&body)
     ));
     say(format!("overview: {}", overview_line(&mut server)));
+    say(format!(
+        "health axis: {}",
+        axis_line(&mut server, "entity_count of big")
+    ));
 
     // ---- Refused at the limit, on both surfaces, rehearsed and real ----
     let one_more = [
@@ -5595,6 +5653,10 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "{wire}"
     );
     say(format!("MCP memstead_update of a task: {said:?}"));
+    say(format!(
+        "health axis: {}",
+        axis_line(&mut server, "entity_tokens on big--task-0001")
+    ));
     let read = tool(
         &mut server,
         "memstead_entity",
@@ -5686,6 +5748,40 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         announced(&body).iter().any(|s| s == "edge_count 2 notice"),
         "{body}"
     );
+    // The entity's own bound on its read, on both surfaces, and on the
+    // axis: at each step the run reaches.
+    let edges_read = |server: &mut WireHarness, step: &str| -> String {
+        let line = bound_line(
+            &run(&["entity", "big--note-0002"]),
+            "edge_count of RELATES_TO out on big--note-0002",
+        );
+        assert!(line.ends_with(&format!("step {step}")), "{line}");
+        let wire = tool(server, "memstead_entity", json!({ "id": "big--note-0002" }));
+        let own = wire["structuredContent"]["_bounds"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{wire}"))
+            .iter()
+            .find(|b| b["kind"] == json!("edge_count"))
+            .cloned()
+            .unwrap_or_else(|| panic!("{wire}"));
+        assert_eq!(own["step"], json!(step), "{wire}");
+        assert!(
+            line.contains(&format!(": {} (", own["value"])),
+            "{line} / {own}"
+        );
+        line
+    };
+    say(format!(
+        "entity read (CLI = MCP): {}",
+        edges_read(&mut server, "notice")
+    ));
+    say(format!(
+        "health axis: {}",
+        axis_line(
+            &mut server,
+            "edge_count of RELATES_TO out on big--note-0002"
+        )
+    ));
     let wire = tool(
         &mut server,
         "memstead_relate",
@@ -5694,8 +5790,31 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let said = announced(&wire["structuredContent"]);
     assert!(said.iter().any(|s| s == "edge_count 3 warn"), "{wire}");
     say(format!("MCP memstead_relate, the third edge: {said:?}"));
-    let (landed, _) = relate("big--note-0002", 6);
+    say(format!(
+        "entity read (CLI = MCP): {}",
+        edges_read(&mut server, "warn")
+    ));
+    say(format!(
+        "health axis: {}",
+        axis_line(
+            &mut server,
+            "edge_count of RELATES_TO out on big--note-0002"
+        )
+    ));
+    let (landed, body) = relate("big--note-0002", 6);
     assert!(landed, "the fourth edge stands at the limit");
+    assert!(
+        announced(&body).iter().any(|s| s == "edge_count 4 warn"),
+        "{body}"
+    );
+    say(format!(
+        "CLI relate, the fourth edge, to the limit: {:?}",
+        announced(&body)
+    ));
+    say(format!(
+        "entity read (CLI = MCP): {}",
+        edges_read(&mut server, "warn")
+    ));
     let (landed, body) = relate("big--note-0002", 7);
     assert!(!landed);
     say(format!(
@@ -5745,6 +5864,39 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "delete of a cited note: HAS_INCOMING_REFS, burial_check {}",
         body["details"]["burial_check"]
     ));
+    let citing = ["big--log-0011", "big--note-0010", "big--task-0011"];
+    let hashes = |ids: &[&str]| -> Vec<String> {
+        ids.iter()
+            .map(|id| {
+                reply(&["entity", id]).1["_hash"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    };
+    let before_burial = hashes(&citing);
+    // The author's own check is no independent one.
+    run(&[
+        "check",
+        "big--note-0011",
+        "--kind",
+        "x-burial",
+        "--verdict",
+        "ok",
+        "--method",
+        "Read it.",
+        "--identity",
+        "author-a1",
+        "--role",
+        "checker",
+    ]);
+    let (landed, body) = reply(&["delete", "big--note-0011", "--note", "retire"]);
+    assert!(!landed, "{body}");
+    say(format!(
+        "after a check by the identity that wrote it: still refused, burial_check {}",
+        body["details"]["burial_check"]
+    ));
     run(&[
         "check",
         "big--note-0011",
@@ -5768,6 +5920,11 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
         "reviewer-r1",
     ]);
     assert!(buried.contains("Still cited by"), "{buried}");
+    assert_eq!(
+        hashes(&citing),
+        before_burial,
+        "the three citing entities are not rewritten"
+    );
     say("after a confirming `x-burial` check by an identity that wrote none of it: buried, its three citing entities not rewritten".into());
 
     // ---- The buried entity reads, on both surfaces ----
@@ -5866,9 +6023,12 @@ const LIMIT_ROUTES: [&str; 10] = [
 /// Whether a route can grow a kind. A count grows where an entity
 /// arrives on the front or changes type. A token total grows on every
 /// route, since even an edge adds a line to its source. An entity's own
-/// size grows where its content or its edges are written; a retype
-/// writes neither. A section and its share grow where section content
-/// is written. An edge count grows where an edge is written.
+/// size and its edge count grow where its content or its edges are
+/// written, and a retype brings the entity under the target type's
+/// bounds, which read nothing of it before. A section's size grows
+/// where section content is written or the entity changes type. A
+/// section's share grows there as well, and where an edge is removed:
+/// a share is a quotient, and an edge that leaves shrinks the entity.
 fn route_can_grow(kind: &str, route: &str) -> bool {
     let arrives = matches!(
         route,
@@ -5878,12 +6038,12 @@ fn route_can_grow(kind: &str, route: &str) -> bool {
             | "proposal-merge"
             | "conflict-resolution"
     );
-    let writes_sections = arrives || matches!(route, "update" | "batch-update");
+    let writes_sections = arrives || matches!(route, "update" | "batch-update" | "retype");
     let writes_edges = writes_sections || matches!(route, "relate" | "batch-relate");
     match kind {
         "entity_count" => arrives || route == "retype",
         "total_tokens" => true,
-        "entity_tokens" | "edge_count" => writes_edges,
+        "entity_tokens" | "edge_count" | "section_share" => writes_edges,
         _ => writes_sections,
     }
 }
@@ -5936,7 +6096,7 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
         "memstead CLI binary not built — run the workspace test surface (run-tests.sh)"
     );
     let matrix = limit_matrix();
-    assert_eq!(matrix.len(), 48, "the matrix as the two lists give it");
+    assert_eq!(matrix.len(), 54, "the matrix as the two lists give it");
 
     let sentence = "A plain sentence of the fixture that says one thing and nothing else at all.";
     let big = format!("{sentence} {sentence} {sentence} {sentence}");
@@ -6076,6 +6236,14 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
                 &["kept--y"],
             ));
             land(create("task", "T", &[("summary", "One line.")], &[]));
+            // A task that is larger than X in every respect, with two
+            // edges out: what a retype brings under the note's bounds.
+            land(create(
+                "task",
+                "Big",
+                &[("summary", &big)],
+                &["kept--x", "kept--y"],
+            ));
             if !folder {
                 // A buried note, and a fork in which a proposer wrote
                 // before the limit was declared.
@@ -6258,21 +6426,36 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
                 ]);
                 cell("update", "CLI", landed, &body);
             }
+            // A share grows on a relate that removes an edge (the
+            // entity shrinks); every other kind on one that adds an edge.
+            let removes = kind == "section_share";
             if route_can_grow(kind, "relate") {
-                let (landed, body) = reply(&[
-                    "relate",
-                    "kept--x",
-                    "RELATES_TO",
-                    "kept--z",
-                    "--note",
-                    "cite",
-                ]);
+                let (landed, body) = if removes {
+                    reply(&[
+                        "relate",
+                        "kept--x",
+                        "RELATES_TO",
+                        "kept--y",
+                        "--remove",
+                        "--note",
+                        "cut",
+                    ])
+                } else {
+                    reply(&[
+                        "relate",
+                        "kept--x",
+                        "RELATES_TO",
+                        "kept--z",
+                        "--note",
+                        "cite",
+                    ])
+                };
                 cell("relate", "CLI", landed, &body);
             }
             if route_can_grow(kind, "retype") {
                 let (landed, body) = reply(&[
                     "retype",
-                    "kept--t",
+                    "kept--big",
                     "--type",
                     "note",
                     "--auto-hash",
@@ -6313,9 +6496,15 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
             if route_can_grow(kind, "batch-relate") {
                 let relates = file(
                     "relates.json",
-                    json!({ "relates": [
-                        { "from": "kept--x", "rel_type": "RELATES_TO", "to": "kept--z", "note": "cite" },
-                    ]}),
+                    if removes {
+                        json!({ "relates": [
+                            { "from": "kept--x", "rel_type": "RELATES_TO", "to": "kept--y", "remove": true, "note": "cut" },
+                        ]})
+                    } else {
+                        json!({ "relates": [
+                            { "from": "kept--x", "rel_type": "RELATES_TO", "to": "kept--z", "note": "cite" },
+                        ]})
+                    },
                 );
                 let (landed, body) = reply(&["batch-relate", "--from", &relates]);
                 cell("batch-relate", "CLI", landed, &body);
@@ -6374,6 +6563,13 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
                     .unwrap()
                     .to_string()
             };
+            let edge = |to: &str| {
+                let mut entry = json!({ "from": "kept--x", "to": to, "rel_type": "RELATES_TO" });
+                if removes {
+                    entry["remove"] = json!(true);
+                }
+                entry
+            };
             wire(
                 "create",
                 "memstead_create",
@@ -6400,24 +6596,24 @@ fn each_bound_kind_refuses_growth_past_its_limit_on_every_writing_route() {
             wire(
                 "relate",
                 "memstead_relate",
-                json!({ "relations": [
-                    { "from": "kept--x", "to": "kept--z", "rel_type": "RELATES_TO" },
-                ], "note": "cite" }),
+                json!({ "relations": [edge(if removes { "kept--y" } else { "kept--z" })], "note": "cite" }),
             );
             wire(
                 "batch-relate",
                 "memstead_relate",
-                json!({ "relations": [
-                    { "from": "kept--x", "to": "kept--z", "rel_type": "RELATES_TO" },
-                    { "from": "kept--x", "to": "kept--t", "rel_type": "RELATES_TO" },
-                ], "note": "cite" }),
+                if removes {
+                    // One removal that counts and one that names no edge.
+                    json!({ "relations": [edge("kept--y"), edge("kept--t")], "note": "cut" })
+                } else {
+                    json!({ "relations": [edge("kept--z"), edge("kept--t")], "note": "cite" })
+                },
             );
             wire(
                 "retype",
                 "memstead_retype",
                 json!({
-                    "id": "kept--t", "target_type": "note",
-                    "expected_hash": hash_of("kept--t"), "note": "move",
+                    "id": "kept--big", "target_type": "note",
+                    "expected_hash": hash_of("kept--big"), "note": "move",
                 }),
             );
         }

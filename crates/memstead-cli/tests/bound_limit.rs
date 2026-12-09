@@ -912,6 +912,18 @@ fn concurrent_writers_at_the_limit_land_exactly_as_many_as_fit() {
     create(&ws, "note", "A", SHORT);
     create(&ws, "note", "B", SHORT);
     let gitdir = ws.join("mem-repo/.git");
+    let mut tip_count: u64 = String::from_utf8_lossy(
+        &Command::new("git")
+            .arg("--git-dir")
+            .arg(&gitdir)
+            .args(["rev-list", "--count", "refs/heads/kept"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .parse()
+    .unwrap();
     for round in 0..5 {
         let children: Vec<_> = (0..8)
             .map(|i| {
@@ -955,6 +967,24 @@ fn concurrent_writers_at_the_limit_land_exactly_as_many_as_fit() {
             }
         }
         assert_eq!((landed, refusals), (1, 7), "round {round}");
+        // Exactly one commit more on the branch: no loser wrote one.
+        let commits = |rev: &str| -> u64 {
+            String::from_utf8_lossy(
+                &Command::new("git")
+                    .arg("--git-dir")
+                    .arg(&gitdir)
+                    .args(["rev-list", "--count", rev])
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .trim()
+            .parse()
+            .unwrap()
+        };
+        let now = commits("refs/heads/kept");
+        assert_eq!(now, tip_count + 1, "round {round}: one commit landed");
+        tip_count = now + 1; // the delete that makes room below
         let roster: Value =
             serde_json::from_str(&ok(&ws, &["list", "--mem", "kept", "--json"])).unwrap();
         let entities = roster["hits"]
@@ -980,7 +1010,9 @@ fn concurrent_writers_at_the_limit_land_exactly_as_many_as_fit() {
         // Nothing left behind: the working area holds no stray entity
         // file, and the mem's write lock is free, which the delete below
         // shows by landing at once (the lock file itself is permanent;
-        // what a process holds is the lock on it).
+        // what a process holds is the lock on it). The one file a
+        // refusal does write is the engine's own log of refusals under
+        // `.memstead/state/friction/`, one line each.
         let strays: Vec<_> = walk(&ws)
             .into_iter()
             .filter(|p| !p.starts_with(ws.join("mem-repo")) && !p.starts_with(ws.join(".memstead")))
@@ -1410,4 +1442,286 @@ fn a_proposal_merge_past_a_limit_is_refused_whole_and_lands_after_room_is_made()
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     ok(&ws, &args);
     assert!(ok(&ws, &["entity", "kept--eta"]).contains("One line."));
+}
+
+/// One branch under two names: a token figure counts the ids a mount
+/// renders under its own name, so the same entity reads smaller under a
+/// shorter name. A write through either name is judged under both, and
+/// the limit holds for the mem whichever name addresses it.
+#[test]
+fn a_write_through_a_second_mount_name_is_judged_under_every_name_of_the_branch() {
+    let root = TempDir::new().unwrap();
+    let ws = root.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["mem-repo", "init", "."]);
+    ok(&ws, &["workspace", "allow-create", "--schema", "*", "*"]);
+    ok(&ws, &["schema", "new", "widgets"]);
+    let note = ws.join("widgets/types/note.yaml");
+    let base = fs::read_to_string(&note).unwrap();
+    fs::write(
+        &note,
+        format!("{base}bounds:\n  - kind: entity_tokens\n    limit: 50\n"),
+    )
+    .unwrap();
+    ok(&ws, &["schema", "install", "widgets"]);
+    let long = "a-mem-with-a-rather-long-name";
+    ok(&ws, &["mem", "init", long, "--schema", "widgets@0.1.0"]);
+    for title in ["X", "W", "V", "U"] {
+        ok(
+            &ws,
+            &[
+                "create",
+                "--mem",
+                long,
+                "--type",
+                "note",
+                "--title",
+                title,
+                "--section",
+                SHORT,
+                "--note",
+                "seed",
+            ],
+        );
+    }
+    ok(
+        &ws,
+        &[
+            "mem",
+            "mount",
+            "q",
+            "--branch",
+            long,
+            "--capability",
+            "write",
+            "--operator-mode",
+        ],
+    );
+    let id = |mem: &str, slug: &str| format!("{mem}--{slug}");
+    let tokens = |entity: &str| -> u64 {
+        ok(&ws, &["entity", entity])
+            .lines()
+            .find_map(|l| l.strip_prefix("_tokens: "))
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    // Edges through the short name until the long name's figure is one
+    // edge short of the limit.
+    let mut landed = 0;
+    for target in ["w", "v", "u"] {
+        let out = run(
+            &ws,
+            &[
+                "relate",
+                &id("q", "x"),
+                "RELATES_TO",
+                &id("q", target),
+                "--note",
+                "cite",
+                "--json",
+            ],
+        );
+        if out.status.success() {
+            landed += 1;
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let envelope: Value =
+            serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}"));
+        assert_eq!(envelope["code"], "BOUND_EXCEEDED", "{envelope}");
+        assert_eq!(
+            envelope["details"]["scope"]["mem"], long,
+            "the refusal names the name under which the limit would be passed: {envelope}"
+        );
+        assert_eq!(
+            envelope["details"]["scope"]["entity"],
+            id(long, "x"),
+            "{envelope}"
+        );
+    }
+    assert!(
+        (1..3).contains(&landed),
+        "some edge lands and a later one is refused through the short name ({landed} landed)"
+    );
+    assert!(
+        tokens(&id(long, "x")) <= 50,
+        "the mem stands within its limit under its own name"
+    );
+    assert!(
+        tokens(&id("q", "x")) < tokens(&id(long, "x")),
+        "the short name reads smaller"
+    );
+}
+
+/// A refusal names only exits the engine would itself take: no split
+/// where a second entity of that size would pass a token total, and no
+/// removal of an edge that a blocking `required_outgoing` holds in place.
+fn only_exits_the_engine_would_take(shape: Shape) {
+    // The split under a token total that is nearly full.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 60\n  - kind: total_tokens\n    limit: 90\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "X", LONG);
+    let details = LONG.replacen("summary=", "details=", 1);
+    let grow = [
+        "update",
+        "kept--x",
+        "--section",
+        &details,
+        "--auto-hash",
+        "--note",
+        "grow",
+    ];
+    let d = refused(&ws, &grow, "entity_tokens");
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["shrink_content"]),
+        "a second entity of that size would pass the total: {d}"
+    );
+    // With room for a second entity of that size the split is named.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    limit: 60\n  - kind: total_tokens\n    limit: 400\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "X", LONG);
+    let d = refused(&ws, &grow, "entity_tokens");
+    assert_eq!(
+        d["exits"],
+        serde_json::json!(["shrink_content", "split_entity"]),
+        "{d}"
+    );
+
+    // An edge that the schema requires and limits at once.
+    let root = TempDir::new().unwrap();
+    let ws = shape(
+        root.path(),
+        "required_outgoing:\n  - relationships: [RELATES_TO]\n    cardinality: at_least_one\n    severity: block\nbounds:\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    limit: 1\n",
+        "",
+        "",
+    );
+    for title in ["A", "B"] {
+        create(&ws, "task", title, SHORT);
+    }
+    let mut n = create_args("note", "N", SHORT);
+    n.extend(["--relation", "RELATES_TO:kept--a"]);
+    ok(&ws, &n);
+    let second = [
+        "relate",
+        "kept--n",
+        "RELATES_TO",
+        "kept--b",
+        "--note",
+        "move",
+    ];
+    let envelope = refusal(&ws, &second);
+    assert_eq!(envelope["code"], "BOUND_EXCEEDED", "{envelope}");
+    assert_eq!(
+        envelope["details"]["exits"],
+        serde_json::json!([]),
+        "the one edge cannot leave, so its removal is not named: {envelope}"
+    );
+    assert!(
+        envelope["message"]
+            .as_str()
+            .unwrap()
+            .contains("none by a single write"),
+        "{envelope}"
+    );
+    // The removal is indeed refused, for its own reason.
+    let removal = refusal(
+        &ws,
+        &[
+            "relate",
+            "kept--n",
+            "RELATES_TO",
+            "kept--a",
+            "--remove",
+            "--note",
+            "exit",
+        ],
+    );
+    assert_eq!(removal["code"], "MISSING_REQUIRED_OUTGOING", "{removal}");
+}
+
+#[test]
+fn a_refusal_names_only_exits_the_engine_would_take_on_a_mem_with_history() {
+    only_exits_the_engine_would_take(workspace);
+    // On a mem-repo one batch that removes the edge and adds the other
+    // moves it: the batch is judged on its net effect.
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "required_outgoing:\n  - relationships: [RELATES_TO]\n    cardinality: at_least_one\n    severity: block\nbounds:\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    limit: 1\n",
+        "",
+        "",
+    );
+    for title in ["A", "B"] {
+        create(&ws, "task", title, SHORT);
+    }
+    let mut n = create_args("note", "N", SHORT);
+    n.extend(["--relation", "RELATES_TO:kept--a"]);
+    ok(&ws, &n);
+    let moves = file(
+        &ws,
+        "moves.json",
+        r#"{"relates":[{"from":"kept--n","rel_type":"RELATES_TO","to":"kept--b","note":"move"},{"from":"kept--n","rel_type":"RELATES_TO","to":"kept--a","remove":true,"note":"move"}]}"#,
+    );
+    ok(&ws, &["batch-relate", "--from", &moves]);
+    let read = ok(&ws, &["entity", "kept--n"]);
+    assert!(
+        read.contains("[[kept--b]]") && !read.contains("[[kept--a]]"),
+        "{read}"
+    );
+}
+
+#[test]
+fn a_refusal_names_only_exits_the_engine_would_take_on_a_folder_mem() {
+    only_exits_the_engine_would_take(folder_workspace);
+}
+
+/// The standing is read before the write: an entity read shows every
+/// bound of the entity that declares a limit, also below the first step
+/// and where the bound declares no step at all.
+#[test]
+fn an_entity_read_shows_every_bound_with_a_limit_whatever_its_step() {
+    let root = TempDir::new().unwrap();
+    let ws = workspace(
+        root.path(),
+        "bounds:\n  - kind: entity_tokens\n    thresholds:\n      - { at_least: 40, level: notice }\n    limit: 60\n  - kind: edge_count\n    relationships: [RELATES_TO]\n    direction: out\n    limit: 1\n  - kind: section_tokens\n    section: summary\n    thresholds:\n      - { at_least: 30, level: notice }\n",
+        "",
+        "",
+    );
+    create(&ws, "note", "A", SHORT);
+    let text = ok(&ws, &["entity", "kept--a"]);
+    assert!(
+        text.contains("Bounds at notice or above, and bounds with a limit:")
+            && text.contains("entity_tokens on kept--a:")
+            && text.contains("(notice from 40, limit 60), step none")
+            && text.contains("edge_count of RELATES_TO out on kept--a: 0 (limit 1), step none"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("section_tokens"),
+        "a bound without a limit is shown from notice on: {text}"
+    );
+    let envelope: Value = serde_json::from_str(&ok(&ws, &["entity", "kept--a", "--json"])).unwrap();
+    let kinds: Vec<&str> = envelope["_bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["entity_tokens", "edge_count"], "{envelope}");
+    // The health axis lists what stands at notice or above, as before.
+    let axis: Value =
+        serde_json::from_str(&ok(&ws, &["health", "--include", "bounds", "--json"])).unwrap();
+    assert_eq!(axis["bounds"]["bounds"], serde_json::json!([]), "{axis}");
 }
