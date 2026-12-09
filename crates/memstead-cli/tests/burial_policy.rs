@@ -719,6 +719,62 @@ fn the_check_rows_follow_a_mem_through_its_renames() {
         stderr.contains("`never_checked`"),
         "a fork inherits no rows through a reused name: {stderr}"
     );
+
+    // One branch mounted under another name: the rows are the branch's,
+    // so a record made through one name is read through the other.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    check(&ws, "kept--alpha", "ok", "checker-c");
+    let remount = |from: &str, to: &str| {
+        ok(&ws, &["mem", "unregister", from, "--operator-mode"]);
+        ok(
+            &ws,
+            &[
+                "mem",
+                "mount",
+                "--branch",
+                "kept",
+                to,
+                "--capability",
+                "write",
+                "--operator-mode",
+            ],
+        );
+    };
+    remount("kept", "alias");
+    check(&ws, "alias--alpha", "failed", "checker-d");
+    let stderr = refused(&ws, &["delete", "alias--alpha"], "HAS_INCOMING_REFS");
+    assert!(stderr.contains("`check_failed`"), "{stderr}");
+    remount("alias", "kept");
+    let stderr = refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`check_failed`"),
+        "the record made through the other mount name is read: {stderr}"
+    );
+
+    // A deleted mem's rows stay its record and are no other mem's: a
+    // fork under its name starts with none.
+    let root = TempDir::new().unwrap();
+    let ws = store(root.path(), declaration);
+    note(&ws, "kept", "Alpha", "No links.", "writer-a");
+    note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    let fork = |ws: &Path| {
+        ok(
+            ws,
+            &["mem", "fork", "kept", "side", "--identity", "proposer-p"],
+        )
+    };
+    fork(&ws);
+    check(&ws, "side--alpha", "ok", "checker-c");
+    ok(&ws, &["mem", "delete", "side", "--operator-mode"]);
+    fork(&ws);
+    let stderr = refused(&ws, &["delete", "side--alpha"], "HAS_INCOMING_REFS");
+    assert!(
+        stderr.contains("`never_checked`"),
+        "a fork under a deleted mem's name starts with no rows: {stderr}"
+    );
 }
 
 #[test]

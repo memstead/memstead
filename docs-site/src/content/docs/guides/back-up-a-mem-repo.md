@@ -134,9 +134,13 @@ memstead push --all          # every mem branch, its checks ref, and __MEMSTEAD,
 A mem's check records travel with it. A check is never a commit on the
 mem's branch (that is what keeps staleness derivable by hash), so a
 git-branch mem keeps its check rows on one more engine-owned ref beside
-the branch, `refs/memstead/checks/<mem>`, in the mem-repo that holds it.
-Every workspace that mounts the mem reads the same rows from there, and
-a copy of the mem-repo (`git clone --mirror`, a backup of the git
+the branch and named after it, `refs/memstead/checks/<branch>`, in the
+mem-repo that holds it. The rows are the branch's: a rename of the mem
+moves them with it, every workspace that mounts the branch, under
+whatever name, reads the same rows from there, and the rows a deleted
+mem leaves as its record are set aside
+(`refs/memstead/checks-retired/<name>/<tip>`) when another mem takes
+its name. A copy of the mem-repo (`git clone --mirror`, a backup of the git
 directory) carries them as a plain ref. `push` pushes the mem's checks
 ref beside the branch; `fetch` and `pull` fetch the remote's and add its
 rows to the local one; `mem mount --remote` brings them along with an

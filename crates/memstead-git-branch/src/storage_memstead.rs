@@ -1213,6 +1213,84 @@ fn leaf_blobs(
     Ok(out)
 }
 
+/// Where the check rows of a mem that is gone are kept once another
+/// mem takes its name: `refs/memstead/checks-retired/<name>/<tip>`,
+/// one ref per set of rows, by the tip the rows stood at. Nothing reads
+/// them as a mem's rows; they stay in the store as the record they are.
+pub fn retired_checks_ref(branch_leaf: &str, tip: &gix::ObjectId) -> String {
+    format!("refs/memstead/checks-retired/{branch_leaf}/{tip}")
+}
+
+/// Set aside check rows that stand under `branch_leaf` while no branch
+/// of that name exists: rows of a mem that is gone. A delete keeps a
+/// mem's rows as its record, readable under the name while no mem
+/// carries it. A branch about to be created under the name must not
+/// take them over, so its creation moves them to
+/// [`retired_checks_ref`] first. Nothing there, or a branch that
+/// exists, is no error and changes nothing.
+pub fn retire_orphan_checks_ref(gitdir: &Path, branch_leaf: &str) -> Result<(), MemRepoWriteError> {
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+    use gix::refs::{FullName, Target};
+
+    let repo = gix::open(gitdir).map_err(|e| MemRepoWriteError::GixOpen {
+        path: gitdir.display().to_string(),
+        message: e.to_string(),
+    })?;
+    if repo
+        .fresh_ref(format!("refs/heads/{branch_leaf}").as_str())
+        .map_err(|e| MemRepoWriteError::GitTree(e.to_string()))?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let checks_ref = format!("refs/memstead/checks/{branch_leaf}");
+    let Some(reference) = repo
+        .fresh_ref(&checks_ref)
+        .map_err(|e| MemRepoWriteError::GitTree(e.to_string()))?
+    else {
+        return Ok(());
+    };
+    let tip = reference
+        .into_fully_peeled_id()
+        .map_err(|e| MemRepoWriteError::GitTree(format!("peel {checks_ref}: {e}")))?
+        .detach();
+    let name: FullName = checks_ref.as_str().try_into().map_err(|e| {
+        MemRepoWriteError::RefTransaction(format!("invalid checks ref {checks_ref:?}: {e}"))
+    })?;
+    let retired = retired_checks_ref(branch_leaf, &tip);
+    let retired_name: FullName = retired.as_str().try_into().map_err(|e| {
+        MemRepoWriteError::RefTransaction(format!("invalid checks ref {retired:?}: {e}"))
+    })?;
+    repo.edit_references_as(
+        [
+            RefEdit {
+                change: Change::Update {
+                    log: LogChange {
+                        mode: RefLog::AndReference,
+                        force_create_reflog: false,
+                        message: "memstead: check rows of a mem that is gone".into(),
+                    },
+                    expected: PreviousValue::Any,
+                    new: Target::Object(tip),
+                },
+                name: retired_name,
+                deref: false,
+            },
+            RefEdit {
+                change: Change::Delete {
+                    expected: PreviousValue::MustExistAndMatch(Target::Object(tip)),
+                    log: RefLog::AndReference,
+                },
+                name,
+                deref: false,
+            },
+        ],
+        Some(reflog_committer().to_ref(&mut Default::default())),
+    )
+    .map_err(|e| MemRepoWriteError::RefTransaction(error_chain(&e)))?;
+    Ok(())
+}
+
 pub fn delete_mem_artifacts_at_gitdir(
     gitdir: &Path,
     branch_leaf: &str,
@@ -1436,10 +1514,13 @@ pub(crate) fn prune_mem_storage_pinned(
 /// behind, the rows would be lost to the renamed mem and would attach to
 /// whatever mem carries the old name next.
 ///
+/// Rows that stand under the new name while no branch of that name
+/// exists are rows of a mem that is gone: the renamed mem does not
+/// take them over. They are set aside ([`retired_checks_ref`]) and the
+/// name carries the renamed mem's own rows, or none.
+///
 /// Refusals (no mutation on any): `refs/heads/<old_leaf>` missing,
-/// `refs/heads/<new_leaf>` already present, a checks ref already
-/// standing under the new name (rows of another mem of that name; they
-/// are not the renamed mem's to take over or to overwrite).
+/// `refs/heads/<new_leaf>` already present.
 /// The path a mem-owned blob takes after a rename: the leaf segment
 /// swapped, the rest of the path kept (`mems/<leaf>/config.json`,
 /// `pipeline/<kind>/<leaf>/<name>.json`).
@@ -1504,17 +1585,17 @@ pub fn rename_mem_artifacts_at_gitdir(
                 .map_err(|e| MemRepoWriteError::GitTree(format!("peel {old_checks}: {e}")))
         })
         .transpose()?;
-    if repo
+    // Rows under the new name with no branch behind them (the new
+    // branch must not exist, checked above): a vanished mem's.
+    let orphan_tip: Option<gix::ObjectId> = repo
         .fresh_ref(&new_checks)
         .map_err(|e| MemRepoWriteError::GitTree(e.to_string()))?
-        .is_some()
-    {
-        return Err(MemRepoWriteError::GitTree(format!(
-            "check rows already stand under the new name ({new_checks}): they belong to \
-             another mem of that name and are neither taken over nor overwritten; pick \
-             another name"
-        )));
-    }
+        .map(|r| {
+            r.into_fully_peeled_id()
+                .map(|id| id.detach())
+                .map_err(|e| MemRepoWriteError::GitTree(format!("peel {new_checks}: {e}")))
+        })
+        .transpose()?;
 
     // ---- Step 1: move the config blob on __MEMSTEAD (if present) ----
     let existing_memstead_tip: Option<gix::ObjectId> = repo
@@ -1605,7 +1686,7 @@ pub fn rename_mem_artifacts_at_gitdir(
     }
 
     // ---- Step 2: one ref-edit transaction for all three changes ----
-    let mut edits: Vec<RefEdit> = Vec::with_capacity(5);
+    let mut edits: Vec<RefEdit> = Vec::with_capacity(6);
 
     let new_full: FullName = new_ref.as_str().try_into().map_err(|e| {
         MemRepoWriteError::RefTransaction(format!("invalid branch ref {new_ref:?}: {e}"))
@@ -1659,11 +1740,42 @@ pub fn rename_mem_artifacts_at_gitdir(
         });
     }
 
+    let new_checks_full: FullName = new_checks.as_str().try_into().map_err(|e| {
+        MemRepoWriteError::RefTransaction(format!("invalid checks ref {new_checks:?}: {e}"))
+    })?;
+    if let Some(orphan_tip) = orphan_tip {
+        let retired = retired_checks_ref(new_leaf, &orphan_tip);
+        let retired_full: FullName = retired.as_str().try_into().map_err(|e| {
+            MemRepoWriteError::RefTransaction(format!("invalid checks ref {retired:?}: {e}"))
+        })?;
+        edits.push(RefEdit {
+            change: Change::Update {
+                log: LogChange {
+                    mode: RefLog::AndReference,
+                    force_create_reflog: false,
+                    message: "memstead: check rows of a mem that is gone".into(),
+                },
+                expected: PreviousValue::Any,
+                new: Target::Object(orphan_tip),
+            },
+            name: retired_full,
+            deref: false,
+        });
+    }
+    if checks_tip.is_none()
+        && let Some(orphan_tip) = orphan_tip
+    {
+        edits.push(RefEdit {
+            change: Change::Delete {
+                expected: PreviousValue::MustExistAndMatch(Target::Object(orphan_tip)),
+                log: RefLog::AndReference,
+            },
+            name: new_checks_full.clone(),
+            deref: false,
+        });
+    }
     if let Some(checks_tip) = checks_tip {
         let message = format!("memstead: rename mem `{old_leaf}` → `{new_leaf}` (check rows)");
-        let new_checks_full: FullName = new_checks.as_str().try_into().map_err(|e| {
-            MemRepoWriteError::RefTransaction(format!("invalid checks ref {new_checks:?}: {e}"))
-        })?;
         edits.push(RefEdit {
             change: Change::Update {
                 log: LogChange {
@@ -1671,7 +1783,12 @@ pub fn rename_mem_artifacts_at_gitdir(
                     force_create_reflog: false,
                     message: message.as_str().into(),
                 },
-                expected: PreviousValue::MustNotExist,
+                expected: match orphan_tip {
+                    Some(orphan_tip) => {
+                        PreviousValue::MustExistAndMatch(Target::Object(orphan_tip))
+                    }
+                    None => PreviousValue::MustNotExist,
+                },
                 new: Target::Object(checks_tip),
             },
             name: new_checks_full,

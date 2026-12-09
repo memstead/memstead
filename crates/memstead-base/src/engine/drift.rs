@@ -1664,7 +1664,7 @@ impl Engine {
             // Each mem's checks ref is published on its own, so one
             // mem's refusal never holds another's rows back.
             for mem in &mems {
-                let checks_ref = crate::workspace::checks_ref_for_mem(mem);
+                let checks_ref = self.checks_ref_of(mem);
                 let previous_sha = remote_refs.get(&checks_ref).cloned().unwrap_or_default();
                 match self.publish_checks(&hook, gitdir, remote, &[mem.as_str()]) {
                     Ok((published, refused)) => {

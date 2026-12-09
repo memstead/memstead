@@ -31,7 +31,7 @@ use crate::backend::BackendError;
 use crate::check::CheckLedger;
 use crate::engine::checks_home::CheckHome;
 use crate::engine::{Engine, EngineError, GitBranchOps, RefPrevious};
-use crate::workspace::{branch_full_ref, checks_ref_for_mem, checks_tracking_ref};
+use crate::workspace::{branch_full_ref, checks_tracking_ref};
 
 /// The old single transport branch's tracking ref for `remote`.
 fn legacy_tracking_ref(remote: &str) -> String {
@@ -168,9 +168,9 @@ impl Engine {
             false
         };
         for mem in mems {
-            let ref_name = checks_ref_for_mem(mem);
+            let ref_name = self.checks_ref_of(mem);
             if refs.contains_key(&ref_name) {
-                let tracking = checks_tracking_ref(remote, mem);
+                let tracking = checks_tracking_ref(remote, &self.checks_name_for(mem));
                 (hook.fetch)(gitdir, remote, &[format!("+{ref_name}:{tracking}")])
                     .map_err(lift_remote)?;
                 if let Some(bytes) =
@@ -221,7 +221,7 @@ impl Engine {
         if home != gitdir {
             return Ok(false);
         }
-        let ref_name = checks_ref_for_mem(mem);
+        let ref_name = self.checks_ref_of(mem);
         let local_tip = self
             .checks_ref_backend(gitdir, &ref_name)?
             .current_head()
@@ -295,8 +295,8 @@ impl Engine {
                 let rows = CheckLedger::for_workspace(root).file_rows_for_mem(mem);
                 self.append_store_check_rows(gitdir, mem, &rows)?;
             }
-            let ref_name = checks_ref_for_mem(mem);
-            let tracking = checks_tracking_ref(remote, mem);
+            let ref_name = self.checks_ref_of(mem);
+            let tracking = checks_tracking_ref(remote, &self.checks_name_for(mem));
             let file = crate::CHECKS_REF_FILE;
             let mut last_err: Option<EngineError> = None;
             let mut done = false;

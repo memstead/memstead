@@ -149,8 +149,11 @@ pub const MEMSTEAD_CHECKS_REF_PREFIX: &str = "refs/memstead/checks/";
 /// transport form, one JSON record per line.
 pub const CHECKS_REF_FILE: &str = "checks.jsonl";
 
-/// The ref in a mem's store that holds the mem's check rows. A mem name
-/// containing `/` stays one ref path.
+/// The ref in a mem's store that holds the mem's check rows, by the
+/// name the rows are kept under: the name of the mem's branch
+/// (`Engine::checks_name_for`), which is the mem's name wherever a mem
+/// is mounted under its branch's name. A name containing `/` stays one
+/// ref path.
 pub fn checks_ref_for_mem(mem: &str) -> String {
     format!("{MEMSTEAD_CHECKS_REF_PREFIX}{mem}")
 }

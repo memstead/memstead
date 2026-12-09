@@ -1,10 +1,15 @@
 //! Where check rows live.
 //!
 //! A git-branch mem keeps its check rows in the store that holds it, on
-//! one ref per mem beside its branch ([`crate::workspace::checks_ref_for_mem`],
-//! a tree with one file of transport lines). Every workspace that mounts
-//! the mem reads the same rows from there, a copy of the mem-repo carries
-//! them, and adopting the mem into another store brings them along. A
+//! one ref beside its branch and named after it
+//! ([`Engine::checks_ref_of`], a tree with one file of transport lines).
+//! The rows are the branch's: every workspace that mounts the branch,
+//! under whatever name, reads the same rows from there, a rename of the
+//! mem moves them with the branch, the rows a deleted mem leaves as its
+//! record are set aside when another mem takes its name, a copy of the
+//! mem-repo carries them, and adopting the mem into another store
+//! brings them along. Each row is read under the name the mem has in
+//! the workspace that reads it. A
 //! check still writes nothing on the mem's branch: the ref is not a mem,
 //! moves no tip a reader or a proposal pins, and touches no content hash.
 //!
@@ -112,6 +117,33 @@ impl Engine {
         self.can_hold_store_checks(&gitdir).then_some(gitdir)
     }
 
+    /// The name a mem's check rows are kept under in its store: the
+    /// name of the branch the mem lives on, whatever name this
+    /// workspace mounts it under. The rows belong to the mem's storage,
+    /// so two mounts of one branch read and write one set of rows, and
+    /// a mount under another name does not start a second one. For a
+    /// mem this workspace does not mount, the name itself.
+    pub(crate) fn checks_name_for(&self, mem: &str) -> String {
+        self.mounts
+            .iter()
+            .find(|m| m.mount.mem == mem)
+            .and_then(|m| match &m.mount.storage {
+                MountStorage::GitBranch { branch, .. } => Some(
+                    branch
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(branch)
+                        .to_string(),
+                ),
+                _ => None,
+            })
+            .unwrap_or_else(|| mem.to_string())
+    }
+
+    /// The checks ref of `mem` in its store ([`Self::checks_name_for`]).
+    pub(crate) fn checks_ref_of(&self, mem: &str) -> String {
+        crate::workspace::checks_ref_for_mem(&self.checks_name_for(mem))
+    }
+
     /// Whether this engine can read and write checks refs in `gitdir`: it
     /// has git-branch operations and a backend factory that builds a
     /// git-branch backend (an engine built from the base crate alone
@@ -150,7 +182,7 @@ impl Engine {
     /// exist holds none; a store that cannot be read is read as holding
     /// none, so a reading degrades to the workspace file's rows.
     pub(crate) fn store_check_rows(&self, gitdir: &Path, mem: &str) -> Arc<Vec<CheckRecord>> {
-        let ref_name = crate::workspace::checks_ref_for_mem(mem);
+        let ref_name = self.checks_ref_of(mem);
         let Ok(backend) = self.checks_ref_backend(gitdir, &ref_name) else {
             return Arc::new(Vec::new());
         };
@@ -233,7 +265,7 @@ impl Engine {
         if rows.is_empty() {
             return Ok(0);
         }
-        let ref_name = crate::workspace::checks_ref_for_mem(mem);
+        let ref_name = self.checks_ref_of(mem);
         let file = Path::new(crate::workspace::CHECKS_REF_FILE);
         let mut last: Option<BackendError> = None;
         for attempt in 0..STORE_APPEND_ATTEMPTS {

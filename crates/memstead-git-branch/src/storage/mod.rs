@@ -222,6 +222,10 @@ fn create_branch_at_dispatch(
         BackendError::Other(format!("fork: {sha} is not a commit in the mem-repo: {e}"))
     })?;
     let ref_name = format!("refs/heads/{branch_full_path}");
+    // A fork starts with no check rows: rows a mem that is gone left
+    // under this name are set aside before the branch takes the name.
+    crate::storage_memstead::retire_orphan_checks_ref(gitdir, branch_full_path)
+        .map_err(|e| BackendError::Other(format!("set aside check rows under {ref_name}: {e}")))?;
     crate::mem_repo_config::commit_refs_at_gitdir(
         gitdir,
         &[crate::mem_repo_config::RefSpec {

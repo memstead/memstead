@@ -144,17 +144,26 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- **A mem rename takes the mem's check rows along.** A git-branch
-  mem keeps its check rows on a ref named after the mem, and
-  `memstead mem rename` moved the branch and left that ref behind. The
-  renamed mem read as never checked, and whichever mem carried the old
-  name next read the old rows: after a rename away and back, an older
-  confirming record stood where a later failed one had been recorded,
-  and a fork created under the old name started with rows where a fork
-  starts with none. The ref now moves in the transaction that moves
-  the branch, the rows are read under the mem's name as it stands, and
-  a rename onto a name that already holds check rows of another mem
-  refuses and names them.
+- **A mem's check rows belong to its branch, under every name.** A
+  git-branch mem keeps its check rows on a ref beside its branch, and
+  that ref was named after the name a workspace mounts the mem under.
+  Three things followed. `memstead mem rename` moved the branch and
+  left the rows behind: the renamed mem read as never checked, and
+  after a rename away and back an older confirming record stood where
+  a later failed one had been recorded. A second mount of one branch
+  under another name kept a second set of rows, so a record made
+  through one mount was not read through the other. And `mem delete`
+  left the rows in the store, where a mem created or forked under the
+  name later read them. The ref is now named after the branch, so every
+  mount of a branch reads and writes one set of rows; it moves in the
+  transaction that renames the branch; rows are read under the mem's
+  name as it stands; and the rows a deleted mem leaves as its record
+  (still listed by `memstead checks --mem <name>` while no mem carries
+  the name) are set aside under `refs/memstead/checks-retired/` when a
+  rename or a fork takes the name, so no other mem reads them as its
+  own. Rows recorded through a mount whose name differs
+  from its branch were kept under the mount's name before and are not
+  read after this change.
 - **A fork or a mem rename no longer cuts an entity's writers off.**
   The independence reading of a check compares the checker with the
   identities that wrote the entity, read from the mem's own record. A
