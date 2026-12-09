@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T15:11:46Z
-last_modified: 2026-12-09T15:11:46Z
+last_modified: 2026-12-09T15:48:36Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -21,8 +21,10 @@ Declared bounds measure and announce ([[engineering--a-schema-declares-bounds-on
 - A value at the limit is within it; the step `over` is served for a value above, on the overview, the entity read, the health axis (counted under `over`) and in the strict run, which fails on it.
 - A mem comes to stand above a limit by a switch to a schema with a lower one, or by a write of an engine that knew no limit. It loads and reads as before. Loading, pulling, fetching, installing and a schema switch never refuse on a bound, and no read does.
 - A schema that declares no limit is never judged: a write to its mems costs what it cost before.
-- An entity's own bounds are measured before the write by the declarations that hold after it, so a retype does not count as growth of the entity, while it does grow the target type's count and total.
-- `split_entity` is named only where one more entity of the type would fit: no count or token total over the mem or the type at or above its limit. A refusal names no exit the engine would itself refuse.
+- A bound that did not hold for an entity before the write read nothing of it then: an entity the write brings, and one a retype brings under the target type's bounds, are refused wherever they would stand above a limit. The first grade showed the other reading's consequence, an entity that lands over its new type's limit.
+- A refusal names no exit the engine would itself refuse. `split_entity` is named where the mem, as the refused write would leave it, has room for a second entity as large as the one refused, under every count and every token total: a split moves content and adds an entity, so it never lowers a total. `remove_edges` is named where a counted edge can leave without leaving its source short of a blocking `required_outgoing`; a type that requires as many edges as it allows gets an empty list of exits and the message says so, and its edge is moved by one batch judged on its net effect.
+- One branch may be mounted under more than one name, and a token figure counts the ids a mount renders under its own name. A write through one name is judged under every writable name of its branch, with the write's files read as each name reads them; the refusal says under which name the limit would be passed. Before the first grade a write through a shorter name could take the mem past its limit under its own name.
+- The standing is readable before the write: an entity read shows every bound of the entity that declares a limit, whatever its step. Without it, an entity's own bound below its first step, and every bound that declares a limit and no step, stood on no surface until the refusal. This was the operator's condition for a hard refusal.
 - Rename and delete are not judged. A rename can move a referrer's token figure by the length of an id; it was left off the closed list of routes.
 - A bound with a limit and no step tells a writer nothing before it refuses, beyond the standing in the overview. The guide advises room between `warn` and the limit.
 - Eight processes started together against a mem one below its count limit land exactly one create; the seven others are refused at the limit, not on a lost race.
