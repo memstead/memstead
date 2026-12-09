@@ -99,7 +99,25 @@ impl Engine {
     pub fn classify_delete_referrers(&self, id: &EntityId) -> DeleteReferrers {
         let mut write_referrers: Vec<ReferrerInfo> = Vec::new();
         let mut readonly_referrers: Vec<EntityId> = Vec::new();
-        for edge in self.store.incoming(id) {
+        // One branch may be mounted under more than one name, and each
+        // mount serves the same entity under an id of its own. A
+        // citation of any of those ids cites the entity: the guard
+        // counts them all, whichever name the delete came through. The
+        // views of the entity's own mem under its other names mirror
+        // the edges already counted under this one and are left out.
+        let names = self.mount_names_of_the_branch(id.mem());
+        let under_other_names: Vec<EntityId> = names
+            .iter()
+            .skip(1)
+            .map(|name| EntityId::new(name, id.path()))
+            .collect();
+        let edges = self.store.incoming(id).iter().chain(
+            under_other_names
+                .iter()
+                .flat_map(|other| self.store.incoming(other).iter())
+                .filter(|edge| !names.iter().any(|name| name == edge.from.mem())),
+        );
+        for edge in edges {
             let from_mem = edge.from.mem().to_string();
             let cap = self
                 .mounts

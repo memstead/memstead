@@ -318,6 +318,12 @@ impl MemTouches {
         }
     }
 
+    /// Whether `write` is a write of this mem's own record, whether or
+    /// not its note names an entity.
+    pub(crate) fn knows_write(&self, write: &str) -> bool {
+        self.write_identity.contains_key(write)
+    }
+
     /// Whether any touch of `entity` carries an identity.
     fn any_identity(&self, entity: &str) -> bool {
         self.by_entity

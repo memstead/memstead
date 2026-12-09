@@ -178,8 +178,18 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     beside the branch-named ref, through every name the workspace
     mounts the branch under, and united into it when the mem is
     pushed or renamed. The same holds for rows the workspace's ledger
-    file keeps under such a name. No row is lost, and in a workspace that mounts
+    file keeps under such a name. Where a branch of the mount's name
+    stands in the store and keeps its own rows on the same ref, the
+    rows that name a write of this mem are this mem's. No row is lost, and in a workspace that mounts
     every mem under its branch's name no ref moves at all.
+- **The delete guard counts a citation through any mount name of the
+  entity's branch.** One branch may be mounted under two names, and
+  each mount serves the same entity under an id of its own. The guard
+  counted the referrers of the id the delete named, so an entity cited
+  as `alias--a` was deleted through `kept--a` without a refusal. It
+  now counts the citations of the entity under every name this
+  workspace mounts its branch under, on a direct delete, on a deletion
+  a proposal merge lands and in the preview.
 - **A running server no longer keeps saying that a link's target is
   missing after the target arrived.** A server reloads one mem at a
   time. When it parsed a citing mem before it had caught up with the

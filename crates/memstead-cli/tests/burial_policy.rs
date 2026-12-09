@@ -1238,6 +1238,19 @@ fn a_check_of_an_entity_committed_by_hand_is_placed_and_unconfirmable() {
 /// entity's newest check through either mount.
 #[test]
 fn a_check_made_through_another_mount_of_the_branch_is_read_through_each() {
+    rows_on_a_ref_named_after_another_mount(false);
+}
+
+/// The same while a branch of the mount's name stands in the store (a
+/// mem of that name that is not mounted): the ref may then hold that
+/// branch's rows too, and the rows that name a write of this mem are
+/// still this mem's.
+#[test]
+fn a_check_made_through_another_mount_is_read_beside_a_branch_of_that_name() {
+    rows_on_a_ref_named_after_another_mount(true);
+}
+
+fn rows_on_a_ref_named_after_another_mount(a_branch_of_the_name: bool) {
     let root = TempDir::new().unwrap();
     let ws = store(
         root.path(),
@@ -1245,6 +1258,11 @@ fn a_check_made_through_another_mount_of_the_branch_is_read_through_each() {
     );
     note(&ws, "kept", "Alpha", "No links.", "writer-a");
     note(&ws, "kept", "Beta", "Cites [[alpha]].", "writer-a");
+    if a_branch_of_the_name {
+        ok(&ws, &["mem", "init", "alias", "--schema", "widgets@0.1.0"]);
+        note(&ws, "alias", "Other", "Its own.", "writer-z");
+        ok(&ws, &["mem", "unregister", "alias", "--operator-mode"]);
+    }
     ok(
         &ws,
         &[
@@ -1371,6 +1389,60 @@ fn a_ledger_file_row_under_another_mount_name_of_the_branch_is_read() {
         "{preview}"
     );
     refused(&ws, &["delete", "kept--alpha"], "HAS_INCOMING_REFS");
+}
+
+/// One branch mounted under two names serves one entity under two ids.
+/// A citation of either id cites the entity, and the delete guard
+/// counts it whichever name the delete comes through: under a type
+/// that declares nothing, and under one that asks for a check.
+#[test]
+fn a_citation_through_another_mount_name_of_the_branch_counts() {
+    for (declaration, standing) in [
+        ("", None),
+        (
+            "burial:\n  cited: check\n  check_kind: x-burial\n",
+            Some("never_checked"),
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        let ws = store(root.path(), declaration);
+        ok(&ws, &["mem", "init", "other", "--schema", "widgets@0.1.0"]);
+        let policy = ws.join(".memstead/workspace.toml");
+        let mut toml = fs::read_to_string(&policy).unwrap();
+        toml.push_str("\n[cross_mem_links]\nother = [\"kept\", \"alias\"]\n");
+        fs::write(&policy, toml).unwrap();
+        note(&ws, "kept", "Alpha", "No links.", "writer-a");
+        note(&ws, "kept", "Stays", "No links.", "writer-a");
+        note(&ws, "other", "Gamma", "Cites [[kept--alpha]].", "writer-a");
+        ok(
+            &ws,
+            &[
+                "mem",
+                "mount",
+                "alias",
+                "--branch",
+                "kept",
+                "--capability",
+                "write",
+                "--operator-mode",
+            ],
+        );
+        note(&ws, "other", "Delta", "Cites [[alias--stays]].", "writer-a");
+        for (id, citer) in [
+            ("kept--alpha", "other--gamma"),
+            ("alias--alpha", "other--gamma"),
+            ("alias--stays", "other--delta"),
+            ("kept--stays", "other--delta"),
+        ] {
+            let stderr = refused(&ws, &["delete", id], "HAS_INCOMING_REFS");
+            assert!(stderr.contains(citer), "{id}: {stderr}");
+            if let Some(standing) = standing {
+                assert!(stderr.contains(&format!("`{standing}`")), "{id}: {stderr}");
+            }
+            let preview = json(&ws, &["delete", id, "--dry-run"]);
+            assert_eq!(preview["would_refuse"], true, "{id}: {preview}");
+        }
+    }
 }
 
 #[test]

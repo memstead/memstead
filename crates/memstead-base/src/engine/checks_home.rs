@@ -295,10 +295,10 @@ impl Engine {
     /// that is mounted under another name than its branch's: they stand
     /// on the ref named after the mount (`checks_ref_for_mem(mem)`), and
     /// they are this mem's rows. Empty where the mem is mounted under its
-    /// branch's name (there is one ref), where a branch carries the
-    /// mount's name (rows under that name are then that branch's), and
-    /// where a mem delete marked the rows under the name as a deleted
-    /// mem's.
+    /// branch's name (there is one ref) and where a mem delete marked
+    /// the rows under the name as a deleted mem's. Where a branch
+    /// carries the mount's name and keeps its rows on the same ref,
+    /// only the rows that name a write of this mem.
     pub(crate) fn rows_under_the_mount_name(&self, gitdir: &Path, mem: &str) -> Vec<CheckRecord> {
         if self.checks_name_for(mem) == mem {
             return Vec::new();
@@ -306,14 +306,9 @@ impl Engine {
         let Some(hook) = self.git_branch_ops.as_ref() else {
             return Vec::new();
         };
-        if !matches!(
-            (hook.resolve_ref)(gitdir, &format!("refs/heads/{mem}")),
-            Ok(None)
-        ) {
-            return Vec::new();
-        }
         // Rows a deleted mem left under the name are that mem's record
-        // and no one else's: the delete marked them.
+        // and no one else's: the delete marked every row that stood
+        // there.
         if !matches!(
             (hook.resolve_ref)(
                 gitdir,
@@ -326,6 +321,14 @@ impl Engine {
         ) {
             return Vec::new();
         }
+        // A branch that carries the mount's name keeps its own rows on
+        // the same ref. Then the name says nothing about whose a row
+        // is, and the write it names does: a row is this mem's when
+        // that write is one of this mem's own record.
+        let shared = !matches!(
+            (hook.resolve_ref)(gitdir, &format!("refs/heads/{mem}")),
+            Ok(None)
+        );
         let Ok(backend) =
             self.checks_ref_backend(gitdir, &crate::workspace::checks_ref_for_mem(mem))
         else {
@@ -334,12 +337,21 @@ impl Engine {
         if !matches!(backend.current_head(), Ok(Some(_))) {
             return Vec::new();
         }
-        backend
+        let mut rows = backend
             .read_entity(Path::new(crate::workspace::CHECKS_REF_FILE))
             .ok()
             .flatten()
             .map(|bytes| CheckLedger::parse_lines(&bytes))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if shared && !rows.is_empty() {
+            let touches = self.mem_touches(mem);
+            rows.retain(|row| {
+                row.checked_write
+                    .as_deref()
+                    .is_some_and(|write| touches.knows_write(write))
+            });
+        }
+        rows
     }
 
     /// Every name this workspace mounts `mem`'s branch under, `mem`
