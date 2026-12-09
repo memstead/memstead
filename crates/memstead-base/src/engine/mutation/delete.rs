@@ -102,23 +102,29 @@ impl Engine {
         // One branch may be mounted under more than one name, and each
         // mount serves the same entity under an id of its own. A
         // citation of any of those ids cites the entity: the guard
-        // counts them all, whichever name the delete came through. The
-        // views of the entity's own mem under its other names mirror
-        // the edges already counted under this one and are left out.
+        // counts them all, whichever name the delete came through. A
+        // citing entity of the same branch is seen once per mount as
+        // well; it is counted once, under the name the delete came
+        // through.
         let names = self.mount_names_of_the_branch(id.mem());
-        let under_other_names: Vec<EntityId> = names
-            .iter()
-            .skip(1)
-            .map(|name| EntityId::new(name, id.path()))
+        let ids_of_the_entity: Vec<EntityId> = std::iter::once(id.clone())
+            .chain(
+                names
+                    .iter()
+                    .skip(1)
+                    .map(|name| EntityId::new(name, id.path())),
+            )
             .collect();
-        let edges = self.store.incoming(id).iter().chain(
-            under_other_names
-                .iter()
-                .flat_map(|other| self.store.incoming(other).iter())
-                .filter(|edge| !names.iter().any(|name| name == edge.from.mem())),
-        );
-        for edge in edges {
-            let from_mem = edge.from.mem().to_string();
+        for edge in ids_of_the_entity
+            .iter()
+            .flat_map(|target| self.store.incoming(target).iter())
+        {
+            let from = if names.iter().any(|name| name == edge.from.mem()) {
+                EntityId::new(id.mem(), edge.from.path())
+            } else {
+                edge.from.clone()
+            };
+            let from_mem = from.mem().to_string();
             let cap = self
                 .mounts
                 .iter()
@@ -127,7 +133,7 @@ impl Engine {
                 .unwrap_or(MountCapability::Write);
             match cap {
                 MountCapability::Write => {
-                    let from_id = edge.from.to_string();
+                    let from_id = from.to_string();
                     if let Some(existing) =
                         write_referrers.iter_mut().find(|r| r.from_id == from_id)
                     {
@@ -142,7 +148,11 @@ impl Engine {
                         });
                     }
                 }
-                MountCapability::ReadOnly => readonly_referrers.push(edge.from.clone()),
+                MountCapability::ReadOnly => {
+                    if !readonly_referrers.contains(&from) {
+                        readonly_referrers.push(from);
+                    }
+                }
             }
         }
         DeleteReferrers {

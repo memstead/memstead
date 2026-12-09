@@ -1409,10 +1409,13 @@ fn a_citation_through_another_mount_name_of_the_branch_counts() {
         ok(&ws, &["mem", "init", "other", "--schema", "widgets@0.1.0"]);
         let policy = ws.join(".memstead/workspace.toml");
         let mut toml = fs::read_to_string(&policy).unwrap();
-        toml.push_str("\n[cross_mem_links]\nother = [\"kept\", \"alias\"]\n");
+        toml.push_str(
+            "\n[cross_mem_links]\nother = [\"kept\", \"alias\"]\nkept = [\"alias\"]\nalias = [\"kept\"]\n",
+        );
         fs::write(&policy, toml).unwrap();
         note(&ws, "kept", "Alpha", "No links.", "writer-a");
         note(&ws, "kept", "Stays", "No links.", "writer-a");
+        note(&ws, "kept", "Lone", "No links.", "writer-a");
         note(&ws, "other", "Gamma", "Cites [[kept--alpha]].", "writer-a");
         ok(
             &ws,
@@ -1428,11 +1431,16 @@ fn a_citation_through_another_mount_name_of_the_branch_counts() {
             ],
         );
         note(&ws, "other", "Delta", "Cites [[alias--stays]].", "writer-a");
+        // A citer on the branch itself that names the entity under the
+        // other mount's id: counted once, through either name.
+        note(&ws, "kept", "Near", "Cites [[alias--lone]].", "writer-a");
         for (id, citer) in [
             ("kept--alpha", "other--gamma"),
             ("alias--alpha", "other--gamma"),
             ("alias--stays", "other--delta"),
             ("kept--stays", "other--delta"),
+            ("kept--lone", "kept--near"),
+            ("alias--lone", "alias--near"),
         ] {
             let stderr = refused(&ws, &["delete", id], "HAS_INCOMING_REFS");
             assert!(stderr.contains(citer), "{id}: {stderr}");
@@ -1441,6 +1449,7 @@ fn a_citation_through_another_mount_name_of_the_branch_counts() {
             }
             let preview = json(&ws, &["delete", id, "--dry-run"]);
             assert_eq!(preview["would_refuse"], true, "{id}: {preview}");
+            assert_eq!(preview["blocking_referrers"], 1, "{id}: {preview}");
         }
     }
 }
