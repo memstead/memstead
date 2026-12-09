@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-08T21:52:55Z
-last_modified: 2026-12-08T22:30:49Z
+last_modified: 2026-12-08T23:57:41Z
 status: accepted
 decided_on: 2026-12-08
 deciders: operator; session memstead-9f
@@ -46,3 +46,11 @@ Removal was treated as a loss to prevent or repair, by the engine and by every a
 ## Notes
 
 2026-12-08 amendment: the consequence above on archives is narrower than first written. An archive seals a reduced record (title, type, when it was buried) and only for a buried entity that a live entity of the mem still cites; the summary, the note, the identity and every uncited record stay behind. Reason: the full record carried a line of the removed body and the caller's note out with a published archive, so deleting an entity and then publishing the mem still published part of it. Also settled the same day, by independent grades of the build: a rename onto the id of a buried entity is refused; the routes that write several entries in one call and a proposal merge carry the burial notices and restore as the single verbs do; a graph walk does not pass through a buried entity.
+
+
+2026-12-09 amendment, settled by three further independent grades of the build:
+
+- A burial record is matched the way the front matches: through the front's analyzer, by whole words with case and diacritics folded, each of its three fields (title, type, summary) on its own. A second matcher with rules of its own was the cause of two findings in a row.
+- Nothing an archive publishes carries the note of a burial. The provenance member holds one record per carried entity and never a delete's note. The burial record of a deletion that a proposal merge lands carries a pointer to the proposal and repeats none of its words: the merge's note and the disposition's reason have one home, the proposal record, which an archive seals by its own design.
+- Under read-only referrers the id of a deleted entity stays their target: the buried entity on a mem with history, a residual stub on a mem that holds one state. The warning keeps its code and says both.
+- The cold-boot cost held at 1.06 to 1.10 times the baseline across four independent measurements at 2,000 live and 20,000 buried entities (bound: 2.0).
