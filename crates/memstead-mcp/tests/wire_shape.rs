@@ -5341,6 +5341,15 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
             "the refusal names the standing, the outcome and the limit: {body}"
         );
         assert_eq!(d["exits"], json!(exits), "{body}");
+        // The message says the same in words.
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(&format!(
+                " to {after}, above its limit of {limit} (it stands at {before}); nothing was written. Ways out: {}.",
+                exits.join(", ")
+            )),
+            "the refusal's words name what its details name: {message}"
+        );
         format!(
             "BOUND_EXCEEDED {kind}: {} -> {}, limit {}, exits {}",
             d["value_before"], d["value_after"], d["limit"], d["exits"]
@@ -5724,6 +5733,16 @@ fn the_run_at_real_size_passes_on_a_generated_fixture() {
     let mut rehearsal = one_more.to_vec();
     rehearsal.push("--dry-run");
     assert_eq!(reply(&rehearsal).1, body, "the rehearsal answers alike");
+    let (landed, text) = call(&one_more);
+    assert!(
+        !landed
+            && text.contains(
+                "ERROR [BOUND_EXCEEDED]: this write would take entity_count of big to 3031, \
+                 above its limit of 3030 (it stands at 3030); nothing was written. Ways out: \
+                 remove_entities."
+            ),
+        "the CLI's text form of the refusal: {text}"
+    );
     let wire_args = json!({
         "mem": "big", "title": "Log 0331", "entity_type": "log",
         "sections": { "summary": "One line." }, "note": "one more",
