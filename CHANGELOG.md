@@ -99,6 +99,10 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **The overview lists a cluster's members in one order.** The member
+  list of a cluster came out in the iteration order of a hash map, so
+  `overview --include community_members` read differently from call to
+  call over an unchanged graph. Members are listed in id order.
 - **A refused cursor names the changes read of both surfaces.** The
   `INVALID_CURSOR` messages and the refusal of a review-mark diff on a
   mem without a mark told a command-line caller to use

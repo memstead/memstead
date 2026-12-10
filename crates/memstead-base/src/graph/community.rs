@@ -652,9 +652,15 @@ where
     }
 
     let count = grouped.len();
+    // Members in id order: the assignments come out of a hash map, and
+    // a member list in its iteration order read differently on every
+    // call over the same graph.
     let clusters = grouped
         .into_iter()
-        .map(|(id, entities)| (id, ClusterInfo { entities }))
+        .map(|(id, mut entities)| {
+            entities.sort();
+            (id, ClusterInfo { entities })
+        })
         .collect();
 
     LouvainOutput {
@@ -1072,6 +1078,35 @@ mod tests {
             r1.modularity,
             r2.modularity
         );
+    }
+
+    #[test]
+    fn cluster_members_are_listed_in_id_order() {
+        let mut store = Store::new();
+        for i in 0..40 {
+            store.upsert(
+                EntityId(format!("e{i:02}")),
+                entity(&format!("e{i:02}"), "s"),
+            );
+        }
+        for i in 0..39 {
+            add_edge(
+                &mut store,
+                &format!("e{i:02}"),
+                &format!("e{:02}", i + 1),
+                "USES",
+            );
+        }
+
+        let result = detect_communities(&store, 1.0, 42, |_| 1.0);
+        let mut listed = 0;
+        for cluster in result.clusters.values() {
+            let mut sorted = cluster.entities.clone();
+            sorted.sort();
+            assert_eq!(cluster.entities, sorted);
+            listed += cluster.entities.len();
+        }
+        assert_eq!(listed, 40);
     }
 
     #[test]
