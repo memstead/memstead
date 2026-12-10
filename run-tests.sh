@@ -28,6 +28,14 @@
 ROOT=$(cd "$(dirname "$0")" && pwd)
 FAILED=()
 
+# The archive cache of this run. `memstead install` keeps every archive it
+# resolves in the user's archive cache, and a test that installs without
+# naming a cache of its own would leave its fixtures there. Every leg below
+# reads and writes this directory instead, and it goes when the run ends.
+MEMSTEAD_MEM_CACHE=$(mktemp -d "${TMPDIR:-/tmp}/memstead-test-cache.XXXXXX")
+export MEMSTEAD_MEM_CACHE
+trap 'rm -rf "${MEMSTEAD_MEM_CACHE:?}"' EXIT
+
 echo ""
 echo "══════════════════════════════════"
 echo "  Lint: rustfmt + clippy"
