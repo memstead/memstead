@@ -165,6 +165,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **A command's advice after a refusal is a sentence of its own.**
+  Where the command line adds its own recovery step to an engine
+  refusal (`context` on a text that matches several entities, `changes`
+  without a mem, `list`, `uninstall`, `schema install`), the two ran
+  together without a stop wherever the engine's message ended without
+  one. The message now ends with a stop before the advice.
 - **`context` given an id that names no entity searches its path
   within the mem.** The fallback search took the whole id as its text,
   the mem's name included, across every mem. Bodies carry the names

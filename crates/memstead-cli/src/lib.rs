@@ -127,7 +127,16 @@ impl CliError {
     /// flag). The code and the payload stay the engine's.
     pub fn from_engine_with_hint(e: memstead_base::EngineError, hint: &str) -> Self {
         let mut err = Self::from_engine_op(e);
-        err.message = format!("{} {hint}", err.message);
+        // The hint is a sentence of its own unless it is a
+        // parenthesis: an engine message that ends without a stop gets
+        // one, so the two do not run into each other.
+        let ends_a_sentence = err.message.trim_end().ends_with(['.', '!', '?', ':', ';']);
+        let joint = if hint.starts_with('(') || ends_a_sentence {
+            " "
+        } else {
+            ". "
+        };
+        err.message = format!("{}{joint}{hint}", err.message.trim_end());
         err
     }
 

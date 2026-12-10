@@ -652,6 +652,12 @@ fn context_and_relations_say_that_a_buried_id_is_buried() {
         .unwrap_or_else(|e| panic!("not one JSON document ({e}): {printed}"));
     assert_eq!(one["code"], "AMBIGUOUS_QUERY", "{printed}");
     assert!(
+        one["message"]
+            .as_str()
+            .is_some_and(|m| m.ends_with(". Pass an exact entity id.") && !m.contains("..")),
+        "the command's advice is a sentence of its own: {printed}"
+    );
+    assert!(
         one["details"]["candidates"]
             .as_array()
             .is_some_and(|c| c.len() > 1),
