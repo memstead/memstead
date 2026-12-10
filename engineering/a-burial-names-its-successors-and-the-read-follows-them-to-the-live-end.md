@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T18:33:16Z
-last_modified: 2026-12-09T18:33:16Z
+last_modified: 2026-12-10T08:43:39Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -40,3 +40,7 @@ A bound on a mem asks for room, and room is made by burying ([[a-delete-on-a-mem
 - Dropping an unusable successor with a warning: rejected. The burial would land with a pointer the caller meant and the record does not hold.
 - Accepting successors on a final delete and ignoring them: rejected for the same reason. A folder mem writes no record, so the delete refuses and says that nothing is buried there.
 - Recording the live end on the record at burial time: rejected. The end moves whenever a successor is buried or restored; it is read from the records at the time of the read.
+
+- Choosing what to bury by how often an entity is read: rejected. That figure lies outside the mem and differs per machine; citation is in the graph, so the tidy order starts from the entities nothing cites.
+- Oldest first as the default order for making room: rejected. Age is not use: an old entity may be the one everything cites.
+- A skill of its own for making room: rejected. Making room is graph hygiene and went into the existing tidy skill, which already proposes and applies only what is approved.

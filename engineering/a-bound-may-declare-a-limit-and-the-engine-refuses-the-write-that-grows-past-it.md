@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T15:11:46Z
-last_modified: 2026-12-09T19:33:02Z
+last_modified: 2026-12-10T08:43:39Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -43,3 +43,5 @@ Declared bounds measure and announce ([[engineering--a-schema-declares-bounds-on
 - Judging by deltas computed per verb: rejected. Each verb would carry its own arithmetic for six kinds; one trial store and the measuring functions the surfaces use give one answer for all routes, at the cost of one store clone per write on a schema that declares a limit.
 - Judging a batch entry by entry: rejected. A batch that shrinks one entity and grows another by less is no growth; a batch is judged on its net effect and lands whole or not at all.
 - New strict codes for a bound over its limit: rejected. The two existing codes name the class (a mem's bound, an entity's bound) and the reading carries the step `over`.
+
+- One combined write that creates and buries as the only form that passes at the limit: rejected. Burying first is an ordinary write that lowers the value, and the create after it is judged on what it finds; no new batch shape is needed.

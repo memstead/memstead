@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T00:21:19Z
-last_modified: 2026-12-09T08:39:17Z
+last_modified: 2026-12-10T08:43:48Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -25,6 +25,8 @@ The delete guard refuses any delete while an entity in a writable mem refers to 
 - The old id of an entity a proposal merge renames is no burial: nothing lets its citations stand, and the guard refuses as before.
 - A fork or a renamed mem keeps an entity's writers: every note of a mem's own record is read under the mem's name as it stands. The first build read the notes by the name they were written under, so an entity's story began at the fork or the rename, every check there read `unconfirmable` until the next write, and after one write by a third identity the check of the entity's own creator read independent. Found by the fourth grade of the burial check, fixed for every reader of the independence reading at once.
 - A deletion that a proposal merge lands is judged against the target's entity, not the fork's copy.
+
+- A proposal merge records a check of kind `verification` under the merger's identity. A type that names `verification` as its burial check kind therefore reads a merged entity as checked; a schema that wants a judgement of its own for burial names a kind of its own.
 
 ## Relationships
 - **MOTIVATED_BY**: [[engine:delete-mutation]]

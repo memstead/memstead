@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-08T21:52:55Z
-last_modified: 2026-12-09T18:33:22Z
+last_modified: 2026-12-10T08:43:38Z
 status: accepted
 decided_on: 2026-12-08
 deciders: operator; session memstead-9f
@@ -43,6 +43,9 @@ Removal was treated as a loss to prevent or repair, by the engine and by every a
 - A full-text index over history: rejected for now. Its cost grows with everything ever written; title, type and one line of summary on the record answer whether there was something on a subject, and the read fetches the rest.
 - Reading an unreadable burial document as empty: rejected. It would turn every buried entity into one that never existed and every edge to it into a dangling one, without a word.
 - Burial records on a folder mem: rejected. A record there would claim a body that cannot be read.
+
+- Refusing a new edge to a buried id: rejected. Pointing at something one knows was there is what the depth is for. A relate or a body wiki-link from a live entity to a buried one lands and carries the warning `EDGE_TARGET_BURIED`; the read of the source marks the target buried, and the schema's burial policy decides whether a cited entity may be buried at all.
+- Carrying title and type on the removed event of the change feed: rejected. The event keeps the shape every other removal has (the id); a consumer that wants what was removed reads the buried entity, which answers with title, type and last body.
 
 ## Notes
 
