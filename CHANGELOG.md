@@ -26,6 +26,15 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   does, where it was the smaller number before. The entities of
   `memstead export --format json` carry the same body figure. A caller
   that sized reads by the structured figure sees smaller numbers.
+- **A search hit carries the token figure of the read (breaking).**
+  The `tokens` of a hit, the `_tokens` on its line in the text, and
+  the `_total_tokens` they sum to were the size of the stored file,
+  frontmatter included, so a hit announced 92 tokens for an entity
+  whose read reported 57. A hit now carries the `_tokens` an
+  unfiltered read of that entity reports, computed by the same
+  function, on `memstead search`, `memstead_search` and the metadata
+  listing; a caller that sizes a read from the hit gets the number the
+  read will state.
 
 ### Fixed
 

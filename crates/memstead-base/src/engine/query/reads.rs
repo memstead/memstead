@@ -199,7 +199,13 @@ impl Engine {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn list(&self, scope: &SearchScope) -> crate::ops::ListResult {
         let fallback = engine_fallback_type();
-        crate::ops::search::list(&self.store, scope, fallback.as_ref(), &self.schemas)
+        crate::ops::search::list(
+            &self.store,
+            scope,
+            fallback.as_ref(),
+            &self.schemas,
+            &|id| self.entity_origin_class(id),
+        )
     }
 
     /// Run a search against the lazily-built index map. Returns
@@ -240,6 +246,7 @@ impl Engine {
                 fallback.as_ref(),
                 self.search_indexes(),
                 &self.schemas,
+                &|id| self.entity_origin_class(id),
             ))
         }
     }

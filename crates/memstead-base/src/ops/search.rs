@@ -15,8 +15,8 @@ use super::{
     SubsectionFacet, SummaryPair, WarningHint,
 };
 use crate::entity::EntityId;
-use crate::entity::generator::generate_markdown;
 use crate::graph::query;
+use crate::render::OriginClass;
 use crate::search_index::{
     MemIndex, compute_matched_terms, compute_score_breakdown, query as search_query,
 };
@@ -41,10 +41,16 @@ fn hit_summary<'a>(
     SummaryPair { heading, value }
 }
 
-/// Estimate token count for an entity (rough: markdown length / 4).
-fn estimate_tokens(entity: &crate::entity::Entity, schema: &TypeDefinition) -> usize {
-    let md = generate_markdown(entity, schema);
-    md.len() / 4
+/// How a search learns whether an entity's body is served as third-party
+/// content. The engine answers from its mounts and merge records; the
+/// search itself sees only the store.
+pub type OriginOf<'a> = &'a dyn Fn(&EntityId) -> OriginClass;
+
+/// A hit's token figure: the `_tokens` an unfiltered read of the same
+/// entity reports, from the one function both read channels use. A caller
+/// sizes the read ahead from the hit, so the two must be one number.
+fn hit_tokens(entity: &crate::entity::Entity, origin: OriginOf<'_>) -> usize {
+    crate::render::entity_read_tokens(entity, None, Some(origin(&entity.id))).tokens
 }
 
 /// #54: a `related_to` neighbourhood larger than this is ranked by proximity
@@ -80,6 +86,7 @@ pub fn search(
     default_schema: &TypeDefinition,
     search_indexes: &HashMap<String, MemIndex>,
     mem_schemas: &HashMap<String, Arc<Schema>>,
+    origin: OriginOf<'_>,
 ) -> SearchResult {
     let mut warnings: Vec<WarningHint> = Vec::new();
     let scoped_type = scope.entity_type.as_deref();
@@ -242,7 +249,7 @@ pub fn search(
             .as_ref()
             .and_then(|term| snippet_for(entity, term, schema));
 
-        let tokens = estimate_tokens(entity, schema);
+        let tokens = hit_tokens(entity, origin);
 
         // Full section bodies are deliberately NOT carried on search hits:
         // search finds entities, `memstead_entity` reads them in full.
@@ -344,6 +351,7 @@ pub fn search(
             scope,
             default_schema,
             mem_schemas,
+            origin,
         );
     }
 
@@ -452,6 +460,7 @@ pub fn list(
     scope: &SearchScope,
     default_schema: &TypeDefinition,
     mem_schemas: &HashMap<String, Arc<Schema>>,
+    origin: OriginOf<'_>,
 ) -> ListResult {
     let mut hits: Vec<SearchHit> = Vec::new();
     let mut total_tokens = 0;
@@ -538,7 +547,7 @@ pub fn list(
             }
         }
 
-        let tokens = estimate_tokens(entity, schema);
+        let tokens = hit_tokens(entity, origin);
         total_tokens += tokens;
 
         let mut result_sections = HashMap::new();
@@ -884,6 +893,7 @@ fn expand_hits(
     scope: &SearchScope,
     default_schema: &TypeDefinition,
     mem_schemas: &HashMap<String, Arc<Schema>>,
+    origin: OriginOf<'_>,
 ) {
     let depth_limit = scope.expand_depth.unwrap_or(1);
     if depth_limit == 0 {
@@ -980,7 +990,7 @@ fn expand_hits(
             continue;
         }
 
-        let tokens = estimate_tokens(entity, schema);
+        let tokens = hit_tokens(entity, origin);
         // Expanded hits follow the same no-section-bodies rule as primary
         // search hits — see the note at the primary push site.
         let summary = Some(hit_summary(schema, |k| {

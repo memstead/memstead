@@ -182,6 +182,7 @@ pub struct SearchHit {
     pub entity_type: String,
     pub stub: bool,
     pub score: f32,
+    /// The `_tokens` an unfiltered read of this entity reports.
     pub tokens: usize,
     /// The entity's `last_modified` stamp (RFC-3339 date) — list/roster
     /// consumers (the app's Liste, agents asking "what moved lately")
@@ -257,8 +258,8 @@ pub struct SearchResult {
     pub total: usize,
     pub returned: usize,
     pub offset: usize,
-    /// Sum of estimated tokens across all matching entities (pre-pagination).
-    /// Lets agents judge read cost before paging.
+    /// Sum of the hits' `tokens` across all matching entities
+    /// (pre-pagination): what reading every match would cost.
     pub total_tokens: usize,
     pub hits: Vec<SearchHit>,
     /// Faceted counts over the unpaginated hit set. Stable closed

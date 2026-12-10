@@ -57,10 +57,15 @@ fn build_test_indexes(store: &Store) -> (HashMap<String, MemIndex>, HashMap<Stri
     (indexes, schemas)
 }
 
+/// Every entity of these fixtures is the workspace's own content.
+fn first_party(_: &EntityId) -> crate::render::OriginClass {
+    crate::render::OriginClass::FirstParty
+}
+
 fn run_search(store: &Store, scope: &SearchScope) -> SearchResult {
     let (indexes, schemas) = build_test_indexes(store);
     let schema = type_by_name("spec").unwrap();
-    search(store, scope, &schema, &indexes, &schemas)
+    search(store, scope, &schema, &indexes, &schemas, &first_party)
 }
 
 /// The direction selector threads from `SearchScope` into BOTH
@@ -962,7 +967,7 @@ fn list_unknown_filter_key_warns() {
     };
 
     let schemas: HashMap<String, Arc<Schema>> = HashMap::new();
-    let result = list(&store, &scope, &schema, &schemas);
+    let result = list(&store, &scope, &schema, &schemas, &first_party);
     assert_eq!(result.total, 1);
     assert_eq!(result.warnings.len(), 1);
 }
@@ -1054,7 +1059,13 @@ fn list_hits_still_carry_section_bodies() {
     store.upsert(EntityId::new("specs", "a"), make_entity("a", "specs"));
     let schema = type_by_name("spec").unwrap();
     let schemas: HashMap<String, Arc<Schema>> = HashMap::new();
-    let result = list(&store, &SearchScope::default(), &schema, &schemas);
+    let result = list(
+        &store,
+        &SearchScope::default(),
+        &schema,
+        &schemas,
+        &first_party,
+    );
     assert_eq!(result.total, 1);
     assert!(
         !result.hits[0].sections.is_empty(),
@@ -1111,7 +1122,7 @@ fn list_entities() {
     let scope = SearchScope::default();
 
     let schemas: HashMap<String, Arc<Schema>> = HashMap::new();
-    let result = list(&store, &scope, &schema, &schemas);
+    let result = list(&store, &scope, &schema, &schemas, &first_party);
     assert_eq!(result.total, 2);
     assert!(result.total_tokens > 0);
 }
@@ -2516,6 +2527,7 @@ fn search_summary_uses_per_mem_schema_anchor_section() {
         &req_type,
         &indexes,
         &schemas,
+        &first_party,
     );
     assert_eq!(result.total, 1);
     let summary = result.hits[0]

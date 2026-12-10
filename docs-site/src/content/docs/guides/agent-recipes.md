@@ -155,7 +155,7 @@ No stemming, no wildcards: expand a concept into keyword variants in `query.any`
   "_total": 2,
   "_returned": 2,
   "_offset": 0,
-  "_total_tokens": 209,
+  "_total_tokens": 121,
   "facets": {
     "by_type": { "concept": 2 },
     "by_mem": { "my-graph": 2 },
@@ -183,7 +183,7 @@ No stemming, no wildcards: expand a concept into keyword variants in `query.any`
       "snippet": "**Idempotency**",
       "summary_heading": "Definition",
       "summary_value": "An operation is idempotent when applying it twice has the same effect as applying it once.",
-      "tokens": 101
+      "tokens": 57
     },
     "… 1 more hit (my-graph--retry, score 59.7) …"
   ]
@@ -220,7 +220,7 @@ No stemming, no wildcards: expand a concept into keyword variants in `query.any`
 }
 ```
 
-Keep `_hash` — it is the optimistic-lock token every mutation on this entity wants (Recipe 4). Note the hit's `tokens` field: size a read before making it.
+Keep `_hash` — it is the optimistic-lock token every mutation on this entity wants (Recipe 4). Note the hit's `tokens` field: it is the `_tokens` the read will report, so it sizes a read before you make it.
 
 ## Recipe 3 — create, and recover from a refusal
 

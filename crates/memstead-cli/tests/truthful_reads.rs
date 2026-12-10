@@ -1054,3 +1054,84 @@ fn a_body_link_to_a_buried_target_reads_as_that() {
         assert!(repair.contains(way), "{repair}");
     }
 }
+
+/// The `_tokens` figure on each hit line of a search's text reply.
+fn hit_line_tokens(text: &str) -> Vec<(String, u64)> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("### "))
+        .map(|line| {
+            let id = line.split(' ').next().unwrap().to_string();
+            let figure = line
+                .split("_tokens: ")
+                .nth(1)
+                .and_then(|rest| rest.split(',').next())
+                .unwrap_or_else(|| panic!("no `_tokens` on the hit line: {line}"));
+            (id, figure.trim().parse().unwrap())
+        })
+        .collect()
+}
+
+/// A hit carries the figure the read of that entity reports: a caller
+/// sizes the read ahead from the hit, so the two are one number. It
+/// holds with and without a text query, for a hit reached by expansion,
+/// for an entity with relationships, on the command line and over MCP,
+/// and for a mem served as third-party content, whose read counts the
+/// containment lines.
+#[test]
+fn a_search_hit_reports_the_token_figure_of_the_read() {
+    let tmp = TempDir::new().unwrap();
+    let view = view_with_a_read_only_mount(tmp.path());
+    let store = tmp.path().join("store");
+    for (ws, origin) in [(&store, "first-party"), (&view, "third-party")] {
+        let read_tokens = |id: &str| -> u64 {
+            let read = cli_json(ws, &["entity", id]);
+            assert_eq!(read["origin"], origin, "{read}");
+            read["_tokens"].as_u64().unwrap()
+        };
+        let searches: [&[&str]; 3] = [
+            &["search", "--mem", "facts"],
+            &["search", "fact", "--mem", "facts"],
+            &[
+                "search",
+                "another",
+                "--mem",
+                "facts",
+                "--expand-via",
+                "REFERENCES",
+            ],
+        ];
+        for args in searches {
+            let structured = cli_json(ws, args);
+            let hits = structured["hits"].as_array().unwrap();
+            assert!(!hits.is_empty(), "{args:?}: {structured}");
+            let mut sum = 0;
+            for hit in hits {
+                let id = hit["id"].as_str().unwrap();
+                assert_eq!(hit["tokens"], read_tokens(id), "{args:?} {id}: {hit}");
+                sum += hit["tokens"].as_u64().unwrap();
+            }
+            assert_eq!(structured["_total_tokens"], sum, "{args:?}: {structured}");
+            let text = ok(ws, args);
+            let lines = hit_line_tokens(&text);
+            assert_eq!(lines.len(), hits.len(), "{args:?}: {text}");
+            for (id, figure) in lines {
+                assert_eq!(figure, read_tokens(&id), "{args:?} {id}: {text}");
+            }
+        }
+        for arguments in [
+            json!({ "mem": "facts" }),
+            json!({ "mem": "facts", "query": { "any": ["fact"] } }),
+        ] {
+            let reply = mcp(ws, "memstead_search", arguments.clone());
+            let hits = reply["structuredContent"]["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), 2, "{arguments}: {reply}");
+            for hit in hits {
+                let id = hit["id"].as_str().unwrap();
+                assert_eq!(hit["tokens"], read_tokens(id), "{arguments} {id}: {hit}");
+            }
+            for (id, figure) in hit_line_tokens(&mcp_text(&reply)) {
+                assert_eq!(figure, read_tokens(&id), "{arguments} {id}");
+            }
+        }
+    }
+}
