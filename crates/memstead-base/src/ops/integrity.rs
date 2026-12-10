@@ -418,7 +418,7 @@ pub fn consistency_findings(
             id: link.from.to_string(),
             axis: IntegrityAxis::Consistency,
             // The code comes from the discriminator the producer set, so the
-            // three conditions arrive under three names and each carries the
+            // conditions arrive each under its own name and each carries the
             // repair it implies (04/06).
             code: link.kind.code().to_string(),
             detail: serde_json::json!({

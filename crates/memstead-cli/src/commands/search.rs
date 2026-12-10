@@ -31,15 +31,17 @@ pub struct Args {
     #[arg(long = "field")]
     pub field: Option<String>,
 
-    /// Exclude entities whose text matches this token. Repeatable —
+    /// Exclude entities whose text matches this token. Repeatable:
     /// `--exclude OAuth --exclude SAML` drops every hit driven by
     /// either. Maps to `Query.not`. When combined with `--field`, the
     /// exclude scopes to that field via the engine's existing
-    /// `Query.field` semantics.
+    /// `Query.field` semantics. It needs no search text: given alone,
+    /// it returns every entity except the matching ones.
     ///
     /// Example: `memstead search auth --exclude OAuth` returns
     /// "auth"-matching entities that are not driven by an `OAuth`
-    /// match.
+    /// match; `memstead search --exclude OAuth` returns every entity
+    /// that does not match `OAuth`.
     #[arg(long = "exclude", value_name = "TOKEN")]
     pub exclude: Vec<String>,
 
@@ -169,7 +171,39 @@ impl From<DirectionArg> for memstead_base::graph::query::TraversalDirection {
     }
 }
 
+/// The text query the flags describe, or `None` when they name no text
+/// predicate at all (the metadata-only path). An exclusion is a
+/// predicate on its own.
+fn query_from_args(args: &Args) -> Option<Query> {
+    let any: Vec<String> = args
+        .text
+        .as_deref()
+        .map(|t| t.split_whitespace().map(|s| s.to_string()).collect())
+        .unwrap_or_default();
+    if any.is_empty() && args.phrase.is_none() && args.exclude.is_empty() {
+        return None;
+    }
+    Some(Query {
+        any,
+        not: args.exclude.clone(),
+        field: args.field.clone(),
+        phrase: args.phrase.clone(),
+    })
+}
+
 pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
+    // Wrap a positional CLI text argument into the flat Query shape. Each
+    // whitespace-separated token becomes an `any` term (OR semantics).
+    // `--field` (when set) narrows the query to a single field via
+    // `Query.field`. `--exclude` (repeatable) routes each token into
+    // `Query.not` for the engine's exclude predicate. `--phrase` routes
+    // into `Query.phrase` for adjacency-sensitive matching. Positional
+    // text, `--phrase` or `--exclude` each trigger Query construction: an
+    // exclusion alone is a query (everything but the matching entities),
+    // as the MCP query with only `not` is. A bare `--field` narrows
+    // nothing and falls through to the metadata-only filter path.
+    let query = query_from_args(&args);
+
     let mut filters = HashMap::new();
     if let Some(level) = args.level {
         filters.insert("level".to_string(), level);
@@ -192,32 +226,6 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         let (key, value) = super::parse_filter_arg(raw)?;
         range_filters.insert(key, value);
     }
-
-    // Wrap a positional CLI text argument into the flat Query shape. Each
-    // whitespace-separated token becomes an `any` term (OR semantics). Empty
-    // or missing `text` falls through to the metadata-only filter path.
-    // `--field` (when set) narrows the query to a single field via
-    // `Query.field`. `--exclude` (repeatable) routes each token into
-    // `Query.not` for the engine's exclude predicate. `--phrase` routes
-    // into `Query.phrase` for adjacency-sensitive matching. Either positional
-    // text or `--phrase` triggers Query construction; pure `--field` or
-    // `--exclude` without a text/phrase predicate fall through to the
-    // metadata-only filter path.
-    let any: Vec<String> = args
-        .text
-        .as_deref()
-        .map(|t| t.split_whitespace().map(|s| s.to_string()).collect())
-        .unwrap_or_default();
-    let query = if any.is_empty() && args.phrase.is_none() {
-        None
-    } else {
-        Some(Query {
-            any,
-            not: args.exclude.clone(),
-            field: args.field.clone(),
-            phrase: args.phrase.clone(),
-        })
-    };
 
     let stub = match (args.stub, args.no_stub) {
         (true, _) => Some(true),
@@ -327,6 +335,25 @@ mod tests {
             "remaining shortcuts must still parse: {:?}",
             parsed.err()
         );
+    }
+
+    /// An exclusion alone is a query: the engine answers a not-only
+    /// query with everything but the matching entities, and the command
+    /// line used to drop the exclusion when no text came with it.
+    #[test]
+    fn an_exclusion_alone_builds_a_query() {
+        let args = Args::try_parse_from(["search", "--exclude", "OAuth"]).unwrap();
+        let query = query_from_args(&args).expect("an exclusion alone is a query");
+        assert!(query.any.is_empty());
+        assert_eq!(query.not, vec!["OAuth".to_string()]);
+        assert!(query.phrase.is_none());
+    }
+
+    /// Neither text nor phrase nor exclusion: the metadata-only path.
+    #[test]
+    fn no_text_predicate_builds_no_query() {
+        let args = Args::try_parse_from(["search", "--type", "spec", "--field", "title"]).unwrap();
+        assert!(query_from_args(&args).is_none());
     }
 
     /// `--filter confidence=high` parses via the generic filter

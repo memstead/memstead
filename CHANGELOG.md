@@ -7,6 +7,71 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **An entity read reports one token figure (breaking).** `_tokens` in
+  the structured reply of `memstead_entity` and of `memstead entity
+  --json` was the size of the whole rendered document, frontmatter
+  and opted-in relations included, while the `_tokens` line of the
+  text was the size of the body. Both are now the token count of the
+  rendered body, the figure a schema's declared bounds are judged on,
+  and `_tokens_unfiltered_body` appears in both exactly when a section
+  filter left a part of the body out (the structured reply carried it
+  for every filter). A part is a section the entity holds or the
+  relationships block, which a filter keeps only under the key
+  `relationships`; a filter that named every section and not the block
+  reported no unfiltered figure before. The unfiltered figure is the
+  `_tokens` of the same read without the filter: on a third-party body
+  it now counts the containment notice and delimiters as `_tokens`
+  does, where it was the smaller number before. The entities of
+  `memstead export --format json` carry the same body figure. A caller
+  that sized reads by the structured figure sees smaller numbers.
+
+### Fixed
+
+- **A search told only what to exclude leaves it out.** `memstead
+  search --exclude <term>` without search text dropped the exclusion
+  and listed everything; it now returns every entity except the
+  matching ones, as the MCP query with only `not` does.
+- **`changes --since` on a folder mem takes every RFC3339 timestamp.**
+  The cursor was accepted in the one 24-character form the engine
+  emits and refused `INVALID_CURSOR` otherwise, so
+  `2026-12-09T14:29:43Z` was called no timestamp. A cursor is now read
+  with or without fractional seconds and with `Z` or a numeric offset,
+  on the command line and over MCP. The `head` a call returns stays in
+  the engine's form. `memstead review-mark set` on a folder mem reads
+  the same forms, as its help says it does, and stores the mark in the
+  engine's form.
+- **`health --mem` reports a read-only mount.** `memstead health --mem
+  <name>` and the scoped `memstead_health` refused `UNKNOWN_MEM` for a
+  mounted mem that is read-only. The scope now takes every mounted mem
+  and reports what the unscoped report holds for it.
+- **`context` and `relations` say that a buried id is buried.**
+  `memstead context` given a buried id fell back to a text search and
+  answered not found, or with the cluster of some other entity; it now
+  refuses `ENTITY_BURIED`, whether the id is still cited or not.
+  `memstead relations` given a buried id that is still cited listed
+  the citing edges without a word about the burial; the listing now
+  opens with a line that names it, and `--json` carries `_buried`.
+- **`context --json` prints one document when it finds nothing.**
+  `memstead context --json` given a text that matched no entity, or
+  several, printed a JSON document of its own and then the refusal
+  envelope, two documents no JSON reader takes. It now prints the
+  envelope alone; the candidates of an ambiguous text are in its
+  `details`. The text output is unchanged.
+- **A prose link to a buried entity is read as that.** A body
+  wiki-link with no relation behind it whose target is buried read
+  `DANGLING_LINK_NOT_RELATED` while another edge cited the target (the
+  repair it names, a relate, is refused for a buried entity) and
+  `DANGLING_LINK_TARGET_MISSING` otherwise. It now reads
+  `DANGLING_LINK_TARGET_BURIED` in both states, a fourth kind in the
+  closed list, wherever the kinds are read (`health --include
+  dangling_links` and `integrity`, `overview --include
+  dangling_links`, `health --strict`, an acknowledgement's code). Its
+  repair names the three ways out: restore the target, point the link
+  at a successor, remove the link. An edge with a relation row to a
+  buried entity is no dangling link, as before.
+
 ## [0.30.0] - 2026-12-09
 
 ### Added

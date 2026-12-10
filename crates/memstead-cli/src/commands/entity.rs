@@ -293,17 +293,8 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         } else {
             Some(args.sections.as_slice())
         };
-        let rendered_body_tokens = memstead_base::chunking::estimate_tokens(&output);
-        let full_tokens = if sections_filter.is_some() {
-            let full_body = render::render_entity_markdown(&entity, None);
-            Some(memstead_base::chunking::estimate_tokens(&full_body))
-        } else {
-            None
-        };
         let mut envelope = render::build_entity_envelope(
             &entity,
-            rendered_body_tokens,
-            full_tokens,
             sections_filter,
             None,
             origin,

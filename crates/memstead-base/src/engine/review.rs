@@ -85,9 +85,14 @@ impl Engine {
 
         // Validate the explicit target against the backend's cursor
         // vocabulary BEFORE any write. Clearing needs no validation.
-        if let Some(target) = target {
-            self.validate_review_cursor(mount_idx, mem_name, target)?;
-        }
+        // The mark is stored in the form the backend writes its heads in,
+        // so a mark set from another spelling of an instant reads as that
+        // head does.
+        let target = match target {
+            Some(target) => Some(self.validate_review_cursor(mount_idx, mem_name, target)?),
+            None => None,
+        };
+        let target = target.as_deref();
 
         // Same posture as every other commit-producing mutation.
         let (_write_lock, mut warnings) = self.lock_for_write(true, &[mem_name])?;
@@ -154,13 +159,16 @@ impl Engine {
         self.changes_since(mem_name, &mark, rename_similarity)
     }
 
-    /// Backend-vocabulary validation for an explicit mark target.
+    /// Backend-vocabulary validation for an explicit mark target. Returns
+    /// the cursor in the backend's own form: a folder cursor is read in
+    /// every RFC3339 spelling `changes_since` reads and returned in the
+    /// one form the ledger writes; a commit SHA is returned as given.
     fn validate_review_cursor(
         &self,
         mount_idx: usize,
         mem_name: &str,
         target: &str,
-    ) -> Result<(), EngineError> {
+    ) -> Result<String, EngineError> {
         use crate::workspace::MountStorage;
         let invalid = || EngineError::InvalidChangesCursor {
             mem: mem_name.to_string(),
@@ -168,19 +176,18 @@ impl Engine {
         };
         match &self.mounts[mount_idx].mount.storage {
             MountStorage::Folder { .. } => {
-                // Folder cursors are the changelog's RFC3339-millis
-                // timestamps; format-level validation (existence is not
-                // required — any parseable instant is a legal `since`).
-                if crate::filesystem::changelog::parse_rfc3339_utc(target).is_none() {
-                    return Err(invalid());
-                }
-                Ok(())
+                // Format-level validation (existence is not required:
+                // any parseable instant is a legal `since`), by the
+                // reader `changes_since` uses, so the two take the same
+                // cursors.
+                crate::ops::changes::canonical_folder_cursor(target).ok_or_else(invalid)
             }
             MountStorage::GitBranch { .. } => {
                 // A git-branch cursor must resolve to a known commit —
                 // `changes_since` is the authoritative resolver and
                 // already refuses unknown SHAs with INVALID_CURSOR.
-                self.changes_since(mem_name, target, None).map(|_| ())
+                self.changes_since(mem_name, target, None)
+                    .map(|_| target.to_string())
             }
             MountStorage::Archive { .. } | MountStorage::InMemory => {
                 // Unreachable through set (capability gate refuses
@@ -277,6 +284,43 @@ mod tests {
             .find(|s| s.mem == "specs")
             .and_then(|s| s.head)
             .expect("folder head cursor")
+    }
+
+    /// A mark takes every spelling of an instant `changes_since` takes
+    /// and is stored in the one form the ledger writes its heads in.
+    #[test]
+    fn a_folder_mark_takes_every_rfc3339_form_and_is_stored_in_one() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut engine = folder_engine(&tmp);
+        for spelling in [
+            "2026-12-09T14:29:43Z",
+            "2026-12-09T14:29:43.000Z",
+            "2026-12-09T15:29:43+01:00",
+            "2026-12-09T10:29:43.0004-04:00",
+        ] {
+            let outcome = engine
+                .set_review_mark("specs", Some(spelling), None)
+                .unwrap_or_else(|e| panic!("{spelling}: {e}"));
+            assert_eq!(
+                outcome.mark.as_deref(),
+                Some("2026-12-09T14:29:43.000Z"),
+                "{spelling}"
+            );
+            assert_eq!(
+                engine.review_marks()[0].mark.as_deref(),
+                Some("2026-12-09T14:29:43.000Z"),
+                "{spelling}"
+            );
+            engine
+                .review_mark_diff("specs", None)
+                .unwrap_or_else(|e| panic!("{spelling}: {e}"));
+        }
+        for refused in ["2026-12-09", "2026-12-09T14:29:43", "not-a-timestamp"] {
+            let err = engine
+                .set_review_mark("specs", Some(refused), None)
+                .unwrap_err();
+            assert_eq!(err.code(), "INVALID_CURSOR", "{refused}");
+        }
     }
 
     #[test]

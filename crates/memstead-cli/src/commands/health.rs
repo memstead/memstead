@@ -19,7 +19,8 @@ use crate::setup::CliContext;
 /// Default: counts only. Pass `--include` to drill into details.
 #[derive(Parser, Debug)]
 pub struct Args {
-    /// Scope the report to one writable mem: one rule applied to every
+    /// Scope the report to one mounted mem, writable or read-only: one
+    /// rule applied to every
     /// section and every warning (the anchors section, the folder-ledger
     /// map and the per-mem config entries carry only that mem; a warning
     /// stays only when it concerns that mem, a warning attributed to no
@@ -107,7 +108,8 @@ pub struct Args {
     /// entity finding is acknowledged and nothing else is wrong; exit
     /// 1 (`HEALTH_STRICT_VIOLATIONS`, after the report) on any
     /// unacknowledged entity finding — `DANGLING_LINK_TARGET_MISSING`,
-    /// `DANGLING_LINK_NOT_RELATED`, `DANGLING_RELATION_TARGET_MISSING`,
+    /// `DANGLING_LINK_NOT_RELATED`, `DANGLING_LINK_TARGET_BURIED`,
+    /// `DANGLING_RELATION_TARGET_MISSING`,
     /// `UNRESOLVED_STUB`, `CROSS_MEM_EDGE_UNGRANTED`,
     /// `MISSING_REQUIRED_OUTGOING`, `CONSTRAINT_UNSATISFIED`,
     /// `SECTION_FORMAT_VIOLATION`, `SIGNAL_WARN` — on any configuration

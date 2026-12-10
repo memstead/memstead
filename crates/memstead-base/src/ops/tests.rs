@@ -13,6 +13,7 @@ fn all_codes_covers_every_variant() {
     let every = [
         DanglingLinkKind::LinkTargetMissing,
         DanglingLinkKind::LinkNotRelated,
+        DanglingLinkKind::LinkTargetBuried,
         DanglingLinkKind::RelationTargetMissing,
     ];
     for kind in every {
@@ -21,6 +22,7 @@ fn all_codes_covers_every_variant() {
         match kind {
             DanglingLinkKind::LinkTargetMissing
             | DanglingLinkKind::LinkNotRelated
+            | DanglingLinkKind::LinkTargetBuried
             | DanglingLinkKind::RelationTargetMissing => {}
         }
         assert!(

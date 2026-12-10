@@ -234,7 +234,8 @@ impl BackendChanges {
 /// an `added` row for an id no reader can fetch is the one shape the
 /// feed never serves. Without `store` (a bare replay) a rename row
 /// surfaces as `updated` under the new id. `Batch` events have no
-/// entity id and don't contribute envelopes. The cursor is an RFC-3339 timestamp; the
+/// entity id and don't contribute envelopes. The cursor is an RFC-3339 timestamp
+/// in any of its forms ([`canonical_folder_cursor`]); the
 /// [`EMPTY_TREE_SHA`] sentinel and the empty string mean "from the
 /// beginning". Any other non-parseable cursor **refuses** with the
 /// typed `INVALID_TS_CURSOR:` marker (lifted by the engine to the
@@ -251,6 +252,75 @@ impl BackendChanges {
 /// the store serves, its `created_date` as written in the frontmatter;
 /// `None` for an id it does not serve.
 pub type StoreLookup<'a> = &'a dyn Fn(&EntityId) -> Option<String>;
+
+/// A folder cursor in the form the ledger writes
+/// (`YYYY-MM-DDTHH:MM:SS.mmmZ`), from any RFC3339 timestamp: with or
+/// without fractional seconds, with `Z` or a numeric offset. `None` for
+/// text that is no RFC3339 timestamp.
+///
+/// The lenient reading lives here, at the cursor, and not in
+/// [`crate::filesystem::changelog::parse_rfc3339_utc`]: that function
+/// reads back what the engine wrote, where one exact form is the
+/// contract. A fraction finer than a millisecond is cut, which changes
+/// no answer: the ledger's rows carry milliseconds and the window is
+/// every row strictly after the cursor.
+pub fn canonical_folder_cursor(since: &str) -> Option<String> {
+    use crate::filesystem::changelog::{format_rfc3339_utc, parse_rfc3339_utc};
+    if !since.is_ascii() {
+        return None;
+    }
+    let bytes = since.as_bytes();
+    // `YYYY-MM-DDTHH:MM:SS`, then an optional fraction, then the zone.
+    if bytes.len() < 20 || !matches!(bytes[10], b'T' | b't') {
+        return None;
+    }
+    let seconds = &since[..19];
+    let rest = &since[19..];
+    let (fraction, zone) = match rest.strip_prefix('.') {
+        Some(after) => {
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            (&after[..digits], &after[digits..])
+        }
+        None => ("", rest),
+    };
+    let millis: String = fraction.chars().chain("000".chars()).take(3).collect();
+    // The wall-clock reading as if it were UTC, validated by the one
+    // parser of the ledger's form; the zone then moves it to UTC.
+    let wall = parse_rfc3339_utc(&format!("{}T{}.{millis}Z", &seconds[..10], &seconds[11..]))?;
+    let instant = match zone {
+        "Z" | "z" => wall,
+        _ => {
+            let zone = zone.as_bytes();
+            if zone.len() != 6 || zone[3] != b':' || !matches!(zone[0], b'+' | b'-') {
+                return None;
+            }
+            let digits = |range: std::ops::Range<usize>| -> Option<u64> {
+                let text = std::str::from_utf8(&zone[range]).ok()?;
+                text.bytes()
+                    .all(|b| b.is_ascii_digit())
+                    .then(|| text.parse().ok())
+                    .flatten()
+            };
+            let (hours, minutes) = (digits(1..3)?, digits(4..6)?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let offset = std::time::Duration::from_secs(hours * 3_600 + minutes * 60);
+            // A zone east of UTC (`+`) is ahead of it: the instant is earlier.
+            match zone[0] {
+                b'+' => wall.checked_sub(offset)?,
+                _ => wall.checked_add(offset)?,
+            }
+        }
+    };
+    if instant < std::time::UNIX_EPOCH {
+        return None;
+    }
+    Some(format_rfc3339_utc(instant))
+}
 
 pub fn folder_changes_since(
     mem_root: &Path,
@@ -283,15 +353,25 @@ fn folder_changes(
     store: Option<StoreLookup<'_>>,
     lock_wait: Option<Option<std::time::Duration>>,
 ) -> Result<BackendChanges, BackendError> {
-    if !since.is_empty()
-        && since != EMPTY_TREE_SHA
-        && crate::filesystem::changelog::parse_rfc3339_utc(since).is_none()
-    {
-        // Typed marker, same convention as the git backend's
-        // `COMMIT_NOT_FOUND:` — the engine wrapper lifts it to
-        // `EngineError::InvalidTimestampCursor` (code INVALID_CURSOR).
-        return Err(BackendError::Other(format!("INVALID_TS_CURSOR:{since}")));
-    }
+    // The cursor is read as any RFC3339 timestamp and carried on in the
+    // one form the ledger writes, because the rows are compared with it
+    // as text. `head` echoes that form too: it is the cursor of the next
+    // call, and the engine emits one form.
+    let canonical_since;
+    let since = if since.is_empty() || since == EMPTY_TREE_SHA {
+        since
+    } else {
+        match canonical_folder_cursor(since) {
+            Some(canonical) => {
+                canonical_since = canonical;
+                canonical_since.as_str()
+            }
+            // Typed marker, same convention as the git backend's
+            // `COMMIT_NOT_FOUND:` — the engine wrapper lifts it to
+            // `EngineError::InvalidTimestampCursor` (code INVALID_CURSOR).
+            None => return Err(BackendError::Other(format!("INVALID_TS_CURSOR:{since}"))),
+        }
+    };
     // The ledger is a file a commit appends to: while a commit of this
     // mem is cut off, the feed is not read, like every other read that
     // goes to the mem's files.
@@ -992,6 +1072,64 @@ impl MemChangedNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every RFC3339 spelling of one instant is one cursor, in the form
+    /// the ledger writes; text that is no timestamp is none.
+    #[test]
+    fn a_folder_cursor_reads_every_rfc3339_form_of_an_instant() {
+        let canonical = "2026-12-09T14:29:43.000Z";
+        for spelling in [
+            "2026-12-09T14:29:43.000Z",
+            "2026-12-09T14:29:43Z",
+            "2026-12-09T14:29:43z",
+            "2026-12-09t14:29:43Z",
+            "2026-12-09T14:29:43.0Z",
+            "2026-12-09T14:29:43.000000Z",
+            "2026-12-09T14:29:43+00:00",
+            "2026-12-09T14:29:43-00:00",
+            "2026-12-09T15:29:43+01:00",
+            "2026-12-09T15:29:43.000+01:00",
+            "2026-12-09T09:59:43-04:30",
+            "2026-12-10T00:14:43+09:45",
+        ] {
+            assert_eq!(
+                canonical_folder_cursor(spelling).as_deref(),
+                Some(canonical),
+                "{spelling}",
+            );
+        }
+        // A fraction keeps its milliseconds and loses what is finer.
+        assert_eq!(
+            canonical_folder_cursor("2026-12-09T14:29:43.25Z").as_deref(),
+            Some("2026-12-09T14:29:43.250Z"),
+        );
+        assert_eq!(
+            canonical_folder_cursor("2026-12-09T14:29:43.123987Z").as_deref(),
+            Some("2026-12-09T14:29:43.123Z"),
+        );
+        for not_a_timestamp in [
+            "not-a-date",
+            "2026-12-09",
+            "2026-12-09T14:29:43",
+            "2026-12-09T14:29:43.Z",
+            "2026-12-09T14:29:43+0100",
+            "2026-12-09T14:29:43+24:00",
+            "2026-12-09T14:29:43+01:60",
+            "2026-13-09T14:29:43Z",
+            "2026-12-09T25:29:43Z",
+            "2026-12-09 14:29:43Z",
+            "2026-12-09T14:29:43Zjunk",
+            "1970-01-01T00:00:00+01:00",
+            "18a3f0c2d4e5f6a7",
+            "２０２６-12-09T14:29:43Z",
+        ] {
+            assert_eq!(
+                canonical_folder_cursor(not_a_timestamp),
+                None,
+                "{not_a_timestamp}",
+            );
+        }
+    }
 
     #[test]
     fn empty_at_echoes_cursor() {

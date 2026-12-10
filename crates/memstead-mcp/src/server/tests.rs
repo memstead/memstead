@@ -6498,7 +6498,7 @@ fn overview_mem_filter_scopes_bridges_source_side() {
 }
 
 /// `memstead_overview include=["dangling_links"]` renders the
-/// dangling-reference section. This fixture exercises one of the three
+/// dangling-reference section. This fixture exercises one of the four
 /// conditions, `DANGLING_LINK_TARGET_MISSING`: a body wiki-link whose
 /// target has no markdown file. Pre-fix this slot returned a hardcoded `[]` and
 /// the `## Dangling Links` block never rendered; the test fails
@@ -6555,7 +6555,7 @@ fn overview_dangling_links_surfaces_stub_targets_single_mem() {
     // fixture raises target-missing, so the rendering must say so.
     assert!(
         parsed.text.contains("[DANGLING_LINK_TARGET_MISSING]"),
-        "Dangling Links must name which of the three conditions:\n{}",
+        "Dangling Links must name which of the four conditions:\n{}",
         parsed.text
     );
 }

@@ -4,7 +4,7 @@
 //! [`STRICT_INCLUDES`]) and reads three things off the composed report:
 //!
 //! * **Entity findings**, each a health condition on one entity
-//!   ([`HEALTH_CONDITIONS`]): the three dangling conditions, an
+//!   ([`HEALTH_CONDITIONS`]): the four dangling conditions, an
 //!   unresolved stub, an ungranted cross-mem edge, a missing required
 //!   outgoing edge, an unsatisfied constraint, a section-format violation,
 //!   a warn-level signal. Each may be **acknowledged**: a check record on
@@ -58,11 +58,12 @@ pub const READINGS_EVALUATED: &str = "readings";
 pub const STALE_ACKNOWLEDGEMENT_CODE: &str = "STALE_ACKNOWLEDGEMENT";
 
 /// The condition codes an entity finding carries, and the only codes an
-/// acknowledgement may name. The dangling conditions are the same three
+/// acknowledgement may name. The dangling conditions are the same four
 /// [`crate::ops::DanglingLinkKind::ALL_CODES`] lists.
 pub const HEALTH_CONDITIONS: &[&str] = &[
     "DANGLING_LINK_TARGET_MISSING",
     "DANGLING_LINK_NOT_RELATED",
+    "DANGLING_LINK_TARGET_BURIED",
     "DANGLING_RELATION_TARGET_MISSING",
     "UNRESOLVED_STUB",
     "CROSS_MEM_EDGE_UNGRANTED",

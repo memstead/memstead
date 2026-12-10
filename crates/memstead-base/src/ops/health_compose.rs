@@ -140,9 +140,11 @@ pub fn compose_health(
         }
     }
 
-    // Mem filter validation — only writable mems accepted.
+    // Mem filter validation: every mounted mem is a scope, writable or
+    // read-only. A read-only mount is part of the unscoped report (its
+    // entities, its links, its schema pin), so it can be asked for alone.
     let mem_filter: Option<String> = match args.mem {
-        Some(v) if engine.mem_router().is_writable(v) => Some(v.to_string()),
+        Some(v) if engine.mem_router().is_visible(v) => Some(v.to_string()),
         Some(v) if engine.quarantine_reason(v).is_some() => {
             return Err(ComposeHealthError::MemQuarantined(v.to_string()));
         }
@@ -765,14 +767,14 @@ pub fn compose_health(
                 }
             },
         };
-        let scan_mems: Vec<String> = match vf {
-            Some(v) => vec![v.to_string()],
-            None => {
-                let mut all = writable_mems.clone();
-                all.sort();
-                all
-            }
-        };
+        // The scan covers writable mems, scoped or not: a read-only
+        // mount has no part in the unscoped scan, so it has none when
+        // it is the scope.
+        let scan_mems: Vec<String> = writable_mems
+            .iter()
+            .filter(|m| vf.is_none_or(|v| m.as_str() == v))
+            .cloned()
+            .collect();
         let mut findings = Vec::new();
         let mut observations = Vec::new();
         for v in &scan_mems {
@@ -1285,8 +1287,8 @@ fn render_count_map(s: &mut String, val: Option<&serde_json::Value>, title: &str
 ///
 /// The `kind` prefix matters because this is the health TEXT channel —
 /// what an agent reads once the JSON exceeds `token_budget`, or whenever
-/// it passes `chunk`. Without it the three dangling conditions, which
-/// have three different repairs, render as one identical line shape and
+/// it passes `chunk`. Without it the dangling conditions, which
+/// have each their own repair, render as one identical line shape and
 /// the reader is back to the fused report the codes were split to end.
 /// Mirrors `overview.rs`'s rendered section
 /// and the CLI's markdown block.

@@ -1535,9 +1535,13 @@ pub fn collect_tag_distribution(
     (entries, folded, untagged)
 }
 
-/// Collect the three separately-repaired conditions the diagnostic
+/// Collect the four separately-repaired conditions the diagnostic
 /// covers, each tagged with its own [`DanglingLinkKind`]:
 ///
+/// - `LinkTargetBuried` — a body wiki-link with no relationship row
+///   whose target is buried, cited by other edges or not. A relate to a
+///   buried entity is refused. Repair: restore the target, point the
+///   link at a successor, or drop the link.
 /// - `LinkTargetMissing` — a body wiki-link whose target has no markdown
 ///   file: either absent from the store entirely, or present only as a
 ///   stub. Repair: write the entity, or drop the link.
@@ -1583,15 +1587,25 @@ pub fn collect_dangling_links(store: &Store, mem_filter: Option<&str>) -> Vec<Da
             for target_id in extract_inline_links_lenient(section_body, &entity.mem) {
                 // A link to a buried entity has a target: it left the
                 // front and reads from history, so it is not missing.
-                let target_missing = store
-                    .get(&target_id)
-                    .map(|e| e.is_open_stub())
-                    .unwrap_or(true);
-                let alias_orphan = !target_missing && !explicit_targets.contains(&target_id);
-                // The one place the three conditions are distinguished, so the
+                // Buried is asked first and of the burial record, so the
+                // reading is one whether another entity's edge still
+                // cites the target (the store then holds it as a stub)
+                // or none does (the store then holds nothing).
+                let target_buried =
+                    store.is_buried(&target_id) && store.get(&target_id).is_none_or(|e| e.stub);
+                let target_missing = !target_buried
+                    && store
+                        .get(&target_id)
+                        .map(|e| e.is_open_stub())
+                        .unwrap_or(true);
+                let unrelated = !explicit_targets.contains(&target_id);
+                let alias_orphan = !target_missing && unrelated;
+                // The one place the conditions are distinguished, so the
                 // one place the discriminator is set. Consumers read `kind`;
                 // none re-derives it against the store (04/06).
-                let kind = if target_missing {
+                let kind = if target_buried {
+                    crate::ops::DanglingLinkKind::LinkTargetBuried
+                } else if target_missing {
                     crate::ops::DanglingLinkKind::LinkTargetMissing
                 } else {
                     crate::ops::DanglingLinkKind::LinkNotRelated

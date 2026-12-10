@@ -230,24 +230,11 @@ pub fn render_entity_markdown_with_signals(
             ));
         }
     }
-    // Over the body as it will be SERVED: a contained body carries the
-    // notice and the two delimiter lines, and an agent told to size a read
-    // ahead from `_tokens` would otherwise be short by them.
-    let tokens = match &quote {
-        None => estimate_tokens(&body_text),
-        Some(marker) => estimate_tokens(&quote_wrap(&body_text, marker)),
-    };
-    lines.push(format!("_tokens: {tokens}"));
-
-    // When sections are filtered and some were excluded, show full entity size
-    // so agents know how much they're missing.
-    let is_filtered = sections_filter.is_some_and(|f| {
-        let all_keys: Vec<&String> = entity.sections.keys().collect();
-        f.len() < all_keys.len() || !all_keys.iter().all(|k| f.iter().any(|fk| fk == *k))
-    });
-    if is_filtered {
-        let full_body = render_entity_body(entity, None);
-        let full_tokens = estimate_tokens(&full_body);
+    // The two figures both channels of an entity read report, from the
+    // one place that computes them.
+    let figures = entity_read_tokens(entity, sections_filter, origin);
+    lines.push(format!("_tokens: {}", figures.tokens));
+    if let Some(full_tokens) = figures.unfiltered_body {
         lines.push(format!("_tokens_unfiltered_body: {full_tokens}"));
     }
 
@@ -332,6 +319,62 @@ pub fn render_entity_markdown_with_signals(
         }
     }
     lines.join("\n")
+}
+
+/// The token figures of one entity read, the same in the text channel's
+/// frontmatter and in the structured reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntityReadTokens {
+    /// `_tokens`: the rendered body as it is served (title, the sections
+    /// the filter kept, relationships; a third-party body with its
+    /// containment notice and delimiter lines).
+    pub tokens: usize,
+    /// `_tokens_unfiltered_body`: the whole body, counted as `tokens`
+    /// is, so it is the `_tokens` of the same read without the filter.
+    /// Present exactly when the section filter left a part of the body
+    /// out: a section the entity holds, or the relationships block.
+    pub unfiltered_body: Option<usize>,
+}
+
+/// The figures [`render_entity_markdown_with_signals`] writes into the
+/// frontmatter and [`build_entity_envelope`] carries as fields: one
+/// computation, so a caller that sizes a read or checks a declared bound
+/// gets one number whichever channel it reads. Neither figure counts the
+/// frontmatter or what a read opts into beside the body (incoming
+/// relations, the cluster, signals, notices).
+pub fn entity_read_tokens(
+    entity: &Entity,
+    sections_filter: Option<&[String]>,
+    origin: Option<OriginClass>,
+) -> EntityReadTokens {
+    // Over the body as it will be SERVED: a contained body carries the
+    // notice and the two delimiter lines, and an agent told to size a read
+    // ahead from `_tokens` would otherwise be short by them. Both figures
+    // are counted this way, so the unfiltered figure is the `_tokens` of
+    // the read without the filter.
+    let third_party = matches!(origin, Some(OriginClass::ThirdParty));
+    let served = |body: &str| {
+        if third_party {
+            estimate_tokens(&quote_wrap(body, &quote_marker(body)))
+        } else {
+            estimate_tokens(body)
+        }
+    };
+    let tokens = served(&render_entity_body(entity, sections_filter));
+    // When the filter left a part of the body out, the full body size
+    // says how much the read is missing. A part is a section the entity
+    // holds, or the relationships block, which the filter keeps only
+    // under its own key.
+    let dropped_a_part = sections_filter.is_some_and(|f| {
+        let names = |key: &str| f.iter().any(|fk| fk == key);
+        entity.sections.keys().any(|k| !names(k))
+            || (!entity.relationships.is_empty() && !names("relationships"))
+    });
+    let unfiltered_body = dropped_a_part.then(|| served(&render_entity_body(entity, None)));
+    EntityReadTokens {
+        tokens,
+        unfiltered_body,
+    }
 }
 
 /// Token estimate for an entity's rendered body (title + sections +
@@ -959,19 +1002,18 @@ pub struct ListResultEnvelope<'a> {
 /// (`_hash`, `_tokens*`, `_mem_schema`, `_stub_*`) live in dedicated
 /// top-level slots and never appear inside the nested map. `sections` and
 /// `relationships` round-trip the engine's internal IndexMap / Vec
-/// shapes verbatim. `_tokens` is computed from the rendered body
-/// (filter and opt-in inserts applied) so agents can pre-size before
-/// a follow-up `token_budget`-bounded read. `_mem_schema` rides
+/// shapes verbatim. `_tokens` is the token count of the rendered body
+/// (the section filter applied), the figure the text channel's
+/// frontmatter carries ([`entity_read_tokens`]) and the one a schema's
+/// declared bounds are judged on. `_mem_schema` rides
 /// when the workspace pinned a schema for the mem.
 ///
 /// Per-section filtering applies — when `sections_filter` is
 /// `Some`, the structured `sections` map carries only the requested
-/// keys (matching the markdown projection). The unfiltered-base
-/// token cost surfaces as `_tokens_unfiltered_body` so agents can
-/// predict the cost of dropping the filter. The name avoids implying a
-/// monotonic relationship (`_tokens_unfiltered_body ≥ _tokens`) that the
-/// opt-in (`include_relations` / `include_context`) path can invert:
-/// opt-in inserts contribute to `_tokens` but not to this baseline. Stub
+/// keys (matching the markdown projection). The whole body's
+/// token cost surfaces as `_tokens_unfiltered_body` exactly when the
+/// filter dropped a section, so agents can predict the cost of
+/// dropping the filter. Stub
 /// entities ship every key with empty `sections` / `relationships`
 /// arrays.
 ///
@@ -981,8 +1023,6 @@ pub struct ListResultEnvelope<'a> {
 #[allow(clippy::too_many_arguments)] // a pure builder: every arg is used, a params struct would churn 4 call sites for no clarity
 pub fn build_entity_envelope(
     entity: &Entity,
-    rendered_body_tokens: usize,
-    full_tokens: Option<usize>,
     sections_filter: Option<&[String]>,
     schema_anchor: Option<&str>,
     origin: OriginClass,
@@ -1116,17 +1156,18 @@ pub fn build_entity_envelope(
     }
     envelope.insert("metadata".to_string(), serde_json::Value::Object(metadata));
 
+    // The figures of the text channel's frontmatter, from the one
+    // computation both channels share. The builder takes no figure from
+    // its caller: two call sites once counted the whole rendered
+    // document here, and a caller checking a declared bound against the
+    // structured reply read a different number than the bound is judged
+    // on.
+    let figures = entity_read_tokens(entity, sections_filter, Some(origin));
     envelope.insert(
         "_tokens".to_string(),
-        serde_json::Value::Number(serde_json::Number::from(rendered_body_tokens)),
+        serde_json::Value::Number(serde_json::Number::from(figures.tokens)),
     );
-    if let Some(t) = full_tokens {
-        // This measures the unfiltered base body cost without
-        // `include_relations` / `include_context` opt-in inserts.
-        // `_tokens` may exceed `_tokens_unfiltered_body` when opt-ins
-        // are active (the opt-in inserts contribute to `_tokens` but not
-        // to this baseline) — the field name avoids implying a monotonic
-        // relationship the opt-in path can invert.
+    if let Some(t) = figures.unfiltered_body {
         envelope.insert(
             "_tokens_unfiltered_body".to_string(),
             serde_json::Value::Number(serde_json::Number::from(t)),

@@ -171,20 +171,10 @@ impl McpServer {
         // off the *unchunked* entity so consumers can branch on full
         // field shapes regardless of which chunk the text channel
         // ships; sections-filtering still applies so a narrowed read
-        // narrows both channels. `_tokens` reflects the rendered body
-        // (post-filter, post-opt-in); `_tokens_unfiltered_body`
-        // surfaces when the filter dropped any sections, matching
-        // the markdown renderer's signal that there is "more entity"
-        // to read. Renamed from `_tokens_full` because the
-        // previous name implied a monotonic relationship the opt-in
-        // path can invert.
-        let rendered_body_tokens = estimate_tokens(&md);
-        let full_tokens = if sections_filter.is_some() {
-            let full_body = render::render_entity_markdown(&entity, None);
-            Some(estimate_tokens(&full_body))
-        } else {
-            None
-        };
+        // narrows both channels. `_tokens` and
+        // `_tokens_unfiltered_body` are the figures of the text
+        // channel's frontmatter: the builder computes them the way
+        // the markdown renderer does.
         // Origin now rides inside the shared envelope builder (the
         // structural fix: every surface
         // that composes an entity read carries it, not just this one).
@@ -198,8 +188,6 @@ impl McpServer {
         };
         let mut structured = render::build_entity_envelope(
             &entity,
-            rendered_body_tokens,
-            full_tokens,
             sections_filter,
             schema_anchor.as_deref(),
             origin,

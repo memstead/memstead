@@ -1167,8 +1167,6 @@ fn build_entity_envelope_source_field_reads_edge_source() {
 
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -1224,8 +1222,6 @@ fn build_entity_envelope_carries_origin_direction_and_incoming() {
     // Without incoming: outgoing entries are direction-labelled.
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::ThirdParty,
@@ -1243,8 +1239,6 @@ fn build_entity_envelope_carries_origin_direction_and_incoming() {
     // direction-labelled, endpoint under `from`.
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -1280,8 +1274,6 @@ fn build_entity_envelope_source_field_falls_back_to_explicit_when_edge_missing()
     let edges: Vec<crate::store::Edge> = Vec::new();
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -1335,8 +1327,6 @@ fn build_entity_envelope_nested_metadata_carries_every_schema_field() {
 
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -1408,8 +1398,6 @@ fn build_entity_envelope_stub_carries_empty_metadata_map() {
     entity.metadata = IndexMap::new();
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -1446,8 +1434,6 @@ fn build_entity_envelope_user_field_collisions_isolated_to_nested_map() {
     ]);
     let env = build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -1471,17 +1457,80 @@ fn build_entity_envelope_user_field_collisions_isolated_to_nested_map() {
     assert_eq!(metadata["relationships"], "also-shadowed");
 }
 
-/// `_tokens_unfiltered_body` on the structured envelope rides only
-/// when `full_tokens` is supplied (a section filter was active);
-/// the legacy `_tokens_full` name is not present as an alias.
+/// The structured reply and the text frontmatter report one `_tokens`
+/// and carry `_tokens_unfiltered_body` together or not at all: without
+/// a filter, with a filter that drops a section, with a filter that
+/// drops none, first-party and contained. The legacy `_tokens_full`
+/// name is not present as an alias.
 #[test]
-fn build_entity_envelope_unfiltered_body_token_field_name() {
+fn the_envelope_and_the_frontmatter_report_one_token_figure() {
     let entity = test_entity();
-    // Filter-active path — field present under new name.
-    let env_filtered = build_entity_envelope(
+    let frontmatter_figure = |md: &str, key: &str| -> Option<u64> {
+        md.lines()
+            .take_while(|l| !l.starts_with("# "))
+            .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+            .map(|v| v.parse().expect("a number"))
+    };
+    let all = vec![
+        "identity".to_string(),
+        "purpose".to_string(),
+        "specifies".to_string(),
+    ];
+    let one = vec!["identity".to_string()];
+    let cases: [(&str, Option<&[String]>, bool); 3] = [
+        ("no filter", None, false),
+        ("a filter that drops a section", Some(&one), true),
+        ("a filter that drops none", Some(&all), false),
+    ];
+    for origin in [OriginClass::FirstParty, OriginClass::ThirdParty] {
+        for (name, filter, drops) in cases {
+            let md = render_entity_markdown_with_signals(&entity, filter, None, None, Some(origin));
+            let env = build_entity_envelope(&entity, filter, None, origin, &[], None, None, None);
+            let text_tokens = frontmatter_figure(&md, "_tokens").expect("_tokens line");
+            assert_eq!(env["_tokens"], text_tokens, "{name}, {origin:?}");
+            assert_eq!(
+                env.get("_tokens_unfiltered_body").and_then(|v| v.as_u64()),
+                frontmatter_figure(&md, "_tokens_unfiltered_body"),
+                "{name}, {origin:?}",
+            );
+            assert_eq!(
+                env.get("_tokens_unfiltered_body").is_some(),
+                drops,
+                "{name}, {origin:?}",
+            );
+            assert!(env.get("_tokens_full").is_none(), "{name}");
+        }
+    }
+    // The unfiltered figure is the `_tokens` of the read without the
+    // filter, counted the same way: a contained body with its notice
+    // and delimiters. And the relationships block is a part of the body
+    // the filter keeps only under its own key.
+    let mut linked = test_entity();
+    linked.relationships = vec![crate::entity::Relationship {
+        rel_type: "USES".to_string(),
+        target: EntityId("specs--other".to_string()),
+        description: None,
+    }];
+    let sections_only = all.clone();
+    let mut with_block = all.clone();
+    with_block.push("relationships".to_string());
+    for origin in [OriginClass::FirstParty, OriginClass::ThirdParty] {
+        let whole = entity_read_tokens(&linked, None, Some(origin));
+        assert_eq!(whole.unfiltered_body, None);
+        let narrowed = entity_read_tokens(&linked, Some(&one), Some(origin));
+        assert_eq!(narrowed.unfiltered_body, Some(whole.tokens), "{origin:?}");
+        assert!(narrowed.tokens < whole.tokens, "{origin:?}");
+        let no_block = entity_read_tokens(&linked, Some(&sections_only), Some(origin));
+        assert_eq!(no_block.unfiltered_body, Some(whole.tokens), "{origin:?}");
+        assert!(no_block.tokens < whole.tokens, "{origin:?}");
+        let everything = entity_read_tokens(&linked, Some(&with_block), Some(origin));
+        assert_eq!(everything, whole, "{origin:?}");
+    }
+
+    // The figure is the body's, the one a declared bound is judged on,
+    // and not the size of the whole document with its frontmatter.
+    let env = build_entity_envelope(
         &entity,
-        10,
-        Some(42),
         None,
         None,
         OriginClass::FirstParty,
@@ -1490,26 +1539,18 @@ fn build_entity_envelope_unfiltered_body_token_field_name() {
         None,
         None,
     );
-    assert_eq!(env_filtered["_tokens_unfiltered_body"], 42);
+    assert_eq!(env["_tokens"], rendered_body_tokens(&entity, None));
+    let document = render_entity_markdown_with_signals(
+        &entity,
+        None,
+        None,
+        None,
+        Some(OriginClass::FirstParty),
+    );
     assert!(
-        env_filtered.get("_tokens_full").is_none(),
-        "_tokens_full must not survive — rename is one-way"
+        crate::chunking::estimate_tokens(&document) > rendered_body_tokens(&entity, None),
+        "the fixture must tell the two figures apart",
     );
-    // No-filter path — field absent under both names.
-    let env_unfiltered = build_entity_envelope(
-        &entity,
-        10,
-        None,
-        None,
-        None,
-        OriginClass::FirstParty,
-        &[],
-        None,
-        None,
-        None,
-    );
-    assert!(env_unfiltered.get("_tokens_unfiltered_body").is_none());
-    assert!(env_unfiltered.get("_tokens_full").is_none());
 }
 
 // ------------------------------------------------------------------
@@ -2759,8 +2800,6 @@ fn swallowed_sections_carry_a_marker_on_the_plain_read() {
     e.sections.insert("purpose".to_string(), String::new());
     let env = build_entity_envelope(
         &e,
-        10,
-        None,
         None,
         None,
         OriginClass::FirstParty,
@@ -2786,8 +2825,6 @@ fn an_ordinary_entity_carries_no_unread_marker() {
         e.sections.insert("purpose".to_string(), String::new());
         let env = build_entity_envelope(
             &e,
-            10,
-            None,
             None,
             None,
             OriginClass::FirstParty,

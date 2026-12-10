@@ -352,15 +352,11 @@ fn run_json(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         let envelopes: Vec<serde_json::Value> = entities
             .iter()
             .map(|entity| {
-                let body = memstead_base::render::render_entity_markdown(entity, None);
-                let tokens = memstead_base::chunking::estimate_tokens(&body);
                 let outgoing = engine.store().outgoing(&entity.id);
                 // Export is a canonical-form surface — computed
                 // signals are a serving projection and stay out.
                 let mut envelope = memstead_base::render::build_entity_envelope(
                     entity,
-                    tokens,
-                    None,
                     None,
                     None,
                     // Entity grain: a body merged in from a contributor's

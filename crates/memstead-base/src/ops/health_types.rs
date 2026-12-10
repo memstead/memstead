@@ -132,7 +132,7 @@ pub struct HealthSummary {
     /// byte-unchanged.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub leaf_entities_by_type: std::collections::BTreeMap<String, usize>,
-    /// Dangling references: the three conditions [`DanglingLink`] carries,
+    /// Dangling references: the four conditions [`DanglingLink`] carries,
     /// which are NOT all "a body wiki-link to a missing file" — that is one
     /// of them. See [`DanglingLinkKind`] for the other two (a body link to
     /// a written entity the referrer does not relate to, and a
@@ -233,10 +233,11 @@ pub struct UntaggedStats {
 /// `memstead_health include=["dangling_links"]` and projected onto the
 /// consistency axis by `include=["integrity"]`.
 ///
-/// Three conditions reach this type, and [`kind`](Self::kind) says which:
-/// a body wiki-link whose target has no markdown file (the post-delete /
+/// Four conditions reach this type, and [`kind`](Self::kind) says which:
+/// a body wiki-link whose target has no markdown file (the
 /// renamed-without-rewrite / typo signal), a body wiki-link to a fully
-/// written entity that the referrer does not relate to, and a relationships
+/// written entity that the referrer does not relate to, a body wiki-link
+/// with no relationship row whose target is buried, and a relationships
 /// row naming an entity absent from the store. Their repairs differ, so the
 /// codes differ; see [`DanglingLinkKind`].
 ///
@@ -245,7 +246,7 @@ pub struct UntaggedStats {
 /// producing three.
 #[derive(Debug, Clone, Serialize)]
 pub struct DanglingLink {
-    /// Which of the three conditions this is, and therefore which repair
+    /// Which of the four conditions this is, and therefore which repair
     /// applies. Carried from the one producer, never re-derived: the split
     /// happens where the conditions are distinguished (04/06).
     pub kind: DanglingLinkKind,
@@ -254,7 +255,8 @@ pub struct DanglingLink {
     ///
     /// NOT necessarily a stub: it is a stub or absent for
     /// [`DanglingLinkKind::LinkTargetMissing`] and
-    /// [`DanglingLinkKind::RelationTargetMissing`], and a real, non-stub
+    /// [`DanglingLinkKind::RelationTargetMissing`], a buried entity for
+    /// [`DanglingLinkKind::LinkTargetBuried`], and a real, non-stub
     /// entity for [`DanglingLinkKind::LinkNotRelated`], where the entity is
     /// fine and the relationship row is what is missing. The old wording said
     /// "stub-typed in the store", which was true of one of the three
@@ -277,7 +279,7 @@ pub struct DanglingLink {
     pub section: Option<String>,
 }
 
-/// The three conditions the one dangling-link collector distinguishes.
+/// The four conditions the one dangling-link collector distinguishes.
 ///
 /// They were emitted under a single `DANGLING_LINK` code through an identical
 /// payload, so a reader could not tell which of three repairs applied, and
@@ -300,6 +302,16 @@ pub enum DanglingLinkKind {
     /// row is missing. Repair: `memstead_relate` the two.
     #[serde(rename = "DANGLING_LINK_NOT_RELATED")]
     LinkNotRelated,
+    /// A body wiki-link with no relationship row behind it whose target
+    /// is buried: it left the front of its mem. Whether other entities
+    /// still cite the target does not change the reading. A relate to a
+    /// buried entity is refused, so the repair of
+    /// [`Self::LinkNotRelated`] cannot be carried out here, and the
+    /// target is not missing either: it reads from history. Repair:
+    /// restore the target, point the link at a successor, or remove the
+    /// link.
+    #[serde(rename = "DANGLING_LINK_TARGET_BURIED")]
+    LinkTargetBuried,
     /// A relationships row whose target is entirely absent, neither stub nor
     /// real. Repair: remove the row, or create the target.
     ///
@@ -316,6 +328,7 @@ impl DanglingLinkKind {
         match self {
             DanglingLinkKind::LinkTargetMissing => "DANGLING_LINK_TARGET_MISSING",
             DanglingLinkKind::LinkNotRelated => "DANGLING_LINK_NOT_RELATED",
+            DanglingLinkKind::LinkTargetBuried => "DANGLING_LINK_TARGET_BURIED",
             DanglingLinkKind::RelationTargetMissing => "DANGLING_RELATION_TARGET_MISSING",
         }
     }
@@ -332,6 +345,7 @@ impl DanglingLinkKind {
     pub const ALL_CODES: &'static [&'static str] = &[
         "DANGLING_LINK_TARGET_MISSING",
         "DANGLING_LINK_NOT_RELATED",
+        "DANGLING_LINK_TARGET_BURIED",
         "DANGLING_RELATION_TARGET_MISSING",
     ];
 
@@ -343,6 +357,10 @@ impl DanglingLinkKind {
             }
             DanglingLinkKind::LinkNotRelated => {
                 "relate the two entities, so the body link is backed by a relationship row"
+            }
+            DanglingLinkKind::LinkTargetBuried => {
+                "restore the target (create it again under the same title), point the link at a \
+                 successor, or remove the wiki-link"
             }
             DanglingLinkKind::RelationTargetMissing => {
                 "remove the relationship row, or create the target entity"

@@ -31,6 +31,20 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
     if let Some(refusal) = cli_engine.base().mem_out_of_view(&args.id_or_query) {
         return Err(CliError::from_engine_op(refusal).into());
     }
+    // A buried id has left the graph the clusters are computed over.
+    // It is answered as buried, cited or not, before the lookup that
+    // would find its stub and before the fallback search that would
+    // call it not found or hand back some other entity.
+    if let Some(refusal) = cli_engine.base().buried_refusal(&id) {
+        // The engine's message ends without a full stop, and what
+        // follows is a sentence of its own.
+        let mut err = CliError::from_engine_op(refusal);
+        err.message = format!(
+            "{}. A buried entity has no cluster. Read its last body with `memstead entity <id>`.",
+            err.message
+        );
+        return Err(err.into());
+    }
     let outcome: ContextOutcome = match cli_engine {
         CliEngine::MemRepo(engine) => resolve_context_mem_repo(&engine, &id, ctx, &args)?,
         CliEngine::Filesystem(engine) => resolve_context_filesystem(&engine, &id, ctx, &args)?,
@@ -142,8 +156,9 @@ fn fuzzy_scope(query_text: &str) -> SearchScope {
     }
 }
 
-/// Print the not-found / ambiguous body, then return the typed miss
-/// disposition so the caller can build the recovery envelope. Returns
+/// Print the not-found / ambiguous body (text output only), then return
+/// the typed miss disposition so the caller can build the recovery
+/// envelope. Returns
 /// `None` when the search produced exactly one hit and the caller
 /// should proceed with that hit.
 fn handle_id_or_query_miss(
@@ -152,11 +167,11 @@ fn handle_id_or_query_miss(
     hits: &[memstead_base::SearchHit],
 ) -> anyhow::Result<Option<ContextOutcome>> {
     if hits.is_empty() {
-        let msg = format!("No entity found for: {query_text}");
-        if ctx.json {
-            print_json(&json!({ "found": false, "message": msg }))?;
-        } else {
-            print_markdown(&format!("_{msg}_"));
+        // With `--json` the refusal envelope is the one document the
+        // call prints: a second one before it made the output two JSON
+        // documents, which no JSON reader takes.
+        if !ctx.json {
+            print_markdown(&format!("_No entity found for: {query_text}_"));
         }
         return Ok(Some(ContextOutcome::NotFound {
             query: query_text.to_string(),
@@ -167,9 +182,9 @@ fn handle_id_or_query_miss(
             .iter()
             .map(|h| json!({ "id": h.id.to_string(), "title": &h.title }))
             .collect();
-        if ctx.json {
-            print_json(&json!({ "ambiguous": true, "candidates": &candidates }))?;
-        } else {
+        // With `--json` the candidates ride in the refusal envelope's
+        // details, the one document the call prints.
+        if !ctx.json {
             let mut lines = vec!["# Ambiguous match".to_string(), String::new()];
             for h in hits {
                 lines.push(format!("- {} — {}", h.id, h.title));

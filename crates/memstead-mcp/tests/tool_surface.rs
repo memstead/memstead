@@ -1713,7 +1713,7 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "target_path",
             "section",
             // The discriminator on a `dangling_links` entry (04/06): which
-            // of the three conditions this one is. `section` used to carry
+            // of the four conditions this one is. `section` used to carry
             // that job implicitly, by being null.
             "kind",
             "total",
@@ -1758,6 +1758,7 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "detail",
             "DANGLING_LINK_TARGET_MISSING",
             "DANGLING_LINK_NOT_RELATED",
+            "DANGLING_LINK_TARGET_BURIED",
             "DANGLING_RELATION_TARGET_MISSING",
             "UNRESOLVED_STUB",
             // An existing cross-mem edge the workspace grant table no longer

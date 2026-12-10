@@ -199,12 +199,13 @@ No stemming, no wildcards: expand a concept into keyword variants in `query.any`
 ```json
 {
   "id": "my-graph--idempotency",
+  "title": "Idempotency",
   "mem": "my-graph",
-  "type": "concept",
+  "entity_type": "concept",
   "origin": "first-party",
   "_hash": "f668d8042f4499ee",
   "_mem_schema": "default@1.3.0",
-  "_tokens": 117,
+  "_tokens": 57,
   "metadata": {
     "abstraction_level": "concrete",
     "created_date": "2026-07-02T21:13:14Z",
@@ -213,9 +214,7 @@ No stemming, no wildcards: expand a concept into keyword variants in `query.any`
   },
   "sections": {
     "definition": "An operation is idempotent when applying it twice has the same effect as applying it once.",
-    "explanation": "It matters for retries — a client can safely resend a request without double-applying it.",
-    "boundaries": "",
-    "significance": ""
+    "explanation": "It matters for retries — a client can safely resend a request without double-applying it."
   },
   "relationships": []
 }

@@ -1377,8 +1377,6 @@ fn labelling_support_blindness_shape_and_cross_mem() {
     assert!(md.contains("defeated_by: arg--undercutter"), "{md}");
     let env = crate::render::build_entity_envelope(
         &inference,
-        0,
-        None,
         None,
         None,
         crate::render::OriginClass::FirstParty,
@@ -1684,8 +1682,6 @@ fn signals_reads_thresholds_neighbour_filter_and_determinism() {
     assert!(md.contains("arg--obj-one"), "evidence ships: {md}");
     let env = crate::render::build_entity_envelope(
         &entity,
-        0,
-        None,
         None,
         None,
         crate::render::OriginClass::FirstParty,
