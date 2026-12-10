@@ -259,8 +259,9 @@ fn show_builtin(ctx: &CliContext, reference: &str) -> anyhow::Result<()> {
                     }
                     None => {
                         return Err(CliError::from_engine_op(
-                            memstead_base::EngineError::unknown_builtin_schema(
+                            memstead_base::EngineError::unknown_schema_among(
                                 &schema_ref.as_display(),
+                                workspace_installed_names(ctx),
                             ),
                         )
                         .into());
@@ -323,21 +324,7 @@ fn workspace_installed_schema(
     ctx: &CliContext,
     schema_ref: &SchemaRef,
 ) -> Result<Option<std::sync::Arc<memstead_schema::Schema>>, memstead_base::EngineError> {
-    let Some((_, root)) = ctx.store_shape() else {
-        return Ok(None);
-    };
-    let folder = root.join(".memstead").join("schemas");
-    let (mut schemas, mut failed) =
-        memstead_base::engine::boot::load_workspace_schemas_with_failures(Some(folder.as_path()));
-    use memstead_base::WorkspaceStoreAdapter as _;
-    let mounts = memstead_base::FileWorkspaceStore::new()
-        .load(&root)
-        .map(|workspace| workspace.mounts)
-        .unwrap_or_default();
-    let mut from_refs =
-        memstead_git_branch::mem_repo_schemas::read_workspace_ref_schemas(&root, &mounts);
-    schemas.append(&mut from_refs.schemas);
-    failed.append(&mut from_refs.failed);
+    let (schemas, failed) = workspace_installed_schemas(ctx);
     let found = schemas.into_iter().find(|schema| {
         let (name, version) = schema.id();
         name == schema_ref.name && version == schema_ref.version
@@ -353,6 +340,42 @@ fn workspace_installed_schema(
         ));
     }
     Ok(found)
+}
+
+/// The names of the schema packages installed in the workspace, for
+/// the roster a refused read carries.
+fn workspace_installed_names(ctx: &CliContext) -> Vec<String> {
+    workspace_installed_schemas(ctx)
+        .0
+        .iter()
+        .map(|schema| schema.manifest.name.clone())
+        .collect()
+}
+
+/// Every schema package the workspace's stores hold and load, and the
+/// ones they hold and cannot load. Empty outside a workspace.
+fn workspace_installed_schemas(
+    ctx: &CliContext,
+) -> (
+    Vec<std::sync::Arc<memstead_schema::Schema>>,
+    Vec<memstead_base::engine::boot::FailedSchemaPackage>,
+) {
+    let Some((_, root)) = ctx.store_shape() else {
+        return (Vec::new(), Vec::new());
+    };
+    let folder = root.join(".memstead").join("schemas");
+    let (mut schemas, mut failed) =
+        memstead_base::engine::boot::load_workspace_schemas_with_failures(Some(folder.as_path()));
+    use memstead_base::WorkspaceStoreAdapter as _;
+    let mounts = memstead_base::FileWorkspaceStore::new()
+        .load(&root)
+        .map(|workspace| workspace.mounts)
+        .unwrap_or_default();
+    let mut from_refs =
+        memstead_git_branch::mem_repo_schemas::read_workspace_ref_schemas(&root, &mounts);
+    schemas.append(&mut from_refs.schemas);
+    failed.append(&mut from_refs.failed);
+    (schemas, failed)
 }
 
 /// What a package declares, for a package that ships no README: its

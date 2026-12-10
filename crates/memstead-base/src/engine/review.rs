@@ -179,9 +179,11 @@ impl Engine {
                 // Format-level validation (existence is not required:
                 // any parseable instant is a legal `since`), by the
                 // reader `changes_since` uses, so the two take the same
-                // cursors, and refused in the folder cursor's own words.
+                // cursors, and refused in the words of a mark: the changes
+                // read's sentence offers the empty string, which a mark
+                // refuses.
                 crate::ops::changes::canonical_folder_cursor(target).ok_or_else(|| {
-                    EngineError::InvalidTimestampCursor {
+                    EngineError::InvalidReviewMark {
                         mem: mem_name.to_string(),
                         since: target.to_string(),
                     }

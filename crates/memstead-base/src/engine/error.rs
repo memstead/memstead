@@ -1581,6 +1581,16 @@ pub enum EngineError {
         "changes cursor '{since}' is not an RFC3339 timestamp — on mem '{mem}' pass the `since` a prior changes read returned (the ledger's latest `ts`; `memstead changes` on the command line, `memstead_changes_since` over MCP), or the empty string / empty-tree sentinel to read from the beginning. A mutation's `write_id` is an identity, not a cursor"
     )]
     InvalidTimestampCursor { mem: String, since: String },
+    /// `memstead review-mark set` on a folder-backed mem was given a
+    /// state that is not an RFC3339 timestamp. The same code and details
+    /// as a refused changes cursor, in the words of the mark: the changes
+    /// read's sentence offers the empty string and the empty-tree
+    /// sentinel, which read a history from its beginning and name no
+    /// state a review could have covered, so a mark refuses both.
+    #[error(
+        "review mark '{since}' is not an RFC3339 timestamp: on mem '{mem}' pass the head `memstead review-mark list` shows for it, or the `head` a `memstead changes` read returned (a mem nothing was written to yet has no state to mark). `memstead review-mark clear` removes a mark"
+    )]
+    InvalidReviewMark { mem: String, since: String },
     /// `review_mark_diff` was called on a mem with no review mark set.
     /// Marklessness is a first-class, known-from-the-roster state — the
     /// diff surface refuses typed rather than silently equating "no
@@ -2005,6 +2015,7 @@ impl EngineError {
             EngineError::RenameSimilarityOutOfRange { .. } => "INVALID_INPUT",
             EngineError::InvalidChangesCursor { .. } => "INVALID_CURSOR",
             EngineError::InvalidTimestampCursor { .. } => "INVALID_CURSOR",
+            EngineError::InvalidReviewMark { .. } => "INVALID_CURSOR",
             EngineError::ReviewMarkNotSet { .. } => "REVIEW_MARK_NOT_SET",
             EngineError::MemConfigIncomplete { .. } => "MEM_CONFIG_INCOMPLETE",
             EngineError::MountUnbacked { .. } => "MOUNT_UNBACKED",
@@ -2856,6 +2867,10 @@ impl EngineError {
                 "allowed_range": [allowed_min, allowed_max],
             }),
             EngineError::InvalidTimestampCursor { mem, since } => serde_json::json!({
+                "mem": mem,
+                "since": since,
+            }),
+            EngineError::InvalidReviewMark { mem, since } => serde_json::json!({
                 "mem": mem,
                 "since": since,
             }),
@@ -3931,10 +3946,19 @@ impl EngineError {
     /// (a command that installs or reads a package needs no engine), with
     /// the built-in names.
     pub fn unknown_builtin_schema(name: &str) -> EngineError {
+        EngineError::unknown_schema_among(name, Vec::new())
+    }
+
+    /// `SCHEMA_NOT_FOUND` for a ref no source resolves, raised without
+    /// an engine by a caller that read the workspace's schema stores
+    /// itself: the built-in names and the names of the packages those
+    /// stores hold, the list an engine over the same workspace gives.
+    pub fn unknown_schema_among(name: &str, installed: Vec<String>) -> EngineError {
         let mut available: Vec<String> = memstead_schema::SchemaRegistry::builtin()
             .identities()
             .into_iter()
             .map(|(n, _)| n)
+            .chain(installed)
             .collect();
         available.sort();
         available.dedup();

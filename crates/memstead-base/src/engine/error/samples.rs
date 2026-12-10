@@ -150,6 +150,7 @@ variant_tags!(
         RenameSimilarityOutOfRange,
         InvalidChangesCursor,
         InvalidTimestampCursor,
+        InvalidReviewMark,
         ReviewMarkNotSet,
         MemConfigIncomplete,
         MountUnbacked,
@@ -1212,6 +1213,13 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
         (
             "InvalidTimestampCursor".into(),
             EngineError::InvalidTimestampCursor {
+                mem: s("specs"),
+                since: s("zzz"),
+            },
+        ),
+        (
+            "InvalidReviewMark".into(),
+            EngineError::InvalidReviewMark {
                 mem: s("specs"),
                 since: s("zzz"),
             },

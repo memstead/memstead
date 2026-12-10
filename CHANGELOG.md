@@ -173,6 +173,28 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   not found through the other), and a candidate was listed once per
   mount name. An id of a mounted mem is now searched by its path
   within that mem; any other text is searched as before.
+- **`memstead schema <ref>` for a ref no source holds lists the
+  installed packages.** The refusal's `details.available`, which the
+  command line prints as the list of schemas to choose from, named the
+  built-in schemas alone there, while
+  `memstead_schema` listed the packages installed in the workspace
+  too. Both now carry the same list.
+- **A refused `review-mark set` recommends nothing a mark refuses.**
+  On a folder mem a state that is no timestamp was refused in the
+  sentence of a changes cursor, which offers the empty string and the
+  empty-tree sentinel; `review-mark set` refuses both. The refusal
+  (`INVALID_CURSOR`, details unchanged) now names the head
+  `memstead review-mark list` shows and `memstead review-mark clear`,
+  and says that a mem nothing was written to has no state to mark.
+- **The reload report says what `mems_quarantined` lists.** The field
+  of a full reload names the mems that refresh took out of service. A
+  one-shot `memstead reload --full` boots with a broken mem already out
+  of service and reports an empty list, which read as "none
+  quarantined". The help of `--full` and the tool's parameter text now
+  say so and point to health. The description of `memstead_reload`
+  named a retired report field (`mem_removals_skipped`) and said a
+  removed mem leaves the roster only on restart; it now lists the
+  fields the report has (`mems_unmounted`, `mems_quarantined`).
 - **The overview lists a cluster's members in one order.** The member
   list of a cluster came out in the iteration order of a hash map, so
   `overview --include community_members` read differently from call to

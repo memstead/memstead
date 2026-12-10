@@ -1187,6 +1187,14 @@ fn a_refused_cursor_names_a_command_the_binary_has() {
         message.contains("is not an RFC3339 timestamp") && !message.contains("commit"),
         "{mark}"
     );
+    // It recommends nothing a mark refuses: the changes read's sentence
+    // offers the empty string, and a mark set to it is refused alike.
+    assert!(
+        !message.contains("empty string") && message.contains("`memstead review-mark list`"),
+        "{mark}"
+    );
+    let empty = refusal(tmp.path(), &["review-mark", "set", "notes", ""]);
+    assert_eq!(empty["code"], "INVALID_CURSOR", "{empty}");
     // The same sentence reaches an MCP caller.
     let over_mcp = mcp(
         tmp.path(),

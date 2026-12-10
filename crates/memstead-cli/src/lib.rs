@@ -304,6 +304,7 @@ impl CliError {
             | EmptyUpdate { .. }
             | InvalidChangesCursor { .. }
             | InvalidTimestampCursor { .. }
+            | InvalidReviewMark { .. }
             | ReviewMarkNotSet { .. }
             | InvalidAnchor { .. }
             | UnterminatedFenceInStoredBody { .. } => ExitKind::Validation,

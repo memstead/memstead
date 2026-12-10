@@ -33,6 +33,9 @@ pub struct Args {
     /// full=true`. (Mostly useful against a live server via MCP; in a
     /// fresh CLI process boot already sees everything — the flag
     /// exists for parity and for exercising the refresh path.)
+    /// The report's `mems_quarantined` lists the mems this refresh
+    /// took out of service; a mem that boot already found out of
+    /// service is not repeated there, `memstead health` names it.
     #[arg(long, conflicts_with = "mem")]
     pub full: bool,
 }

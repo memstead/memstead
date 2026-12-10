@@ -219,8 +219,11 @@ pub struct FullRefreshReport {
     /// atomically, no longer served (applied since 2026-09-02; the former
     /// `mem_removals_skipped` reported them as left live until restart).
     pub mems_unmounted: Vec<String>,
-    /// Roster entries that failed to mount and sit on the quarantine
-    /// roster with their reason.
+    /// Roster entries this refresh took out of service: they failed to
+    /// mount and sit on the quarantine roster with their reason. A mem
+    /// that was out of service before the refresh is not repeated, so
+    /// a one-shot process, which boots with the mem already
+    /// quarantined, reports an empty list while health names the mem.
     pub mems_quarantined: Vec<String>,
     /// Per-item failures: a source or mount that failed to refresh.
     /// Failed items never surface as newly available; the others

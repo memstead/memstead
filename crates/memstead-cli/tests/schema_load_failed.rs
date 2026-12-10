@@ -1619,3 +1619,36 @@ fn every_operation_that_names_a_mem_out_of_service_answers_for_that_mem() {
     );
     assert!(note(&ws, "notes", "Written beside").status.success());
 }
+
+/// A read by a ref no source holds carries the names a ref could take:
+/// the built-ins and the packages installed in the workspace, the same
+/// list on the command line as over MCP. The command line listed the
+/// built-ins alone.
+#[test]
+fn a_read_by_an_absent_ref_lists_the_installed_packages_on_both_surfaces() {
+    let root = TempDir::new().unwrap();
+    let repo = root.path().join("repo");
+    repo_workspace(&repo);
+    let folder = folder_workspace(&root.path().join("folder-root-of"));
+
+    for (ws, installed) in [(&repo, vec!["gears", "widgets"]), (&folder, vec!["gears"])] {
+        let cli = refusal(ws, &["schema", "nowhere@1.0.0"]);
+        let mcp = mcp_refused(ws, "memstead_schema", json!({ "name": "nowhere@1.0.0" }));
+        assert_not_found_without_a_fault(&cli);
+        assert_not_found_without_a_fault(&mcp);
+        let names = |envelope: &Value| -> Vec<String> {
+            envelope["details"]["available"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{envelope}"))
+                .iter()
+                .map(|name| name.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names(&cli), names(&mcp), "{cli}\n{mcp}");
+        for name in installed.iter().chain(&["default"]) {
+            assert!(names(&cli).iter().any(|n| n == name), "{name}: {cli}");
+        }
+        // Outside the installed packages nothing is invented.
+        assert!(!names(&cli).iter().any(|n| n == "nowhere"), "{cli}");
+    }
+}
