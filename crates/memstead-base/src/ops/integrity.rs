@@ -408,11 +408,12 @@ pub fn consistency_findings(
     mem: &str,
     grant_allows: &dyn Fn(&str, &str) -> bool,
     target_mounted: &dyn Fn(&str) -> bool,
+    within: &dyn Fn(&str, crate::entity::EntityId) -> crate::entity::EntityId,
 ) -> Vec<IntegrityFinding> {
     let mut findings = Vec::new();
     let mut dangling_reported: std::collections::HashSet<(String, String)> =
         std::collections::HashSet::new();
-    for link in super::health::collect_dangling_links(store, Some(mem)) {
+    for link in super::health::collect_dangling_links_within(store, Some(mem), within) {
         dangling_reported.insert((link.from.to_string(), link.target_id.to_string()));
         findings.push(IntegrityFinding {
             id: link.from.to_string(),

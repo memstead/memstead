@@ -243,6 +243,42 @@ impl Engine {
             .find_map(|gitdir| (ops.collect_ref_schema_source)(gitdir, pin).ok().flatten())
     }
 
+    /// Refuse an export of a mount whose storage does not exist: the
+    /// branch, the folder or the archive file it names. Such a mount
+    /// lists no entity, and an archive or a document of it would be
+    /// made from nothing. Every export format asks this first. A mount
+    /// whose storage exists and holds no entity is not refused: an
+    /// empty mem exports as one.
+    pub fn refuse_export_of_unbacked_mount(&self, mem_name: &str) -> Result<(), EngineError> {
+        let mount = self
+            .mounts
+            .iter()
+            .find(|m| m.mount.mem == mem_name)
+            .ok_or_else(|| self.unknown_mem_error(mem_name))?;
+        if mount
+            .backend
+            .storage_present()
+            .map_err(EngineError::Backend)?
+        {
+            return Ok(());
+        }
+        use crate::ops::MountUnbackedReason;
+        let (reason, location) = match &mount.mount.storage {
+            MountStorage::GitBranch { branch, .. } => {
+                (MountUnbackedReason::MissingRef, branch.clone())
+            }
+            MountStorage::Folder { path } | MountStorage::Archive { path } => {
+                (MountUnbackedReason::MissingPath, path.display().to_string())
+            }
+            MountStorage::InMemory => return Ok(()),
+        };
+        Err(EngineError::MountUnbacked {
+            mem: mem_name.to_string(),
+            reason: reason.as_str().to_string(),
+            location,
+        })
+    }
+
     pub fn export_mem(
         &self,
         mem_name: &str,
@@ -253,6 +289,7 @@ impl Engine {
             .iter()
             .find(|m| m.mount.mem == mem_name)
             .ok_or_else(|| self.unknown_mem_error(mem_name))?;
+        self.refuse_export_of_unbacked_mount(mem_name)?;
         let config = self.mem_config_for(mem_name).ok_or_else(|| {
             EngineError::InvalidInput(format!(
                 "mem '{mem_name}' has no loaded MemConfig — cannot export"
@@ -326,7 +363,16 @@ impl Engine {
                 let provenance_bytes = provenance.to_archive_bytes().ok();
                 // Source the anchors sidecar from the branch tip — symmetric
                 // with the bytes-export path so the disk `.mem` carries anchors.
-                let anchors_bytes = mount.backend.read_anchors_sidecar().ok().flatten();
+                let anchors_bytes = mount
+                    .backend
+                    .read_anchors_sidecar()
+                    .ok()
+                    .flatten()
+                    // An archive is named after the mount asked for: its
+                    // anchor rows carry that name too.
+                    .map(|bytes| {
+                        crate::anchor::AnchorSidecar::bytes_under_the_name(bytes, mem_name)
+                    });
                 // The sealed check records come from the workspace ledger
                 // the engine holds, each with the independence reading the
                 // engine derives; the hook only places the member.
@@ -339,6 +385,7 @@ impl Engine {
                 (hook.export)(
                     gitdir,
                     branch,
+                    &self.mount_names_of_the_branch(mem_name)[1..],
                     mem_name,
                     config,
                     output_path,

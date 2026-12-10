@@ -48,6 +48,7 @@ impl Engine {
         let Ok(sc) = crate::anchor::AnchorSidecar::from_bytes(&bytes) else {
             return Default::default();
         };
+        let sc = sc.under_the_name(mem);
         sc.entities
             .iter()
             .filter(|(_, rows)| !rows.is_empty())
@@ -103,7 +104,7 @@ impl Engine {
                 id.mem()
             ))
         })?;
-        Ok(sidecar.get(id.as_ref()).to_vec())
+        Ok(sidecar.under_the_name(id.mem()).get(id.as_ref()).to_vec())
     }
 
     pub fn entity_anchors(&self, id: &EntityId) -> Vec<crate::anchor::Anchor> {
@@ -114,7 +115,7 @@ impl Engine {
             return Vec::new();
         };
         match crate::anchor::AnchorSidecar::from_bytes(&bytes) {
-            Ok(sc) => sc.get(id.as_ref()).to_vec(),
+            Ok(sc) => sc.under_the_name(id.mem()).get(id.as_ref()).to_vec(),
             // Deliberate degrade-to-empty for the read path; a caller that
             // must not confuse "unreadable" with "none" checks
             // [`Self::anchors_sidecar_error`] first.
@@ -513,6 +514,7 @@ impl Engine {
             let Ok(sc) = crate::anchor::AnchorSidecar::from_bytes(&bytes) else {
                 continue;
             };
+            let sc = sc.under_the_name(&mount.mount.mem);
             // Source-dialect anchors reference the same
             // artifact under its pointer-joined workspace form — match both.
             let source_roots = self.anchor_source_roots(&mount.mount.mem);
@@ -603,6 +605,7 @@ impl Engine {
         let Ok(sc) = crate::anchor::AnchorSidecar::from_bytes(&bytes) else {
             return Vec::new();
         };
+        let sc = sc.under_the_name(mem);
         let mut out = Vec::new();
         let source_roots = self.anchor_source_roots(mem);
         for (eid, anchors) in &sc.entities {

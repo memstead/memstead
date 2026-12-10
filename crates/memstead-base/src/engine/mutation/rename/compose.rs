@@ -53,6 +53,9 @@ impl Engine {
         // full-id stays full-id — just retargeted to the new slug.
         let old_slug = id.name().to_string();
         let new_slug_owned = new_slug.clone();
+        // A link to the entity may spell any name its branch is
+        // mounted under; each spelling is retargeted and kept.
+        let names = self.mount_names_of_the_branch(mem);
         for body in next.sections.values_mut() {
             let (rewritten, count) = crate::entity::wikilink_rewrite::rewrite_bare_slug(
                 body,
@@ -62,14 +65,16 @@ impl Engine {
             if count > 0 {
                 *body = rewritten;
             }
-            let (rewritten, count) = crate::entity::wikilink_rewrite::rewrite_cross_mem_slug(
-                body,
-                mem,
-                &old_slug,
-                &new_slug_owned,
-            );
-            if count > 0 {
-                *body = rewritten;
+            for name in &names {
+                let (rewritten, count) = crate::entity::wikilink_rewrite::rewrite_cross_mem_slug(
+                    body,
+                    name,
+                    &old_slug,
+                    &new_slug_owned,
+                );
+                if count > 0 {
+                    *body = rewritten;
+                }
             }
         }
 
@@ -105,6 +110,9 @@ impl Engine {
         let (id, new_id, mem) = (&validated.id, &validated.new_id, &validated.mem);
         let old_slug = id.name().to_string();
         let new_slug_owned = validated.derivation.slug.clone();
+        // A link to the entity may spell any name its branch is
+        // mounted under; each spelling is retargeted and kept.
+        let names = self.mount_names_of_the_branch(mem);
         let (same_mem_ids, cross_mem_write_ids) = (&referrers.same_mem, &referrers.cross_mem_write);
         let schema = self
             .schemas
@@ -146,14 +154,17 @@ impl Engine {
                 // full-id form `[[<mem>--<slug>]]` to point at the
                 // renaming entity — covered by the cross-mem helper
                 // which matches the `--` and `:` separator forms.
-                let (rewritten, count) = crate::entity::wikilink_rewrite::rewrite_cross_mem_slug(
-                    body,
-                    mem,
-                    &old_slug,
-                    &new_slug_owned,
-                );
-                if count > 0 {
-                    *body = rewritten;
+                for name in &names {
+                    let (rewritten, count) =
+                        crate::entity::wikilink_rewrite::rewrite_cross_mem_slug(
+                            body,
+                            name,
+                            &old_slug,
+                            &new_slug_owned,
+                        );
+                    if count > 0 {
+                        *body = rewritten;
+                    }
                 }
             }
             // Do NOT bump the referrer's `auto_timestamp` fields. A
@@ -209,8 +220,12 @@ impl Engine {
             let before_sections = referrer.sections.clone();
             let mut next_ref = referrer.clone();
             for rel in next_ref.relationships.iter_mut() {
-                if rel.target == *id {
-                    rel.target = new_id.clone();
+                // A peer's row may name the entity under any name its
+                // branch is mounted under; the row keeps the name.
+                if rel.target.path() == id.path()
+                    && names.iter().any(|name| name == rel.target.mem())
+                {
+                    rel.target = crate::entity::EntityId::new(rel.target.mem(), new_id.path());
                 }
             }
             // Cross-mem referrers reference the renaming entity
@@ -219,14 +234,17 @@ impl Engine {
             // form is reserved for same-mem refs and never appears
             // here.
             for body in next_ref.sections.values_mut() {
-                let (rewritten, count) = crate::entity::wikilink_rewrite::rewrite_cross_mem_slug(
-                    body,
-                    mem,
-                    &old_slug,
-                    &new_slug_owned,
-                );
-                if count > 0 {
-                    *body = rewritten;
+                for name in &names {
+                    let (rewritten, count) =
+                        crate::entity::wikilink_rewrite::rewrite_cross_mem_slug(
+                            body,
+                            name,
+                            &old_slug,
+                            &new_slug_owned,
+                        );
+                    if count > 0 {
+                        *body = rewritten;
+                    }
                 }
             }
             // A cross-mem Write peer is a referrer too — preserve its

@@ -12,6 +12,9 @@ impl Engine {
     ) -> Result<ResolvedRelate, EngineError> {
         let mut args = args;
         let source_mem = args.source.mem().to_string();
+        // A target spelled with another name the source's branch is
+        // mounted under is a target within the source's mem.
+        args.target = self.target_within_the_branch(&source_mem, args.target.clone());
         let target_mem = args.target.mem().to_string();
 
         // Target-id grammar gate (shared helper, also called from

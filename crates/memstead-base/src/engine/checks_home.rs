@@ -380,6 +380,47 @@ impl Engine {
         names
     }
 
+    /// Whether `other` is a name this workspace mounts `mem`'s branch
+    /// under: `mem` itself, or a second mount of the same branch.
+    pub(crate) fn names_the_branch_of(&self, mem: &str, other: &str) -> bool {
+        if mem == other {
+            return true;
+        }
+        let branch_of = |name: &str| {
+            self.mounts
+                .iter()
+                .find(|m| m.mount.mem == name)
+                .and_then(|m| match &m.mount.storage {
+                    MountStorage::GitBranch { gitdir, branch } => Some((gitdir, branch)),
+                    _ => None,
+                })
+        };
+        match (branch_of(mem), branch_of(other)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The id a link or relation target has within `mem`. One branch
+    /// may be mounted under more than one name, and an entity may spell
+    /// a target of its own branch with any of them: such a target is a
+    /// target within the mem, read under the name the entity is read
+    /// under. Every other target is returned as given.
+    pub(crate) fn target_within_the_branch(
+        &self,
+        mem: &str,
+        target: crate::EntityId,
+    ) -> crate::EntityId {
+        if target.mem() != mem
+            && !target.mem().is_empty()
+            && self.names_the_branch_of(mem, target.mem())
+        {
+            crate::EntityId::new(mem, target.path())
+        } else {
+            target
+        }
+    }
+
     /// The rows this workspace sees for `mem`: its ledger file beside the
     /// rows the mem's store holds. Rows the ledger file holds under
     /// another name this workspace mounts the same branch under are the

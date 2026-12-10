@@ -301,7 +301,8 @@ impl Engine {
         // runs against the *full* post-mutation state (not just the
         // delta), so a mutation that leaves an existing unbacked link
         // in place still fails — forcing cleanup of historical drift.
-        let missing = super::super::scan_wikilinks_without_relation(&next, &undeclared_targets)?;
+        let missing =
+            super::super::scan_wikilinks_without_relation(self, &next, &undeclared_targets)?;
         if !missing.is_empty() {
             return Err(EngineError::WikiLinkWithoutRelation {
                 from_id: id.to_string(),

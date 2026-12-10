@@ -152,6 +152,7 @@ variant_tags!(
         InvalidTimestampCursor,
         ReviewMarkNotSet,
         MemConfigIncomplete,
+        MountUnbacked,
         MissingRequiredDescription,
         DescriptionNotPermitted,
         RelationManualAuthoringForbidden,
@@ -1224,6 +1225,14 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
             EngineError::MemConfigIncomplete {
                 mem: s("specs"),
                 missing_fields: v(&["version"]),
+            },
+        ),
+        (
+            "MountUnbacked".into(),
+            EngineError::MountUnbacked {
+                mem: s("specs"),
+                reason: s("missing_ref"),
+                location: s("refs/heads/specs"),
             },
         ),
         (

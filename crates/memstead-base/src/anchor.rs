@@ -2071,6 +2071,58 @@ impl AnchorSidecar {
         Ok(sidecar)
     }
 
+    /// The document as the mem `mem` reads it. A sidecar lies in one
+    /// mem's storage and every row in it belongs to an entity of that
+    /// mem; the key carries the name the row was written through, which
+    /// is another name wherever the branch is mounted under a second
+    /// one. Each key is read by its path under `mem`, and the rows of
+    /// two spellings of one entity are one list. A document whose keys
+    /// all carry `mem` comes back as it is.
+    pub fn under_the_name(mut self, mem: &str) -> Self {
+        let own = |key: &str| crate::EntityId(key.to_string()).mem() == mem;
+        if self.entities.keys().all(|key| own(key)) {
+            return self;
+        }
+        let mut entities: BTreeMap<String, Vec<Anchor>> = BTreeMap::new();
+        // Rows under the mem's own name first, so their order stands.
+        let (kept, moved): (Vec<_>, Vec<_>) = std::mem::take(&mut self.entities)
+            .into_iter()
+            .partition(|(key, _)| own(key));
+        for (key, anchors) in kept {
+            entities.insert(key, anchors);
+        }
+        for (key, anchors) in moved {
+            let id = crate::EntityId(key);
+            let rows = entities
+                .entry(crate::EntityId::new(mem, id.path()).0)
+                .or_default();
+            for anchor in anchors {
+                if !rows.contains(&anchor) {
+                    rows.push(anchor);
+                }
+            }
+        }
+        self.entities = entities;
+        self
+    }
+
+    /// [`Self::under_the_name`] over stored bytes, for a caller that
+    /// hands the document on as bytes (an export). Bytes that do not
+    /// parse, and a document that needs no change, come back as given.
+    pub fn bytes_under_the_name(bytes: Vec<u8>, mem: &str) -> Vec<u8> {
+        match Self::from_bytes(&bytes) {
+            Ok(sidecar) => {
+                let read = sidecar.clone().under_the_name(mem);
+                if read == sidecar {
+                    bytes
+                } else {
+                    read.to_bytes()
+                }
+            }
+            Err(_) => bytes,
+        }
+    }
+
     /// The version this document's rows require: [`ANCHOR_SIDECAR_SPAN_VERSION`]
     /// once any row carries a quoted `span` or a `pinned` hash source (the
     /// two things an engine reading only versions 1 and 2 cannot

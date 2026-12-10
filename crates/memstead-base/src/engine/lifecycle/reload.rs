@@ -308,6 +308,21 @@ impl Engine {
         use crate::engine::{SetSchemaOutcome, SetSchemaResult};
         self.quarantined[q_idx].mount.schema = Some(target.clone());
         self.quarantined[q_idx].mount.migration_target = None;
+        // One branch may be mounted under more than one name, and the
+        // pin is the branch's: the other names it is out of service
+        // under take the pin in the same act and are attached again
+        // after the subject.
+        let storage = self.quarantined[q_idx].mount.storage.clone();
+        let mut other_names: Vec<String> = Vec::new();
+        if matches!(storage, crate::workspace::MountStorage::GitBranch { .. }) {
+            for q in self.quarantined.iter_mut() {
+                if q.mount.mem != mem && q.mount.storage == storage {
+                    q.mount.schema = Some(target.clone());
+                    q.mount.migration_target = None;
+                    other_names.push(q.mount.mem.clone());
+                }
+            }
+        }
         if let Some(backend) = backend {
             let ctx = self.session_commit_context(Some("set_mem_schema"), None);
             let _ = bump_backend_schema_pin(backend, target, &ctx);
@@ -318,6 +333,11 @@ impl Engine {
         // reports that failure, because a repair that leaves the mem out
         // of service did not repair it.
         self.reattach_quarantined_mem(mem)?;
+        // Another name that stays out of service keeps its own fresh
+        // reason on the roster; the call answers for its subject.
+        for name in other_names {
+            let _ = self.reattach_quarantined_mem(&name);
+        }
         // The below-gate repair path validated nothing, so it stamps
         // nothing: the marker reports what the last validated mutation
         // stamped (read from the re-attached mount when the repair

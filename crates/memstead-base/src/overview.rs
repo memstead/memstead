@@ -695,9 +695,10 @@ pub fn compose_overview(
         crate::graph::community::aggregate_bridges(engine.store(), output, mem_filter.as_deref()),
     )
     .unwrap_or(serde_json::Value::Array(Vec::new()));
-    let dangling_links_component = serde_json::to_value(
-        crate::ops::health::collect_dangling_links(engine.store(), mem_filter.as_deref()),
-    )
+    let dangling_links_component = serde_json::to_value(crate::ops::health::dangling_links(
+        engine,
+        mem_filter.as_deref(),
+    ))
     .unwrap_or(serde_json::Value::Array(Vec::new()));
 
     // --- Costs ---
@@ -1103,6 +1104,16 @@ pub fn compose_overview(
                 // discovery manifest (`memstead-authority.json`) telling
                 // one story.
                 match engine.mem_origin_class(name) {
+                    // First-party without a declaration: a read-only
+                    // name of a branch this workspace writes under
+                    // another name.
+                    crate::render::OriginClass::FirstParty
+                        if !engine.mem_origin_is_declared(name) =>
+                    {
+                        md.push_str(
+                            "- **Origin:** first-party (this workspace writes the same branch under another mount name)\n",
+                        )
+                    }
                     crate::render::OriginClass::FirstParty => md.push_str(
                         "- **Origin:** first-party (deployment-vouched — served by the authority that authored it)\n",
                     ),

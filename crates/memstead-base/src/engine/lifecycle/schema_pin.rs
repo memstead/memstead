@@ -123,6 +123,23 @@ impl Engine {
         // mutation a read-only mount must be able to refuse like any
         // other. Judged on the roster as it stands now.
         let (mount_idx, _roster_notice) = self.writable_mount_on_current_roster(mem)?;
+        // One branch may be mounted under more than one name, and the
+        // pin is the branch's: every name's mount record and served
+        // schema move in the same act, whichever name the call came
+        // through and whatever capability the other names carry.
+        let every_name: Vec<usize> = {
+            let names = self.mount_names_of_the_branch(mem);
+            self.mounts
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| names.contains(&m.mount.mem))
+                .map(|(idx, _)| idx)
+                .collect()
+        };
+        // The rows are judged as the roster file holds them now: a pin
+        // another process moved since this engine read the roster is
+        // the row's pin.
+        self.adopt_roster_pins(&every_name);
 
         // The requested target must resolve before anything else —
         // an unknown ref is an error, not a migration into nowhere.
@@ -165,7 +182,16 @@ impl Engine {
         // in flight; an in-flight target falls through to the
         // conformance gate that completes it.
         if served_pin.as_ref() == Some(target) && in_flight.is_none() {
-            if current_pin.as_ref() == Some(target) {
+            let every_name_holds_it = every_name.iter().all(|&idx| {
+                let mount = &self.mounts[idx].mount;
+                mount.schema.as_ref() == Some(target)
+                    && mount.migration_target.is_none()
+                    && self.schemas.get(mount.mem.as_str()).is_some_and(|s| {
+                        let (name, version) = s.id();
+                        memstead_schema::SchemaRef::new(name, version) == *target
+                    })
+            });
+            if current_pin.as_ref() == Some(target) && every_name_holds_it {
                 return Ok(SetSchemaOutcome {
                     mem: mem.to_string(),
                     schema_pin: current_pin_display,
@@ -175,8 +201,7 @@ impl Engine {
                     stamped_schema: self.stamped_schema_of(mount_idx),
                 });
             }
-            self.mounts[mount_idx].mount.schema = Some(target.clone());
-            self.mounts[mount_idx].mount.migration_target = None;
+            self.serve_schema_on_every_name(&every_name, &target_schema, Some(target), None);
             self.persist_state()?;
             return Ok(SetSchemaOutcome {
                 mem: mem.to_string(),
@@ -209,9 +234,7 @@ impl Engine {
             // silently reverted on the next process boot for any
             // config-present mem.
             self.persist_mem_schema_pin(mount_idx, target)?;
-            self.mounts[mount_idx].mount.schema = Some(target.clone());
-            self.mounts[mount_idx].mount.migration_target = None;
-            self.schemas_insert(mem.to_string(), target_schema);
+            self.serve_schema_on_every_name(&every_name, &target_schema, Some(target), None);
             self.invalidate_communities();
             // The index field set derives from the pinned schema — the
             // schema-switch staleness the whole-map drop used to mask:
@@ -244,10 +267,9 @@ impl Engine {
         } else {
             SetSchemaResult::MigrationStarted
         };
-        self.mounts[mount_idx].mount.migration_target = Some(target.clone());
         // Writes validate against the target from this point on —
         // the load-bearing dual-pin semantic.
-        self.schemas_insert(mem.to_string(), target_schema);
+        self.serve_schema_on_every_name(&every_name, &target_schema, None, Some(target));
         self.invalidate_communities();
         // Same field-set dependency as the atomic-switch branch above.
         self.invalidate_search_indexes();
@@ -263,6 +285,28 @@ impl Engine {
             findings,
             stamped_schema: self.stamped_schema_of(mount_idx),
         })
+    }
+
+    /// Lay a pin move on every mount name of a branch: the served
+    /// schema, and on each mount record the settled pin (`settled`) or
+    /// the migration target (`migrating`). A settled pin clears the
+    /// record's migration target; a started migration leaves the
+    /// record's settled pin as it stands.
+    fn serve_schema_on_every_name(
+        &mut self,
+        every_name: &[usize],
+        schema: &std::sync::Arc<memstead_schema::Schema>,
+        settled: Option<&memstead_schema::SchemaRef>,
+        migrating: Option<&memstead_schema::SchemaRef>,
+    ) {
+        for &idx in every_name {
+            if let Some(pin) = settled {
+                self.mounts[idx].mount.schema = Some(pin.clone());
+            }
+            self.mounts[idx].mount.migration_target = migrating.cloned();
+            let name = self.mounts[idx].mount.mem.clone();
+            self.schemas_insert(name, schema.clone());
+        }
     }
 
     /// The resolved schema the mem's mutation stamp names, from the

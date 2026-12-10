@@ -9,6 +9,72 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+- **A branch under two mount names is one mem for links and relations.**
+  Where one branch is mounted under a second name, a body link or a
+  relation target spelled with either name is a target within the mem,
+  on create, update, relate and their batches. Before, a link spelled
+  with the other name was booked as an edge into another mem: removing
+  the link through the other name left its relation behind, the
+  dangling scan of `health` and `overview` read the link as
+  `DANGLING_LINK_NOT_RELATED`, and a relation could be removed while a
+  body link to its target stood. A rename through either name now
+  rewrites the links and relation rows of every referrer whichever name
+  they cite, a referrer in another mem keeps the name it cites, and the
+  cross-mem policy is judged by that name. Stored bodies are not
+  rewritten to one name: the body is the author's text. A relation row
+  an older version stored under the other name is read as stored.
+- **An export reads the branch whatever name it is asked through, and
+  refuses a mount whose storage is gone (breaking).** `memstead export
+  --mem <second name>` built the archive from a ref named after the
+  mount, which does not exist, and wrote an empty archive with exit 0.
+  Every format (`mem`, `json`, `html`, `llms-txt`) now reads the branch
+  the mount names. The archive keeps the name asked for, and a link
+  spelled with the other mount name follows it, so the archive has no
+  edge into a mem it does not hold; the HTML page anchors such a link
+  within the document, and the `llms-txt` document links it to the page
+  it holds for the entity. A mount whose branch, folder or archive is
+  missing refuses `MOUNT_UNBACKED` with `details.mem`, `details.reason`
+  (`missing_ref`, `missing_path`) and `details.location`, the code the
+  boot warning for the same state carries, where a missing branch
+  exported as an empty archive.
+- **`mem set-schema` moves the pin of every mount name of the branch.**
+  A switch through one name left the mount record of the other name
+  on the old pin: every later command warned `SCHEMA_PIN_MISMATCH` for
+  that name, and `health --strict` failed on it. The switch, the start of a migration and its
+  completion now write the pin of every mount name of the branch, and
+  a running server serves the new schema under every name. Repeating
+  the switch through the other name is a no-op. A sibling name that was
+  quarantined for its pin returns to service with the repair of the
+  first.
+- **A read-only name of a branch the workspace writes is first-party.**
+  A read-only mount is third-party content and is served quoted. Where
+  the same workspace mounts the same branch writable under another
+  name, the read-only name now serves the content as first-party, as
+  the writable name does: the bytes are the workspace's own. A name the
+  deployment declares third-party stays third-party, a writable name
+  declared third-party lends nothing, a body merged from a
+  contributor's fork stays third-party under every name, and a
+  read-only mount of a branch no name writes is unchanged. The
+  overview's Origin line names the case, and the due axis and the HTML
+  export label the name by the same class (`third_party` on a due row
+  was read from the capability alone).
+
+- **An entity's anchors and its history are read under the name asked
+  for.** The anchors file of a mem and the trailers of its commits
+  record an entity under the name the write went through. Where a
+  branch is mounted under a second name, `memstead anchors <id>` found
+  no anchor through the name that had not written it, a write through
+  that name left the other name's rows behind (a delete orphaned them),
+  `anchors --mem` listed ids of the other name,
+  `anchors --artifact` listed one name's id once per mount, and
+  `entity --provenance` and the entity's history stopped at the first
+  write through the other name ("story truncated"). Every row and
+  every trailer of a mem's own storage is now read by its path under
+  the name of the mount: the three anchor reads, the anchor writes, the
+  history and the provenance block answer alike through each name, and
+  an archive carries its anchor rows under the archive's name. The
+  independence reading of the checks axis already read this way.
+
 - **An entity read reports one token figure (breaking).** `_tokens` in
   the structured reply of `memstead_entity` and of `memstead entity
   --json` was the size of the whole rendered document, frontmatter
@@ -99,10 +165,26 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **`context` given an id that names no entity searches its path
+  within the mem.** The fallback search took the whole id as its text,
+  the mem's name included, across every mem. Bodies carry the names
+  their authors wrote, so for a branch mounted under two names the
+  answer depended on the name the id carried (candidates through one,
+  not found through the other), and a candidate was listed once per
+  mount name. An id of a mounted mem is now searched by its path
+  within that mem; any other text is searched as before.
 - **The overview lists a cluster's members in one order.** The member
   list of a cluster came out in the iteration order of a hash map, so
   `overview --include community_members` read differently from call to
   call over an unchanged graph. Members are listed in id order.
+- **A running server's schema switch reaches the stored mount record
+  when another process switched before it.** A server wrote the mount
+  records that differed from the ones it booted with. After another
+  process had switched a mem's schema and the server had reloaded, a
+  switch by the server back to the schema of its boot wrote nothing,
+  and the mount record contradicted the mem's own pin
+  (a `SCHEMA_PIN_MISMATCH` warning from then on). The switch now compares
+  against the mount records as they are stored.
 - **A refused cursor names the changes read of both surfaces.** The
   `INVALID_CURSOR` messages and the refusal of a review-mark diff on a
   mem without a mark told a command-line caller to use

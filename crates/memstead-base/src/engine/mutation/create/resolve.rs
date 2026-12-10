@@ -44,6 +44,9 @@ impl Engine {
             if let Ok(canonical) = crate::entity::id::validate_rel_type(&rel.rel_type) {
                 rel.rel_type = canonical;
             }
+            // A target spelled with another name the mem's branch is
+            // mounted under is a target within the mem.
+            rel.target = self.target_within_the_branch(&args.mem, rel.target.clone());
         }
 
         // Trim surrounding whitespace from the title before slug

@@ -116,6 +116,20 @@ pub fn linkify_wikilinks(
     href_prefix: &str,
     source_mem: &str,
 ) -> String {
+    linkify_wikilinks_within(body, id_titles, href_prefix, source_mem, &[])
+}
+
+/// [`linkify_wikilinks`] for a mem whose branch is mounted under more
+/// names than one. `also_named` holds the other mount names: a link
+/// qualified with one of them is a link within the mem, and resolves to
+/// the page this document holds for the entity, under `source_mem`.
+pub fn linkify_wikilinks_within(
+    body: String,
+    id_titles: &[(String, String)],
+    href_prefix: &str,
+    source_mem: &str,
+    also_named: &[String],
+) -> String {
     let mut by_id: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     let mut local: std::collections::HashMap<&str, (&str, &str)> = std::collections::HashMap::new();
     let mut foreign: std::collections::HashMap<&str, Option<(&str, &str)>> =
@@ -135,6 +149,18 @@ pub fn linkify_wikilinks(
     }
 
     let resolve = |target: &str| -> Option<(String, String)> {
+        // Another mount name of this mem's branch names this mem.
+        let own = |mem: &str| also_named.iter().any(|name| name == mem);
+        let within = crate::entity::EntityId(target.to_string());
+        let colon = target
+            .split_once(':')
+            .filter(|(prefix, slug)| !target.contains("::") && own(prefix) && !slug.is_empty());
+        let retargeted = if target.contains("--") && own(within.mem()) {
+            Some(crate::entity::EntityId::new(source_mem, within.path()).0)
+        } else {
+            colon.map(|(_, slug)| crate::entity::EntityId::new(source_mem, slug).0)
+        };
+        let target = retargeted.as_deref().unwrap_or(target);
         if let Some(title) = by_id.get(target) {
             return Some((target.to_string(), title.to_string()));
         }
@@ -357,6 +383,7 @@ Provenance: {provenance}\n\n\
 ---\n\n"
         );
 
+        let also_named = self.mount_names_of_the_branch(mem).split_off(1);
         for id in &ids {
             let Some(entity) = self.get_entity(&EntityId::canonical(id)) else {
                 continue;
@@ -379,7 +406,8 @@ Provenance: {provenance}\n\n\
                 ),
                 None => format!("{md}\n\n_Type: {}_ · {address}", entity.entity_type),
             };
-            let linked = linkify_wikilinks(typed, &id_titles, &ctx.href_prefix, mem);
+            let linked =
+                linkify_wikilinks_within(typed, &id_titles, &ctx.href_prefix, mem, &also_named);
             // The header's `Provenance:` line vouches for the document as a
             // whole, which is the wrong grain for one merged contribution:
             // this document is read whole and believed, so a body adopted
@@ -442,6 +470,29 @@ mod tests {
     /// and a slug two FOREIGN mems both own stays raw text rather than being
     /// guessed — a fabricated reference the author never made is worse than a
     /// visibly unresolved one.
+    /// A link qualified with another mount name of the mem's branch is
+    /// a link within the mem: it resolves to this document's page, in
+    /// the dash and the colon form, and a name that is no such mount
+    /// name keeps its own page.
+    #[test]
+    fn a_link_under_another_mount_name_resolves_within_the_document() {
+        let t = vec![
+            ("kept--mem".to_string(), "Mem".to_string()),
+            ("twin--mem".to_string(), "Mem".to_string()),
+            ("apart--mem".to_string(), "Mem".to_string()),
+        ];
+        let also = vec!["kept".to_string()];
+        let link = |body: &str| linkify_wikilinks_within(body.to_string(), &t, "", "twin", &also);
+        assert_eq!(link("A [[kept--mem]]."), "A [Mem](entity/twin--mem).");
+        assert_eq!(link("A [[kept:mem]]."), "A [Mem](entity/twin--mem).");
+        assert_eq!(link("A [[twin--mem]]."), "A [Mem](entity/twin--mem).");
+        assert_eq!(link("A [[apart--mem]]."), "A [Mem](entity/apart--mem).");
+        assert_eq!(
+            linkify_wikilinks("A [[kept--mem]].".to_string(), &t, "", "twin"),
+            "A [Mem](entity/kept--mem)."
+        );
+    }
+
     #[test]
     fn wiki_links_resolve_in_three_passes_and_never_guess() {
         let t = titles();

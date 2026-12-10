@@ -181,6 +181,7 @@ impl Engine {
             .iter()
             .find(|m| m.mount.mem == mem_name)
             .ok_or_else(|| self.unknown_mem_error(mem_name))?;
+        self.refuse_export_of_unbacked_mount(mem_name)?;
         let config = self.mem_config_for(mem_name).ok_or_else(|| {
             EngineError::InvalidInput(format!(
                 "mem '{mem_name}' has no loaded MemConfig — cannot export"
@@ -237,7 +238,16 @@ impl Engine {
                 let provenance_bytes = provenance.to_archive_bytes().ok();
                 // Source the anchors sidecar from the branch tip so the
                 // git-branch `.mem` carries anchors like the other backends.
-                let anchors_bytes = mount.backend.read_anchors_sidecar().ok().flatten();
+                let anchors_bytes = mount
+                    .backend
+                    .read_anchors_sidecar()
+                    .ok()
+                    .flatten()
+                    // An archive is named after the mount asked for: its
+                    // anchor rows carry that name too.
+                    .map(|bytes| {
+                        crate::anchor::AnchorSidecar::bytes_under_the_name(bytes, mem_name)
+                    });
                 // The sealed check records come from the workspace ledger
                 // the engine holds, each with the independence reading the
                 // engine derives; the hook only places the member.
@@ -250,6 +260,7 @@ impl Engine {
                 (hook.export_to_bytes)(
                     gitdir,
                     branch,
+                    &self.mount_names_of_the_branch(mem_name)[1..],
                     mem_name,
                     config,
                     workspace_root,

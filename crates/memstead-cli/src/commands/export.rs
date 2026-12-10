@@ -42,7 +42,10 @@ pub struct Args {
     /// (`.memstead/checks.json`, absent when the mem has no record), the
     /// method note redacted by the same classes and the checker's
     /// identity handle verbatim; an archive mount derives its check state
-    /// from that member alone. Entity bodies are not rewritten.
+    /// from that member alone. Entity bodies are not redacted. A body
+    /// link follows the archive's name where it is spelled with another
+    /// name of the same mem (a name the export was given, or another
+    /// name its branch is mounted under).
     #[arg(long, value_enum, default_value_t = Format::Markdown)]
     pub format: Format,
 
@@ -326,6 +329,11 @@ fn run_json(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
             if !all_names.iter().any(|n| n == name) {
                 return Err(CliError::from_engine_op(engine.unknown_mem_error(name)).into());
             }
+            // A named mount whose storage does not exist is refused: a
+            // document of it would be made from nothing.
+            engine
+                .refuse_export_of_unbacked_mount(name)
+                .map_err(CliError::from_engine_op)?;
             vec![name.clone()]
         }
         None => all_names
@@ -897,6 +905,9 @@ fn run_llms_txt(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         .as_deref()
         .map(|r| memstead_base::EntityId::canonical(r).mem().to_string());
     let mem = resolve_single_mem(engine, args.mem_name.as_deref().or(implied_mem.as_deref()))?;
+    engine
+        .refuse_export_of_unbacked_mount(&mem)
+        .map_err(CliError::from_engine_op)?;
 
     let ctx_opts = memstead_base::engine::export_llms_txt::LlmsTxtContext {
         authority: None,
@@ -981,6 +992,9 @@ fn run_html(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         Some(m) => m.clone(),
         None => resolve_single_mem(engine, None)?,
     };
+    engine
+        .refuse_export_of_unbacked_mount(&mem)
+        .map_err(CliError::from_engine_op)?;
     let now = time::OffsetDateTime::now_utc();
     let export_date = format!(
         "{:04}-{:02}-{:02}",

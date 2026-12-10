@@ -317,6 +317,7 @@ fn changes_since_dispatch(
 fn export_dispatch(
     gitdir: &std::path::Path,
     branch: &str,
+    also_named: &[String],
     mem: &str,
     config: &memstead_schema::MemConfig,
     output_path: &std::path::Path,
@@ -326,9 +327,12 @@ fn export_dispatch(
     anchors_bytes: Option<&[u8]>,
     checks_bytes: Option<&[u8]>,
 ) -> Result<memstead_base::ops::MemExportResult, memstead_base::backend::BackendError> {
-    let _ = branch;
-    crate::ops::export::export_mem_from_branch(
+    crate::ops::export::export_mem_of_branch(
         gitdir,
+        crate::ops::export::BranchSource {
+            branch: Some(branch),
+            also_named,
+        },
         mem,
         config,
         output_path,
@@ -485,6 +489,7 @@ fn diff_dispatch(
 fn export_to_bytes_dispatch(
     gitdir: &std::path::Path,
     branch: &str,
+    also_named: &[String],
     mem: &str,
     config: &memstead_schema::MemConfig,
     workspace_root: Option<&std::path::Path>,
@@ -493,9 +498,12 @@ fn export_to_bytes_dispatch(
     anchors_bytes: Option<&[u8]>,
     checks_bytes: Option<&[u8]>,
 ) -> Result<memstead_base::ops::MemExportBytes, memstead_base::backend::BackendError> {
-    let _ = branch;
-    crate::ops::export::export_mem_from_branch_to_bytes(
+    crate::ops::export::export_mem_of_branch_to_bytes(
         gitdir,
+        crate::ops::export::BranchSource {
+            branch: Some(branch),
+            also_named,
+        },
         mem,
         config,
         workspace_root,

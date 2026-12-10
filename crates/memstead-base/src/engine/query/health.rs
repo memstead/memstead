@@ -599,6 +599,9 @@ impl Engine {
             // reported as the dangling finding it is and never as a grant
             // the table still names.
             &|target| self.mount(target).is_some(),
+            // One branch may be mounted under more than one name: a body
+            // link spelled with another of them is a link within the mem.
+            &|mem, target| self.target_within_the_branch(mem, target),
         );
         // The provenance layer's own consistency: a sidecar the engine cannot
         // read is a finding on the mem, beside the entity-level ones. Without

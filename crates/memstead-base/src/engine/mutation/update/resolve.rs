@@ -31,8 +31,18 @@ impl Engine {
         &self,
         args: UpdateEntityArgs,
     ) -> Result<ResolvedUpdate, EngineError> {
+        let mut args = args;
+        let mem = args.id.mem().to_string();
+        // A relation target spelled with another name the mem's branch
+        // is mounted under is a target within the mem, declared or
+        // removed.
+        for rel in &mut args.declare_relations {
+            rel.target = self.target_within_the_branch(&mem, rel.target.clone());
+        }
+        for unset in &mut args.relations_unset {
+            unset.target = self.target_within_the_branch(&mem, unset.target.clone());
+        }
         let id = &args.id;
-        let mem = id.mem().to_string();
 
         let mount_idx = self
             .mounts
@@ -53,7 +63,7 @@ impl Engine {
         // Fed to the alias-synthesis pass so the GC step can compare
         // prev vs. next body links and drop pointer-rel-type relations
         // whose target was a body link before but isn't any more.
-        let prev_body_targets = super::super::collect_body_link_targets(entity);
+        let prev_body_targets = super::super::collect_body_link_targets(self, entity);
 
         // Stub guard — stubs have no body, no metadata, no
         // schema-resolved type to validate against. The recovery is

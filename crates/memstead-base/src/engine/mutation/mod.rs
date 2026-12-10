@@ -527,7 +527,7 @@ impl super::Engine {
         let mount_idx = self.writable_mount_index(mem_name)?;
 
         let backend = self.mounts[mount_idx].backend.as_ref();
-        let mut sidecar = read_sidecar(backend)?;
+        let mut sidecar = read_sidecar(backend, mem_name)?;
         let mut written = 0usize;
         for obs in observed {
             let Some(anchors) = sidecar.entities.get_mut(&obs.entity) else {
@@ -602,7 +602,7 @@ impl super::Engine {
         let mount_idx = self.writable_mount_index(mem_name)?;
 
         let backend = self.mounts[mount_idx].backend.as_ref();
-        let mut sidecar = read_sidecar(backend)?;
+        let mut sidecar = read_sidecar(backend, mem_name)?;
         let mut written = 0usize;
         for obs in observations {
             let Some(anchors) = sidecar.entities.get_mut(&obs.entity) else {
@@ -964,7 +964,7 @@ pub(crate) fn stage_anchors_sidecar(
     anchors: Vec<crate::anchor::Anchor>,
     rebaseline: bool,
 ) -> Result<bool, EngineError> {
-    let mut sidecar = read_sidecar(backend)?;
+    let mut sidecar = read_sidecar(backend, entity_id.mem())?;
     // An anchors-only update whose rows restate the stored ones writes
     // nothing: the sidecar bytes stay, and the caller is told the anchors
     // did not change. `rebaseline` marks the
@@ -988,7 +988,7 @@ pub(crate) fn anchors_would_change(
     anchors: &[crate::anchor::Anchor],
     rebaseline: bool,
 ) -> Result<bool, EngineError> {
-    let mut sidecar = read_sidecar(backend)?;
+    let mut sidecar = read_sidecar(backend, entity_id.mem())?;
     Ok(sidecar.merge(entity_id.as_ref(), unsets, anchors.to_vec(), rebaseline))
 }
 
@@ -997,15 +997,22 @@ pub(crate) fn anchors_would_change(
 /// which must decide whether the entity actually has anchor rows before
 /// staging a sidecar write (so an entity with none stays byte-identical
 /// to a pre-anchor mutation).
+///
+/// The document is read under `mem`, the name the write goes through:
+/// a row the entity got through another mount name of the branch is its
+/// row, so a write through this name finds it, changes it and removes it.
 fn read_sidecar(
     backend: &dyn crate::backend::MemBackend,
+    mem: &str,
 ) -> Result<crate::anchor::AnchorSidecar, EngineError> {
     match backend.read_anchors_sidecar()? {
-        Some(bytes) => crate::anchor::AnchorSidecar::from_bytes(&bytes).map_err(|e| {
-            EngineError::Backend(crate::backend::BackendError::Other(format!(
-                "anchors sidecar parse: {e}"
-            )))
-        }),
+        Some(bytes) => crate::anchor::AnchorSidecar::from_bytes(&bytes)
+            .map(|sidecar| sidecar.under_the_name(mem))
+            .map_err(|e| {
+                EngineError::Backend(crate::backend::BackendError::Other(format!(
+                    "anchors sidecar parse: {e}"
+                )))
+            }),
         None => Ok(crate::anchor::AnchorSidecar::default()),
     }
 }
@@ -1017,7 +1024,7 @@ pub(crate) fn stage_anchors_removal(
     backend: &dyn crate::backend::MemBackend,
     entity_id: &EntityId,
 ) -> Result<bool, EngineError> {
-    let mut sidecar = read_sidecar(backend)?;
+    let mut sidecar = read_sidecar(backend, entity_id.mem())?;
     if sidecar.get(entity_id.as_ref()).is_empty() {
         return Ok(false);
     }
@@ -1037,7 +1044,7 @@ pub(crate) fn stage_anchors_replace(
     entity_id: &EntityId,
     rows: Vec<crate::anchor::Anchor>,
 ) -> Result<bool, EngineError> {
-    let mut sidecar = read_sidecar(backend)?;
+    let mut sidecar = read_sidecar(backend, entity_id.mem())?;
     if sidecar.get(entity_id.as_ref()) == rows.as_slice() {
         return Ok(false);
     }
@@ -1055,7 +1062,7 @@ pub(crate) fn stage_anchors_rename(
     from: &EntityId,
     to: &EntityId,
 ) -> Result<bool, EngineError> {
-    let mut sidecar = read_sidecar(backend)?;
+    let mut sidecar = read_sidecar(backend, from.mem())?;
     if sidecar.get(from.as_ref()).is_empty() {
         return Ok(false);
     }
@@ -2164,9 +2171,7 @@ pub(super) fn synthesise_alias_relations(
     //    EntityIds. Section context comes from the iteration key.
     let mut next_targets: std::collections::HashSet<EntityId> = std::collections::HashSet::new();
     for (section_key, body) in next.sections.iter() {
-        let ids = crate::entity::parser::extract_inline_links(body, &next.mem)
-            .map_err(|errs| map_wiki_link_errors(section_key, errs))?;
-        next_targets.extend(ids);
+        next_targets.extend(body_link_targets(engine, &next.mem, section_key, body)?);
     }
     next.relationships.retain(|r| {
         !(r.rel_type == pointer
@@ -2189,8 +2194,7 @@ pub(super) fn synthesise_alias_relations(
     let mut undeclared_dropped: Vec<UndeclaredCrossSchemaLink> = Vec::new();
     let mut undeclared_seen: std::collections::HashSet<EntityId> = std::collections::HashSet::new();
     for (section_key, body) in next.sections.iter() {
-        let ids = crate::entity::parser::extract_inline_links(body, &next.mem)
-            .map_err(|errs| map_wiki_link_errors(section_key, errs))?;
+        let ids = body_link_targets(engine, &next.mem, section_key, body)?;
         for target in ids {
             // A body wiki-link to the entity's own id is a vacuous
             // self-edge (renders as both Outgoing and Incoming, inflates
@@ -2345,14 +2349,39 @@ pub(super) fn map_wiki_link_errors(
 /// must tolerate on-disk drift on pre-strict entities whose bodies
 /// may still contain non-conformant links; the strict gate fires
 /// only on the post-mutation `next` state.
-pub(super) fn collect_body_link_targets(entity: &Entity) -> std::collections::HashSet<EntityId> {
+pub(super) fn collect_body_link_targets(
+    engine: &super::Engine,
+    entity: &Entity,
+) -> std::collections::HashSet<EntityId> {
     entity
         .sections
         .iter()
         .flat_map(|(_, body)| {
             crate::entity::parser::extract_inline_links_lenient(body, &entity.mem)
         })
+        .map(|target| engine.target_within_the_branch(&entity.mem, target))
         .collect()
+}
+
+/// The targets a section body links to, strictly decoded, each read
+/// within `mem`: a link spelled with another name the mem's branch is
+/// mounted under is a link within the mem, so the link bookkeeping
+/// compares it with the relation it stands for whichever name the
+/// write goes through. The body keeps the spelling it was written in.
+pub(super) fn body_link_targets(
+    engine: &super::Engine,
+    mem: &str,
+    section_key: &str,
+    body: &str,
+) -> Result<Vec<EntityId>, EngineError> {
+    let ids = crate::entity::parser::extract_inline_links(body, mem)
+        .map_err(|errs| map_wiki_link_errors(section_key, errs))?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(ids
+        .into_iter()
+        .map(|target| engine.target_within_the_branch(mem, target))
+        .filter(|target| seen.insert(target.clone()))
+        .collect())
 }
 
 /// Alias-existence invariant validator. Given the post-mutation entity
@@ -2376,6 +2405,7 @@ pub(super) fn collect_body_link_targets(entity: &Entity) -> std::collections::Ha
 /// alias handling, cross-mem forms) matches every other validator
 /// surface in the engine.
 pub(super) fn scan_wikilinks_without_relation(
+    engine: &super::Engine,
     next: &Entity,
     exempt: &std::collections::HashSet<EntityId>,
 ) -> Result<Vec<(String, EntityId)>, EngineError> {
@@ -2386,8 +2416,7 @@ pub(super) fn scan_wikilinks_without_relation(
         .collect();
     let mut missing: Vec<(String, EntityId)> = Vec::new();
     for (section_key, body) in next.sections.iter() {
-        let ids = crate::entity::parser::extract_inline_links(body, &next.mem)
-            .map_err(|errs| map_wiki_link_errors(section_key, errs))?;
+        let ids = body_link_targets(engine, &next.mem, section_key, body)?;
         for target in ids {
             // A self-targeting body link is intentionally unbacked: the
             // alias pass drops its (vacuous) self-edge, so it has no

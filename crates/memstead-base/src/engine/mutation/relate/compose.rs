@@ -48,9 +48,12 @@ impl Engine {
                 // scan of historical state.
                 let mut surviving_sections: Vec<String> = Vec::new();
                 for (section_key, body) in entity.sections.iter() {
-                    let inline_targets =
-                        crate::entity::parser::extract_inline_links_lenient(body, &source_mem);
-                    if inline_targets.iter().any(|t| t == &args.target) {
+                    let links_the_target =
+                        crate::entity::parser::extract_inline_links_lenient(body, &source_mem)
+                            .into_iter()
+                            .map(|t| self.target_within_the_branch(&source_mem, t))
+                            .any(|t| t == args.target);
+                    if links_the_target {
                         surviving_sections.push(section_key.clone());
                     }
                 }

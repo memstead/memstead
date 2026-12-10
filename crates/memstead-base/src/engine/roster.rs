@@ -524,6 +524,51 @@ impl Engine {
             .map(|m| m.capability)
     }
 
+    /// Take the pin fields of the named mounts' roster rows as the file
+    /// holds them now. Another process may have moved a pin since this
+    /// engine read the roster; a pin change that starts from this
+    /// engine's older copy of the row would compare its result with
+    /// that copy, find nothing changed where it sets the row back to
+    /// what it once read, and leave the file's row standing against the
+    /// mem's config. Adopted into the baseline as well, so the state
+    /// write that follows publishes exactly what this call changes.
+    pub(in crate::engine) fn adopt_roster_pins(&mut self, mount_idxs: &[usize]) {
+        let Some(root) = self.workspace_root.as_ref() else {
+            return;
+        };
+        if self.roster_path().filter(|p| p.is_file()).is_none() {
+            return;
+        }
+        let Ok(workspace) = crate::workspace_store::WorkspaceStoreAdapter::load(
+            &crate::workspace_store::FileWorkspaceStore::new(),
+            root,
+        ) else {
+            return;
+        };
+        for &idx in mount_idxs {
+            let name = self.mounts[idx].mount.mem.clone();
+            let Some(row) = workspace.mounts.iter().find(|m| m.mem == name) else {
+                continue;
+            };
+            let ours = &mut self.mounts[idx].mount;
+            ours.schema = row.schema.clone();
+            ours.migration_target = row.migration_target.clone();
+            // The baseline takes the file's row whether or not this
+            // engine's copy already agreed with it: a reload may have
+            // brought the copy up to date and left the baseline at the
+            // row the engine booted with.
+            if let Some(base) = self
+                .mounts_baseline
+                .borrow_mut()
+                .iter_mut()
+                .find(|m| m.mem == name)
+            {
+                base.schema = row.schema.clone();
+                base.migration_target = row.migration_target.clone();
+            }
+        }
+    }
+
     /// Whether `mem` left the roster during this engine's lifetime and has
     /// not returned — the typed-refusal memory behind `MEM_UNMOUNTED`.
     pub fn recently_unmounted(&self, mem: &str) -> bool {

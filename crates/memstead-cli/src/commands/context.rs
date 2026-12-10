@@ -119,7 +119,7 @@ fn resolve_context_mem_repo(
     if engine.get_entity(id).is_some() {
         return Ok(ContextOutcome::Resolved(engine.context(id)));
     }
-    let search = engine.search(&fuzzy_scope(&args.id_or_query))?;
+    let search = engine.search(&fuzzy_scope(engine, &args.id_or_query))?;
     if let Some(miss) = handle_id_or_query_miss(ctx, &args.id_or_query, &search.hits)? {
         return Ok(miss);
     }
@@ -136,7 +136,7 @@ fn resolve_context_filesystem(
     if engine.get_entity(id).is_some() {
         return Ok(ContextOutcome::Resolved(engine.context(id)));
     }
-    let search = engine.search(&fuzzy_scope(&args.id_or_query))?;
+    let search = engine.search(&fuzzy_scope(engine, &args.id_or_query))?;
     if let Some(miss) = handle_id_or_query_miss(ctx, &args.id_or_query, &search.hits)? {
         return Ok(miss);
     }
@@ -145,12 +145,29 @@ fn resolve_context_filesystem(
 
 /// Build the fallback search scope used when the user-supplied
 /// `id_or_query` doesn't resolve to an exact entity id.
-fn fuzzy_scope(query_text: &str) -> SearchScope {
+///
+/// An input in the shape of an id of a mounted mem that names no entity
+/// there is a question about that mem: its path is searched within the
+/// mem. The mem's name is no search word. Bodies carry the names their
+/// authors wrote, and a branch may be mounted under more names than
+/// one, so with the name among the words the answer depended on which
+/// name of the branch the id carried.
+fn fuzzy_scope(engine: &memstead_base::Engine, query_text: &str) -> SearchScope {
+    let id = EntityId(query_text.to_string());
+    let of_a_mounted_mem = query_text.contains("--")
+        && !query_text.contains(char::is_whitespace)
+        && engine.mem_names().contains(&id.mem());
+    let (text, mem) = if of_a_mounted_mem {
+        (id.path().to_string(), Some(id.mem().to_string()))
+    } else {
+        (query_text.to_string(), None)
+    };
     SearchScope {
         query: Some(Query {
-            any: vec![query_text.to_string()],
+            any: vec![text],
             ..Default::default()
         }),
+        mem,
         limit: Some(5),
         ..Default::default()
     }

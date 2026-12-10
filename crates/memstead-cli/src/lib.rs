@@ -248,6 +248,7 @@ impl CliError {
             | UnknownType { .. }
             | Validation { .. }
             | MemConfigIncomplete { .. }
+            | MountUnbacked { .. }
             | InvalidTitle { .. }
             | DescriptionNotPermitted { .. }
             | MissingRequiredDescription { .. }

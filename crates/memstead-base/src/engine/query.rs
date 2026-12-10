@@ -121,7 +121,9 @@ impl Engine {
     /// Classify a mem's *data* trust origin — the authority every read
     /// surface consults before serving an entity's content (bodies,
     /// snippets, titles). A writable mount is [`OriginClass::FirstParty`]:
-    /// its content is authored in this workspace. Anything else — a
+    /// its content is authored in this workspace, and so is the content
+    /// of a read-only mount of a branch the workspace also mounts
+    /// writable under another name. Anything else — a
     /// read-only mount (a registry-installed read-mem or an adopted
     /// foreign folder/clone) or an unknown mem — is
     /// [`OriginClass::ThirdParty`], so the consuming agent/host treats the
@@ -135,11 +137,37 @@ impl Engine {
     /// [`Self::schema_origin`], which governs a schema's
     /// instruction-prose: the data channel and the instruction channel
     /// are separate vectors with separate authorities.
+    /// Whether the deployment declared `mem`'s origin
+    /// ([`Self::declare_mem_origin`]), as against the class following
+    /// from how the workspace mounts it.
+    pub(crate) fn mem_origin_is_declared(&self, mem: &str) -> bool {
+        self.declared_origins.contains_key(mem)
+    }
+
     pub fn mem_origin_class(&self, mem: &str) -> crate::render::OriginClass {
         if let Some(declared) = self.declared_origins.get(mem) {
             return *declared;
         }
         if self.mem_router().is_writable(mem) {
+            return crate::render::OriginClass::FirstParty;
+        }
+        // One branch may be mounted under more than one name. A
+        // read-only name of a branch this workspace also mounts
+        // writable serves the bytes the writable name serves: content
+        // authored here, first-party under either name. No byte gains
+        // a class it does not already have in this workspace, and a
+        // name the deployment declared third-party lends nothing.
+        let written_here_under_another_name = self.mounts.iter().any(|m| {
+            let other = m.mount.mem.as_str();
+            other != mem
+                && self.mem_router().is_writable(other)
+                && self.names_the_branch_of(mem, other)
+                && !self
+                    .declared_origins
+                    .get(other)
+                    .is_some_and(|declared| declared.is_third_party())
+        });
+        if written_here_under_another_name {
             crate::render::OriginClass::FirstParty
         } else {
             crate::render::OriginClass::ThirdParty

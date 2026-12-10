@@ -1644,3 +1644,67 @@ fn a_span_row_resolves_on_presence_and_reads_span_absent_never_drifted() {
     );
     assert_eq!(AnchorState::SpanAbsent.as_wire(), "span_absent");
 }
+
+/// A sidecar read under a mem's name: a row written through another
+/// mount name of the branch is a row of this mem's entity, the rows of
+/// two spellings of one entity are one list without a repeated row,
+/// and a document that carries the name already comes back unchanged.
+#[test]
+fn a_sidecar_is_read_under_the_name_of_the_mem() {
+    let row = |artifact: &str| Anchor {
+        artifact: artifact.into(),
+        grain: AnchorGrain::Url,
+        class: AnchorProvenanceClass::InformedBy,
+        at_version: None,
+        hash: None,
+        hash_stability: AnchorHashStability::Stable,
+        derived_from: vec![],
+        binding: None,
+        source: None,
+        span: None,
+        span_hash: None,
+        span_unvalidated: false,
+        hash_source: None,
+        last_observed: None,
+    };
+    let mut stored = AnchorSidecar::default();
+    stored.set("kept--alpha", vec![row("https://example.invalid/a")]);
+    stored.set(
+        "twin--alpha",
+        vec![
+            row("https://example.invalid/a"),
+            row("https://example.invalid/b"),
+        ],
+    );
+    stored.set("twin--beta", vec![row("https://example.invalid/c")]);
+
+    let read = stored.clone().under_the_name("kept");
+    assert_eq!(
+        read.entities.keys().collect::<Vec<_>>(),
+        vec!["kept--alpha", "kept--beta"]
+    );
+    assert_eq!(
+        read.get("kept--alpha"),
+        &[
+            row("https://example.invalid/a"),
+            row("https://example.invalid/b")
+        ]
+    );
+    assert_eq!(read.clone().under_the_name("kept"), read);
+
+    // As bytes: rewritten where a key changes, handed back as given
+    // where none does or where the bytes are no sidecar.
+    let bytes = read.to_bytes();
+    assert_eq!(
+        AnchorSidecar::bytes_under_the_name(bytes.clone(), "kept"),
+        bytes
+    );
+    assert_ne!(
+        AnchorSidecar::bytes_under_the_name(bytes.clone(), "twin"),
+        bytes
+    );
+    assert_eq!(
+        AnchorSidecar::bytes_under_the_name(b"not json".to_vec(), "kept"),
+        b"not json".to_vec()
+    );
+}

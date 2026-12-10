@@ -19,7 +19,6 @@
 
 use crate::engine::Engine;
 use crate::entity::MetadataValue;
-use crate::workspace::MountCapability;
 
 /// The default window applied when `--within` is omitted — stated in
 /// the CLI help and the changelog rather than unbounded.
@@ -391,7 +390,10 @@ impl Engine {
                 continue;
             }
             declaring_mems.push(mem.to_string());
-            let third_party = mounted.mount.capability == MountCapability::ReadOnly;
+            // The class every other read labels this mem with: a read-only
+            // name of a branch written here under another name is the
+            // workspace's own content.
+            let third_party = self.mem_origin_class(mem).is_third_party();
             for entity in self.store.all_entities() {
                 if entity.mem != mem || entity.stub {
                     continue;

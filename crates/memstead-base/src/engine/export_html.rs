@@ -49,7 +49,16 @@ fn esc(s: &str) -> String {
 /// renderer shows as code is what the engine treats as code, here too.
 /// The scan runs over the masked copy and every slice is taken from
 /// the original, so the output is byte-identical outside real links.
-fn resolve_wiki_links(body: &str, mem: &str, exported_ids: &[String]) -> String {
+///
+/// `also_named` are the other names the workspace mounts the mem's
+/// branch under: a link that spells one of them is a link within the
+/// mem, resolved like one spelled with `mem`, and shown as written.
+fn resolve_wiki_links(
+    body: &str,
+    mem: &str,
+    also_named: &[String],
+    exported_ids: &[String],
+) -> String {
     let masked = crate::markdown::mask_code_blocks_and_spans(body);
     let mut out = String::with_capacity(body.len());
     let mut cursor = 0usize;
@@ -67,7 +76,12 @@ fn resolve_wiki_links(body: &str, mem: &str, exported_ids: &[String]) -> String 
                 let end = after_start + rel_end;
                 let target = &body[after_start..end];
                 let full_id = if target.contains("--") {
-                    target.to_string()
+                    let id = crate::entity::EntityId(target.to_string());
+                    if also_named.iter().any(|name| name == id.mem()) {
+                        format!("{mem}--{}", id.path())
+                    } else {
+                        target.to_string()
+                    }
                 } else {
                     format!("{mem}--{target}")
                 };
@@ -243,7 +257,8 @@ impl Engine {
             .iter()
             .find(|m| m.mount.mem == mem)
             .ok_or_else(|| self.unknown_mem_error(mem))?;
-        let third_party = mounted.mount.capability == MountCapability::ReadOnly;
+        let third_party = self.mem_origin_class(mem).is_third_party();
+        let writable = mounted.mount.capability == MountCapability::Write;
         let config = self.mem_config_for(mem);
         // The mem's schema, for the declared section headings below. A
         // mem whose schema did not resolve still exports — every
@@ -277,6 +292,9 @@ impl Engine {
             .collect();
         stubs.sort_by(|a, b| a.id.as_ref().cmp(b.id.as_ref()));
         let exported_ids: Vec<String> = entities.iter().map(|e| e.id.to_string()).collect();
+        // One branch may be mounted under more than one name; a link
+        // that spells another of them is a link within this document.
+        let also_named: Vec<String> = self.mount_names_of_the_branch(mem).split_off(1);
 
         let mut out = String::new();
         out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
@@ -336,8 +354,10 @@ impl Engine {
         );
         let trust = if third_party {
             "third-party (read-only mount — someone else's published content, quoted here)"
-        } else {
+        } else if writable {
             "first-party (writable mem of this workspace)"
+        } else {
+            "first-party (read-only mount of content this workspace holds as its own)"
         };
         let _ = writeln!(out, "<div><strong>Origin:</strong> {trust}</div>");
         if let Some(chain) = chain {
@@ -423,7 +443,7 @@ impl Engine {
                     })
                     .unwrap_or_else(|| key.clone());
                 let _ = writeln!(out, "<h3>{}</h3>", esc(&heading));
-                let resolved = resolve_wiki_links(body, mem, &exported_ids);
+                let resolved = resolve_wiki_links(body, mem, &also_named, &exported_ids);
                 out.push_str(&markdown_to_safe_html(&resolved, &exported_ids));
             }
             if !e.relationships.is_empty() {
@@ -518,7 +538,7 @@ mod tests {
             "A double ``[[m--real]]`` sample.",
         ] {
             assert_eq!(
-                resolve_wiki_links(body, "m", &exported),
+                resolve_wiki_links(body, "m", &[], &exported),
                 body,
                 "code content must survive byte-identical: {body:?}"
             );
@@ -530,7 +550,7 @@ mod tests {
     #[test]
     fn wiki_link_resolution_does_not_mark_code_as_unresolved() {
         let body = "```\n[[m--ghost]]\n```\n\n    [[m--other-ghost]]\n";
-        assert_eq!(resolve_wiki_links(body, "m", &[]), body);
+        assert_eq!(resolve_wiki_links(body, "m", &[], &[]), body);
     }
 
     /// Complement: prose links on either side of a code block still
@@ -541,7 +561,7 @@ mod tests {
         let exported = vec!["m--real".to_string()];
         let body =
             "See [[m--real]].\n\n```\n[[m--real]]\n```\n\nAnd [[m--ghost]] and [[other--thing]].\n";
-        let out = resolve_wiki_links(body, "m", &exported);
+        let out = resolve_wiki_links(body, "m", &[], &exported);
         assert!(out.contains("[m--real](#m--real)"), "{out}");
         assert!(out.contains("m--ghost *(unresolved)*"), "{out}");
         assert!(out.contains("other--thing *(other mem)*"), "{out}");
@@ -556,7 +576,7 @@ mod tests {
     #[test]
     fn wiki_link_resolution_passes_through_an_unterminated_open() {
         let body = "text [[not-closed and more text after\n";
-        assert_eq!(resolve_wiki_links(body, "m", &[]), body);
+        assert_eq!(resolve_wiki_links(body, "m", &[], &[]), body);
     }
 
     /// Pre-boot on-disk fixture: the renderer is a read surface, so

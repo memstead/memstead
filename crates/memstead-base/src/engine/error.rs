@@ -1604,6 +1604,24 @@ pub enum EngineError {
         mem: String,
         missing_fields: Vec<String>,
     },
+    /// An export was asked of a mount whose storage does not exist:
+    /// the branch ref, the folder or the archive file the mount names.
+    /// Such a mount lists no entity, and an export of it would be an
+    /// archive or a document made from nothing. `reason` is the
+    /// `MOUNT_UNBACKED` warning's vocabulary (`missing_ref` /
+    /// `missing_path`), `location` what the mount names. Recovery:
+    /// create the mem there, point the mount at the right place, or
+    /// remove the mount.
+    #[error(
+        "mem `{mem}` has nothing to export: its storage {location} does not exist ({reason}) \
+         (the mem was never created there, or it was deleted); create it, point the mount \
+         at the right place, or remove the mount"
+    )]
+    MountUnbacked {
+        mem: String,
+        reason: String,
+        location: String,
+    },
     /// `memstead_relate` (or a `declare_relations` entry) targeted a
     /// rel-type whose schema declares `per_edge_description:
     /// required` without supplying a description. Recovery: re-issue
@@ -1989,6 +2007,7 @@ impl EngineError {
             EngineError::InvalidTimestampCursor { .. } => "INVALID_CURSOR",
             EngineError::ReviewMarkNotSet { .. } => "REVIEW_MARK_NOT_SET",
             EngineError::MemConfigIncomplete { .. } => "MEM_CONFIG_INCOMPLETE",
+            EngineError::MountUnbacked { .. } => "MOUNT_UNBACKED",
             EngineError::MissingRequiredDescription { .. } => "MISSING_REQUIRED_DESCRIPTION",
             EngineError::DescriptionNotPermitted { .. } => "DESCRIPTION_NOT_PERMITTED",
             EngineError::RelationManualAuthoringForbidden { .. } => {
@@ -2847,6 +2866,15 @@ impl EngineError {
                 "mem": mem,
                 "missing_fields": missing_fields,
                 "set_via": format!("memstead mem set-version {mem} <version>"),
+            }),
+            EngineError::MountUnbacked {
+                mem,
+                reason,
+                location,
+            } => serde_json::json!({
+                "mem": mem,
+                "reason": reason,
+                "location": location,
             }),
             EngineError::SearchUnavailable | EngineError::NoWritableMem => serde_json::json!({}),
             EngineError::AmbiguousMem { mems } => serde_json::json!({ "mems": mems }),

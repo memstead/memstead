@@ -120,8 +120,11 @@ impl Engine {
         // backed by an entry in `entity.relationships` (the auto-managed
         // `## Relationships` section). Runs unconditionally on every
         // Write-Mem create. See [`scan_wikilinks_without_relation`].
-        let missing =
-            super::super::scan_wikilinks_without_relation(&entity_for_render, &undeclared_targets)?;
+        let missing = super::super::scan_wikilinks_without_relation(
+            self,
+            &entity_for_render,
+            &undeclared_targets,
+        )?;
         if !missing.is_empty() {
             return Err(EngineError::WikiLinkWithoutRelation {
                 from_id: id.to_string(),

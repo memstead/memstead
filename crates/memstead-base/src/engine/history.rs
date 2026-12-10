@@ -610,7 +610,10 @@ impl Engine {
                         crate::ops::RENAME_SIMILARITY_DEFAULT,
                     )
                     .map_err(EngineError::Backend)?;
-                    filter_notes_for_entity(entity_id, &backend_changes.notes)
+                    filter_notes_for_entity(
+                        entity_id,
+                        &notes_under_the_name(mem, backend_changes.notes),
+                    )
                 }
                 None => {
                     limitations.push(
@@ -743,6 +746,52 @@ fn parse_cursor(c: &str) -> Option<(String, usize)> {
         return None;
     }
     Some((reference.to_string(), k.parse().ok()?))
+}
+
+/// A branch's commit notes as the mount `mem` reads them. A trailer
+/// records an id under the name the write went through, which is
+/// another name wherever the branch is mounted under a second one.
+/// Every id in a mem's own history is an entity of that mem, so each is
+/// read by its path under `mem`, as the independence reading does
+/// ([`super::independence::MemTouches`]). A field that holds no id (the
+/// count a batch commit writes, a cross-mem rewrite line) stays.
+pub(crate) fn notes_under_the_name(
+    mem: &str,
+    mut notes: Vec<crate::ops::agent_notes::CommitNote>,
+) -> Vec<crate::ops::agent_notes::CommitNote> {
+    let one = |id: &str| -> String {
+        if id.contains("--") && !id.contains(char::is_whitespace) {
+            crate::EntityId::new(mem, crate::EntityId(id.to_string()).path()).0
+        } else {
+            id.to_string()
+        }
+    };
+    let field = |text: &str| -> String {
+        match parse_rename_pair(text) {
+            Some((old, new)) => format!("{} → {}", one(&old), one(&new)),
+            None => one(text),
+        }
+    };
+    for note in &mut notes {
+        if let Some(id) = note.entity_id.as_mut() {
+            *id = field(id);
+        }
+        for id in note
+            .entity_ids
+            .iter_mut()
+            .chain(note.created_ids.iter_mut())
+            .chain(note.unattributed_writes.iter_mut())
+        {
+            *id = one(id);
+        }
+        for (id, _) in &mut note.co_writers {
+            *id = one(id);
+        }
+        for pair in &mut note.merge_renames {
+            *pair = field(pair);
+        }
+    }
+    notes
 }
 
 /// Newest→oldest single pass over the commit-note walk, tracking the
@@ -955,6 +1004,63 @@ mod tests {
     /// 2026-08-28 fix every batch-authored entity read as truncated,
     /// which erased `created_by` and degraded the checks independence
     /// gate to `unconfirmable`.
+    /// A branch's notes read under a mount name: an id recorded under
+    /// another name of the branch is the id of this mem's entity, in
+    /// every field that holds one, and a field that holds no id stays.
+    #[test]
+    fn notes_are_read_under_the_name_of_the_mount() {
+        use crate::ops::agent_notes::CommitNote;
+        let note = |verb: &str, entity_id: &str, ids: Vec<&str>| CommitNote {
+            mem: "twin".into(),
+            sha: verb.into(),
+            subject: format!("memstead: {verb}"),
+            tool_verb: Some(verb.into()),
+            entity_id: Some(entity_id.to_string()),
+            note: None,
+            actor: None,
+            tool: None,
+            client: None,
+            logical_operation_id: None,
+            role: None,
+            identity: None,
+            entity_ids: ids.into_iter().map(str::to_string).collect(),
+            merged_by: None,
+            proposal: None,
+            created_ids: Vec::new(),
+            co_writers: vec![("kept--thing".into(), "someone".into())],
+            merge_renames: vec!["kept--old → twin--new".into()],
+            unattributed_writes: Vec::new(),
+            timestamp: 1,
+        };
+        let notes = super::notes_under_the_name(
+            "twin",
+            vec![
+                note("update", "twin--thing", vec![]),
+                note("rename", "kept--old → kept--thing", vec![]),
+                note(
+                    "batch-update",
+                    "2 entities",
+                    vec!["kept--old", "twin--other"],
+                ),
+                note("create", "kept--old", vec![]),
+            ],
+        );
+        assert_eq!(
+            notes[1].entity_id.as_deref(),
+            Some("twin--old → twin--thing")
+        );
+        assert_eq!(notes[2].entity_id.as_deref(), Some("2 entities"));
+        assert_eq!(notes[2].entity_ids, vec!["twin--old", "twin--other"]);
+        assert_eq!(notes[3].entity_id.as_deref(), Some("twin--old"));
+        assert_eq!(notes[0].co_writers[0].0, "twin--thing");
+        assert_eq!(notes[0].merge_renames, vec!["twin--old → twin--new"]);
+        // The story of the entity runs back to its creation through
+        // the other name.
+        let touches = super::filter_notes_for_entity("twin--thing", &notes);
+        assert_eq!(touches.len(), 4, "{touches:?}");
+        assert_eq!(touches.last().unwrap().verb.as_deref(), Some("create"));
+    }
+
     #[test]
     fn batch_create_note_is_the_entitys_creation() {
         use crate::ops::agent_notes::CommitNote;

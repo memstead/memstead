@@ -654,7 +654,13 @@ pub type GitBranchChangesSinceFn = fn(
 /// Signature mirrors `memstead_git_branch::ops::export::export_mem_from_branch`.
 pub type GitBranchExportFn = fn(
     gitdir: &Path,
+    // The branch the mount names: the archive is read from it, whatever
+    // name the mount carries.
     branch: &str,
+    // Every other name this workspace mounts the branch under. A link
+    // that qualifies itself with one of them is a link within the mem
+    // and follows the archive's name, as one spelled with `mem` does.
+    also_named: &[String],
     mem: &str,
     config: &memstead_schema::MemConfig,
     output_path: &Path,
@@ -681,7 +687,13 @@ pub type GitBranchExportFn = fn(
 /// returns archive bytes plus metadata instead of writing to disk.
 pub type GitBranchExportToBytesFn = fn(
     gitdir: &Path,
+    // The branch the mount names: the archive is read from it, whatever
+    // name the mount carries.
     branch: &str,
+    // Every other name this workspace mounts the branch under. A link
+    // that qualifies itself with one of them is a link within the mem
+    // and follows the archive's name, as one spelled with `mem` does.
+    also_named: &[String],
     mem: &str,
     config: &memstead_schema::MemConfig,
     workspace_root: Option<&Path>,

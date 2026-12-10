@@ -181,8 +181,54 @@ pub fn export_mem_from_branch(
     anchors_bytes: Option<&[u8]>,
     checks_bytes: Option<&[u8]>,
 ) -> Result<MemExportResult, MemExportError> {
-    let out = export_mem_from_branch_to_bytes(
+    export_mem_of_branch(
         mem_repo_gitdir,
+        BranchSource::default(),
+        mem_name,
+        config,
+        output_path,
+        workspace_root,
+        workspace_schemas_dir,
+        provenance_bytes,
+        anchors_bytes,
+        checks_bytes,
+    )
+}
+
+/// Where a branch export reads from. A mount names its branch, and one
+/// branch may be mounted under more than one name: the archive is read
+/// from the branch the mount names and keeps the name it was asked
+/// for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BranchSource<'a> {
+    /// The ref the mount names (`refs/heads/<branch>`), as the mount
+    /// record holds it. `None` reads the branch the mem's
+    /// own name resolves to, for a caller that holds no mount.
+    pub branch: Option<&'a str>,
+    /// Every other name the workspace mounts the branch under. A link
+    /// that qualifies itself with one of them is a link within the mem
+    /// and follows the archive's name.
+    pub also_named: &'a [String],
+}
+
+/// [`export_mem_from_branch`] for a caller that holds the mount: the
+/// archive is read from `source.branch`.
+#[allow(clippy::too_many_arguments)]
+pub fn export_mem_of_branch(
+    mem_repo_gitdir: &Path,
+    source: BranchSource<'_>,
+    mem_name: &str,
+    config: &MemConfig,
+    output_path: &Path,
+    workspace_root: Option<&Path>,
+    workspace_schemas_dir: Option<&Path>,
+    provenance_bytes: Option<&[u8]>,
+    anchors_bytes: Option<&[u8]>,
+    checks_bytes: Option<&[u8]>,
+) -> Result<MemExportResult, MemExportError> {
+    let out = export_mem_of_branch_to_bytes(
+        mem_repo_gitdir,
+        source,
         mem_name,
         config,
         workspace_root,
@@ -323,6 +369,34 @@ pub fn export_mem_from_branch_to_bytes(
     anchors_bytes: Option<&[u8]>,
     checks_bytes: Option<&[u8]>,
 ) -> Result<MemExportBytes, MemExportError> {
+    export_mem_of_branch_to_bytes(
+        mem_repo_gitdir,
+        BranchSource::default(),
+        mem_name,
+        config,
+        workspace_root,
+        workspace_schemas_dir,
+        provenance_bytes,
+        anchors_bytes,
+        checks_bytes,
+    )
+}
+
+/// [`export_mem_from_branch_to_bytes`] for a caller that holds the
+/// mount: the archive is read from `source.branch`. A branch that does
+/// not exist refuses; an archive is never written from nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn export_mem_of_branch_to_bytes(
+    mem_repo_gitdir: &Path,
+    source: BranchSource<'_>,
+    mem_name: &str,
+    config: &MemConfig,
+    workspace_root: Option<&Path>,
+    workspace_schemas_dir: Option<&Path>,
+    provenance_bytes: Option<&[u8]>,
+    anchors_bytes: Option<&[u8]>,
+    checks_bytes: Option<&[u8]>,
+) -> Result<MemExportBytes, MemExportError> {
     let published = published_config_from(config, archive_identity(mem_name))?;
     let config_bytes = canonical_json(&published)
         .map_err(|e| MemExportError::Canonical(e.to_string()))?
@@ -337,15 +411,15 @@ pub fn export_mem_from_branch_to_bytes(
         None => collect_schema_source(workspace_root, workspace_schemas_dir, &published.schema)?,
     };
 
-    let ref_name = match workspace_root {
-        Some(root) => crate::mem_repo_config::branch_ref_for_mem(root, mem_name),
-        None => format!("refs/heads/{mem_name}"),
+    let ref_name = match (source.branch, workspace_root) {
+        (Some(branch), _) => branch.to_string(),
+        (None, Some(root)) => crate::mem_repo_config::branch_ref_for_mem(root, mem_name),
+        (None, None) => format!("refs/heads/{mem_name}"),
     };
-    let blobs = match read_branch_blobs(mem_repo_gitdir, &ref_name) {
-        Ok(b) => b,
-        Err(BranchReadError::BranchMissing { .. }) => Vec::new(),
-        Err(e) => return Err(branch_read_into_mem_export(e)),
-    };
+    // A branch that does not exist is refused, never read as a mem
+    // without entities: the archive would be made from nothing.
+    let blobs =
+        read_branch_blobs(mem_repo_gitdir, &ref_name).map_err(branch_read_into_mem_export)?;
     // The proposal record rides the branch tree beside the entities
     // (the merge commits it there), so a sealed archive of a target mem
     // carries every disposition: read straight off the blobs.
@@ -394,7 +468,9 @@ pub fn export_mem_from_branch_to_bytes(
                 .flat_map(|text| {
                     memstead_base::entity::parser::extract_inline_links_lenient(text, mem_name)
                 })
-                .filter(|id| id.mem() == mem_name)
+                .filter(|id| {
+                    id.mem() == mem_name || source.also_named.iter().any(|n| n == id.mem())
+                })
                 .map(|id| id.path().to_string())
                 .collect()
         };
@@ -444,10 +520,18 @@ pub fn export_mem_from_branch_to_bytes(
         .into_iter()
         .filter(|b| b.path.ends_with(".md"))
         .map(|b| {
-            let retargeted = memstead_base::ops::export::retarget_mem_links(
-                b.bytes.clone(),
-                mem_name,
-                &published.name,
+            // A link that qualifies itself with any name the branch is
+            // mounted under is a link within the mem: each follows the
+            // archive's name.
+            let retargeted = source.also_named.iter().fold(
+                memstead_base::ops::export::retarget_mem_links(
+                    b.bytes.clone(),
+                    mem_name,
+                    &published.name,
+                ),
+                |bytes, other| {
+                    memstead_base::ops::export::retarget_mem_links(bytes, other, &published.name)
+                },
             );
             if let Some(rw) = memstead_base::ops::export::entity_rewrite(
                 Path::new(&b.path),

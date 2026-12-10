@@ -606,7 +606,7 @@ pub fn compose_health(
         }
     }
     if include.iter().any(|s| s == "dangling_links") {
-        let dangling = crate::ops::health::collect_dangling_links(engine.store(), vf);
+        let dangling = crate::ops::health::dangling_links(engine, vf);
         let arr: Vec<serde_json::Value> = dangling
             .into_iter()
             .map(|dl| serde_json::to_value(&dl).unwrap())

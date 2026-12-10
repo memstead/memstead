@@ -864,7 +864,7 @@ pub fn health_open_questions_axis(
         // over all three conditions, which is the fused code by another
         // spelling; a second vocabulary is the one that drifts first.
         let dangling = capped(
-            collect_dangling_links(engine.store(), Some(mem))
+            dangling_links(engine, Some(mem))
                 .iter()
                 .map(|d| {
                     serde_json::json!({
@@ -1565,6 +1565,29 @@ pub fn collect_tag_distribution(
 /// stays global so cross-mem links whose target is a real entity
 /// elsewhere are not flagged as missing.
 pub fn collect_dangling_links(store: &Store, mem_filter: Option<&str>) -> Vec<DanglingLink> {
+    collect_dangling_links_within(store, mem_filter, &|_, target| target)
+}
+
+/// [`collect_dangling_links`] as an engine reads it: a body link spelled
+/// with another name the entity's branch is mounted under is a link
+/// within the entity's mem, so the scan reads one result whichever of
+/// the names it is asked through.
+pub fn dangling_links(
+    engine: &crate::engine::Engine,
+    mem_filter: Option<&str>,
+) -> Vec<DanglingLink> {
+    collect_dangling_links_within(engine.store(), mem_filter, &|mem, target| {
+        engine.target_within_the_branch(mem, target)
+    })
+}
+
+/// The scan behind [`collect_dangling_links`]. `within` maps a body
+/// link's target to the id it has within the linking entity's mem.
+pub fn collect_dangling_links_within(
+    store: &Store,
+    mem_filter: Option<&str>,
+    within: &dyn Fn(&str, crate::entity::EntityId) -> crate::entity::EntityId,
+) -> Vec<DanglingLink> {
     use crate::entity::parser::extract_inline_links_lenient;
     use std::collections::HashSet;
 
@@ -1584,7 +1607,14 @@ pub fn collect_dangling_links(store: &Store, mem_filter: Option<&str>) -> Vec<Da
             .map(|r| r.target.clone())
             .collect();
         for (section_key, section_body) in &entity.sections {
-            for target_id in extract_inline_links_lenient(section_body, &entity.mem) {
+            let mut seen_targets: HashSet<crate::entity::EntityId> = HashSet::new();
+            for target_id in extract_inline_links_lenient(section_body, &entity.mem)
+                .into_iter()
+                .map(|target| within(&entity.mem, target))
+            {
+                if !seen_targets.insert(target_id.clone()) {
+                    continue;
+                }
                 // A link to a buried entity has a target: it left the
                 // front and reads from history, so it is not missing.
                 // Buried is asked first and of the burial record, so the
