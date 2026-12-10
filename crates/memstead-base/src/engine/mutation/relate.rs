@@ -237,7 +237,7 @@ impl Engine {
         let dry_run = args.dry_run;
         let stubs_before = self.stub_ids();
         let landed = self
-            .prepare_relate(args, drift_warnings)
+            .prepare_relate(args, drift_warnings, compose::RemovalGates::AtOnce)
             .and_then(|p| match p {
                 RelatePrepareOutcome::Done(outcome) => {
                     self.relate_noop_outcome(outcome, dry_run, actor, client, note)
@@ -595,10 +595,11 @@ impl Engine {
         &mut self,
         args: RelateEntityArgs,
         drift_warnings: Vec<WarningHint>,
+        gates: compose::RemovalGates,
     ) -> Result<RelatePrepareOutcome, EngineError> {
         let resolved = self.resolve_relate(args, drift_warnings)?;
         let validated = self.validate_relate(resolved)?;
-        self.compose_relate(validated)
+        self.compose_relate(validated, gates)
     }
 
     /// Perform a prepared relate's pre-commit side effects: upsert the
@@ -662,6 +663,14 @@ impl Engine {
     ///   against the state as of the prior *valid* entries, so a
     ///   dependent entry may cascade — every reported code is still a
     ///   true refusal of the submitted file.
+    /// - **End-state gates.** What a removal must leave in place (a
+    ///   blocking `required_outgoing`, a value an edge backs) is judged
+    ///   on each entity as the list's last entry leaves it, as a
+    ///   declared limit is: a list that removes the last required edge
+    ///   and adds its replacement passes in either order, and a list
+    ///   that ends short is refused at its last removal from that
+    ///   entity, also where another entry failed for a reason of its
+    ///   own.
     /// - **One commit per touched mem** (subject
     ///   `memstead: batch-relate (N edges)`), per-entry provenance
     ///   notes, exactly like the rest of the family. No-op entries
@@ -803,6 +812,8 @@ impl Engine {
 
         let mut items: Vec<(EntityId, ItemState)> = Vec::with_capacity(relates.len());
         let mut prepared: Vec<PreparedRelate> = Vec::new();
+        // The place in the list of each prepared entry.
+        let mut prepared_at: Vec<usize> = Vec::new();
         let mut notes: Vec<Option<String>> = Vec::new();
         let mut errors: Vec<(usize, EngineError)> = Vec::new();
 
@@ -820,7 +831,7 @@ impl Engine {
             // batch-level rollback undoes it.
             let mut args = args;
             args.dry_run = false;
-            match self.prepare_relate(args, Vec::new()) {
+            match self.prepare_relate(args, Vec::new(), compose::RemovalGates::AtTheEndOfTheList) {
                 Ok(RelatePrepareOutcome::Done(_)) => {
                     items.push((source_id, ItemState::Noop));
                 }
@@ -880,6 +891,7 @@ impl Engine {
                     };
                     items.push((source_id, ItemState::Applied(label)));
                     prepared.push(p);
+                    prepared_at.push(i);
                     notes.push(note);
                 }
                 Err(e) => {
@@ -887,6 +899,33 @@ impl Engine {
                     errors.push((i, e));
                 }
             }
+        }
+
+        // The gates of a removed edge, on the list's end state: each
+        // entity the list took an edge from is judged as its last entry
+        // leaves it, so a removal and the edge that replaces it pass in
+        // either order, and a list that ends short is refused at its
+        // last removal from that entity. Judged on the valid entries
+        // also where another entry failed, so the refusal names every
+        // failing entry at once: a removal whose replacement is the
+        // entry that failed is named beside it, which is a true refusal
+        // of the list as submitted, like any entry that depends on a
+        // failing one.
+        {
+            let mut judged: Vec<&EntityId> = Vec::new();
+            for (p, at) in prepared.iter().zip(&prepared_at).rev() {
+                if !matches!(p.action, RelateAction::Removed) || judged.contains(&&p.from) {
+                    continue;
+                }
+                judged.push(&p.from);
+                let Some(left) = self.store.get(&p.from) else {
+                    continue;
+                };
+                if let Err(e) = self.removal_gates_hold(left, p.type_def.as_ref(), &p.from) {
+                    errors.push((*at, e));
+                }
+            }
+            errors.sort_by_key(|(at, _)| *at);
         }
 
         if !errors.is_empty() {

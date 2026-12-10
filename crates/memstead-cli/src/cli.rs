@@ -325,12 +325,15 @@ pub enum Command {
     /// and removals, applied in order — each entry mirrors `relate`
     /// (`from` / `rel_type` / `to`, optional `remove`, `description`,
     /// per-entry `note`). All-or-nothing: any invalid entry refuses
-    /// the whole batch and names EVERY failing entry. One commit per
-    /// touched mem.
-    /// MEM-REPO WORKSPACES ONLY — refuses with
-    /// `UNSUPPORTED_WORKSPACE_SHAPE` on the filesystem-mem workspace
-    /// `memstead quickstart` produces; fall back to one `memstead
-    /// relate` per edge there.
+    /// the whole batch and names EVERY failing entry. One write per
+    /// touched mem, on both workspace shapes: one commit on a mem with
+    /// history; on a folder mem one file per source entity, so a list
+    /// over several sources is validated whole and written file by
+    /// file. What a removal must leave
+    /// in place (an edge the schema requires) and a declared limit are
+    /// judged on the list's end state: a list that removes an edge and
+    /// adds its replacement moves an edge the schema both requires and
+    /// limits, in either order.
     #[command(name = "batch-relate")]
     BatchRelate(commands::batch_relate::Args),
 

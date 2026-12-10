@@ -216,16 +216,16 @@ fn mem_repo_init_hint() -> String {
     format!("`{} mem-repo init` in a fresh folder", memstead_word())
 }
 
-/// What a filesystem-mem workspace cannot do. Names the `batch-*`
-/// commands and `memstead recover`, which refuse by shape, and nothing
-/// else: `update --append` / `--patch` / `--dry-run` and `create
+/// What a filesystem-mem workspace cannot do. Names `batch-create`,
+/// `batch-update` and `memstead recover`, which refuse by shape, and
+/// nothing else: `update --append` / `--patch` / `--dry-run` and `create
 /// --dry-run` run on a folder mem like any other. It says
 /// in the same breath that `memstead install` does NOT refuse (it stopped
 /// being shape-gated on 2026-08-27, and since 0.18.1 a folder workspace
 /// resolves an installed mem's sealed schema from the archive itself).
-const FILESYSTEM_CANNOT: &str = "**It cannot run the atomic `batch-*` commands or `recover`, \
+const FILESYSTEM_CANNOT: &str = "**It cannot run `batch-create`, `batch-update` or `recover`, \
      and a delete here is final.** Those commands are mem-repo-only and refuse here with \
-     `UNSUPPORTED_WORKSPACE_SHAPE`. A folder mem keeps no history, so a deleted entity cannot be \
+     `UNSUPPORTED_WORKSPACE_SHAPE`; `batch-relate` runs on either shape. A folder mem keeps no history, so a deleted entity cannot be \
      read or brought back through the engine; a git-branch mem buries it and it stays readable. \
      `memstead install <scope>/<name>` works on either shape.";
 
@@ -312,8 +312,8 @@ pub fn shape_disclosure_in(shape: WorkspaceShape, mem_folder: Option<&str>) -> S
             other_shape_command: format!(
                 "**The other shape** — mem-repo: many mems, git-backed, every mutation a \
                  commit — comes from {hint}. Switching later means starting a second \
-                 workspace, so decide now if you want per-mutation history or the atomic \
-                 batch commands.",
+                 workspace, so decide now if you want per-mutation history or atomic \
+                 writes over several entities.",
                 hint = mem_repo_init_hint(),
             ),
         },

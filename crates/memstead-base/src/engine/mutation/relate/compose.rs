@@ -5,9 +5,15 @@ impl Engine {
     /// the remove-time block-tier gates, the planned forward-reference
     /// stub, and the rendered file; an idempotent re-add or an absent
     /// remove ends here as a no-op outcome.
+    ///
+    /// `gates` says when the gates a removal answers to are judged: at
+    /// once for a single relate, or by the list the entry stands in,
+    /// which judges them on its end state
+    /// ([`Self::removal_gates_hold`]).
     pub(super) fn compose_relate(
         &self,
         validated: ValidatedRelate,
+        gates: RemovalGates,
     ) -> Result<RelatePrepareOutcome, EngineError> {
         let ValidatedRelate { resolved, type_def } = validated;
         let ResolvedRelate {
@@ -90,57 +96,8 @@ impl Engine {
             }
         };
 
-        // Block-tier `required_outgoing` on the remove path: dropping
-        // this edge must not leave a `severity: block` block
-        // unsatisfied — the same refusal create/update raise when the
-        // written edge set falls short. Warn-tier blocks stay silent
-        // here (the health sweep owns standing warn-tier findings;
-        // relate-remove has never warned and the no-noise rule keeps
-        // it that way).
-        if matches!(action, RelateAction::Removed) {
-            let blocked: Vec<_> =
-                crate::ops::health::unsatisfied_required_outgoing(&next, type_def.as_ref())
-                    .into_iter()
-                    .filter(|b| b.severity == memstead_schema::ConstraintSeverity::Block)
-                    .collect();
-            if !blocked.is_empty() {
-                return Err(EngineError::RequiredOutgoingUnsatisfied {
-                    entity_type: next.entity_type.clone(),
-                    entity_id: args.source.to_string(),
-                    missing: blocked,
-                });
-            }
-            // Edge-dependent declared constraints: removing this edge
-            // must not un-back a block-tier `enum_from_neighbour`
-            // value (the edge to the enumerating neighbour is what
-            // backs it). Edge-independent forms are filtered out —
-            // their verdict is identical before and after a relate,
-            // so refusing here would block unrelated repair work.
-            // `None` check provider: only `enum_from_neighbour` is
-            // kept below, so the checks-gated form never evaluates on
-            // this path (a relate changes edges, not the gated field).
-            let blocked: Vec<_> = crate::ops::health::unsatisfied_constraints(
-                &self.store,
-                &next,
-                type_def.as_ref(),
-                Some(&args.source),
-                None,
-            )
-            .into_iter()
-            .filter(|v| {
-                matches!(
-                    v,
-                    crate::ops::health::UnsatisfiedConstraint::EnumFromNeighbour { .. }
-                ) && v.severity() == memstead_schema::ConstraintSeverity::Block
-            })
-            .collect();
-            if !blocked.is_empty() {
-                return Err(EngineError::ConstraintUnsatisfied {
-                    entity_type: next.entity_type.clone(),
-                    entity_id: args.source.to_string(),
-                    violations: blocked,
-                });
-            }
+        if matches!(action, RelateAction::Removed) && gates == RemovalGates::AtOnce {
+            self.removal_gates_hold(&next, type_def.as_ref(), &args.source)?;
         }
 
         // Plan a stub for an absent target on the real-add path.
@@ -273,5 +230,77 @@ impl Engine {
             stub_kind,
             type_def,
         }))
+    }
+}
+
+/// When the gates of a removed edge are judged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::engine::mutation) enum RemovalGates {
+    /// A single relate: the entity as this removal leaves it.
+    AtOnce,
+    /// An entry of a list: the list judges the entity as its last entry
+    /// leaves it, so a removal and the edge that replaces it pass in
+    /// either order.
+    AtTheEndOfTheList,
+}
+
+impl Engine {
+    /// The gates a removed edge answers to, judged on the entity as the
+    /// write leaves it.
+    ///
+    /// Block-tier `required_outgoing`: dropping an edge must not leave
+    /// a `severity: block` block unsatisfied, the same refusal create
+    /// and update raise when the written edge set falls short.
+    /// Warn-tier blocks stay silent here (the health sweep owns
+    /// standing warn-tier findings).
+    ///
+    /// Edge-dependent declared constraints: a removal must not un-back
+    /// a block-tier `enum_from_neighbour` value (the edge to the
+    /// enumerating neighbour is what backs it). Edge-independent forms
+    /// are left out: their verdict is identical before and after a
+    /// relate, so refusing here would block unrelated repair work. No
+    /// check provider is passed, since only `enum_from_neighbour` is
+    /// kept and the checks-gated form never evaluates on this path (a
+    /// relate changes edges, not the gated field).
+    pub(in crate::engine::mutation) fn removal_gates_hold(
+        &self,
+        left: &crate::entity::Entity,
+        type_def: &memstead_schema::TypeDefinition,
+        source: &EntityId,
+    ) -> Result<(), EngineError> {
+        let blocked: Vec<_> = crate::ops::health::unsatisfied_required_outgoing(left, type_def)
+            .into_iter()
+            .filter(|b| b.severity == memstead_schema::ConstraintSeverity::Block)
+            .collect();
+        if !blocked.is_empty() {
+            return Err(EngineError::RequiredOutgoingUnsatisfied {
+                entity_type: left.entity_type.clone(),
+                entity_id: source.to_string(),
+                missing: blocked,
+            });
+        }
+        let blocked: Vec<_> = crate::ops::health::unsatisfied_constraints(
+            &self.store,
+            left,
+            type_def,
+            Some(source),
+            None,
+        )
+        .into_iter()
+        .filter(|v| {
+            matches!(
+                v,
+                crate::ops::health::UnsatisfiedConstraint::EnumFromNeighbour { .. }
+            ) && v.severity() == memstead_schema::ConstraintSeverity::Block
+        })
+        .collect();
+        if !blocked.is_empty() {
+            return Err(EngineError::ConstraintUnsatisfied {
+                entity_type: left.entity_type.clone(),
+                entity_id: source.to_string(),
+                violations: blocked,
+            });
+        }
+        Ok(())
     }
 }

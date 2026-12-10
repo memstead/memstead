@@ -575,6 +575,139 @@ fn enum_from_neighbour_flags_stale_holders_after_rename() {
     )));
 }
 
+/// A relate list judges a value a neighbour backs on its end state, as
+/// it judges a required edge: the edge to the enumerating neighbour can
+/// be moved to another that lists the value, in either order, and a
+/// list that ends with the value unbacked is refused at its removal.
+#[test]
+fn a_relate_list_moves_the_edge_that_backs_a_value() {
+    let tmp = TempDir::new().unwrap();
+    let record = record_type("warn").replace(
+        "    section: terms\n",
+        "    section: terms\n    severity: block\n",
+    );
+    assert!(record.contains("severity: block"));
+    let mut engine = engine_with_proof_schema(
+        &tmp,
+        "record-proof",
+        RECORD_MANIFEST,
+        &[("record", &record), ("vocabulary", RECORD_VOCABULARY)],
+    );
+    let (actor, client) = cli_actor();
+    let vocabulary = |engine: &mut Engine, title: &str, terms: &str| {
+        let mut sections = IndexMap::new();
+        sections.insert("body".to_string(), "the term list.".to_string());
+        sections.insert("terms".to_string(), terms.to_string());
+        engine
+            .create_entity(
+                CreateEntityArgs {
+                    anchors: Vec::new(),
+                    mem: "proof".to_string(),
+                    title: title.to_string(),
+                    entity_type: "vocabulary".to_string(),
+                    sections,
+                    metadata: IndexMap::new(),
+                    relations: vec![],
+                    dry_run: false,
+                },
+                actor,
+                Some(&client),
+                None,
+            )
+            .unwrap()
+            .id
+    };
+    let first = vocabulary(&mut engine, "First", "- red\n- green\n");
+    let second = vocabulary(&mut engine, "Second", "- red\n");
+    let other = vocabulary(&mut engine, "Other", "- blue\n");
+    let holder = proof_create(
+        &mut engine,
+        "record",
+        "Holder",
+        &[("category", "red")],
+        vec![rel(&first.0, "REFERENCES")],
+    )
+    .unwrap()
+    .id;
+    let entry = |to: &crate::EntityId, remove: bool| {
+        (
+            crate::engine::RelateEntityArgs {
+                source: holder.clone(),
+                expected_hash: None,
+                rel_type: "REFERENCES".to_string(),
+                target: to.clone(),
+                remove,
+                description: None,
+                dry_run: false,
+            },
+            None,
+        )
+    };
+    let backers = |engine: &Engine| -> Vec<crate::EntityId> {
+        engine
+            .get_entity(&holder)
+            .unwrap()
+            .relationships
+            .iter()
+            .map(|r| r.target.clone())
+            .collect()
+    };
+
+    // The removal alone is refused, as a single relate and as a list.
+    let alone = engine
+        .batch_relate(vec![entry(&first, true)], actor, Some(&client), false)
+        .unwrap();
+    let alone = serde_json::to_value(&alone).unwrap();
+    assert_eq!(alone["applied"], false, "{alone}");
+    assert_eq!(
+        alone["results"][0]["error"]["code"], "CONSTRAINT_UNSATISFIED",
+        "{alone}"
+    );
+
+    // Removal first, then the replacement: one list, and it lands.
+    let moved = engine
+        .batch_relate(
+            vec![entry(&first, true), entry(&second, false)],
+            actor,
+            Some(&client),
+            false,
+        )
+        .unwrap();
+    assert!(moved.applied, "{:?}", serde_json::to_value(&moved));
+    assert_eq!(backers(&engine), vec![second.clone()]);
+
+    // Addition first.
+    let moved = engine
+        .batch_relate(
+            vec![entry(&first, false), entry(&second, true)],
+            actor,
+            Some(&client),
+            false,
+        )
+        .unwrap();
+    assert!(moved.applied, "{:?}", serde_json::to_value(&moved));
+    assert_eq!(backers(&engine), vec![first.clone()]);
+
+    // A list that ends on a neighbour without the value is refused at
+    // its removal, and nothing lands.
+    let short = engine
+        .batch_relate(
+            vec![entry(&first, true), entry(&other, false)],
+            actor,
+            Some(&client),
+            false,
+        )
+        .unwrap();
+    let short = serde_json::to_value(&short).unwrap();
+    assert_eq!(short["applied"], false, "{short}");
+    assert_eq!(
+        short["results"][0]["error"]["code"], "CONSTRAINT_UNSATISFIED",
+        "{short}"
+    );
+    assert!(short["results"][1]["error"].is_null(), "{short}");
+    assert_eq!(backers(&engine), vec![first]);
+}
+
 /// The advertised mutation warning is real: a create leaving a
 /// required-outgoing block unsatisfied returns
 /// `MISSING_REQUIRED_OUTGOING` naming the block with cardinality —

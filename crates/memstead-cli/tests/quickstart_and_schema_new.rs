@@ -876,7 +876,7 @@ fn assert_filesystem_shape_disclosure(out: &str, ctx: &str) {
     let needles = [
         "filesystem-mem",
         "memstead mem-repo init",
-        "cannot run the atomic `batch-*` commands",
+        "cannot run `batch-create`, `batch-update` or `recover`",
         "UNSUPPORTED_WORKSPACE_SHAPE",
         "`memstead install <scope>/<name>` works on either shape",
     ];

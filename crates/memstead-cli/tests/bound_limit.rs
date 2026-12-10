@@ -1634,7 +1634,7 @@ fn only_exits_the_engine_would_take(shape: Shape) {
         envelope["message"]
             .as_str()
             .unwrap()
-            .contains("none by a single write"),
+            .contains("none by a single relate"),
         "{envelope}"
     );
     // The removal is indeed refused, for its own reason.
@@ -1656,8 +1656,9 @@ fn only_exits_the_engine_would_take(shape: Shape) {
 #[test]
 fn a_refusal_names_only_exits_the_engine_would_take_on_a_mem_with_history() {
     only_exits_the_engine_would_take(workspace);
-    // On a mem-repo one batch that removes the edge and adds the other
-    // moves it: the batch is judged on its net effect.
+    // One relate list that adds the other edge and removes this one
+    // moves it: the list is judged on its end state (both orders and
+    // both workspace shapes in `relate_list.rs`).
     let root = TempDir::new().unwrap();
     let ws = workspace(
         root.path(),

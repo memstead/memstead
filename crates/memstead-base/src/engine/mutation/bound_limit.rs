@@ -241,8 +241,9 @@ impl Engine {
 fn no_exit_by_a_single_write(kind: &str) -> &'static str {
     match kind {
         "edge_count" => {
-            "none by a single write: the schema requires as many of these edges as it allows; \
-             on a mem-repo one batch that removes an edge and adds one lands"
+            "none by a single relate: the schema requires as many of these edges as it allows; \
+             one relate list that removes an edge and adds its replacement moves it in one \
+             write (`memstead batch-relate`, or `memstead_relate` with both entries)"
         }
         _ => {
             "none by a single write: every entity the bound counts is cited by another, and \

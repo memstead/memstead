@@ -75,6 +75,29 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   an archive carries its anchor rows under the archive's name. The
   independence reading of the checks axis already read this way.
 
+- **A relate list moves an edge the schema requires and limits.** A
+  type that requires at least one edge of a relation and allows one at
+  most left no way to point that edge elsewhere: adding the new edge
+  passed the limit, removing the old one broke the requirement, and of
+  the two list orders only add-then-remove landed. A relate list
+  (`memstead batch-relate`, `memstead_relate` with several entries) is
+  now judged on its end state for what a removal must leave in place (a
+  blocking `required_outgoing`, a field value an edge backs), as it
+  already was for a limit. A list that removes an edge and adds its
+  replacement lands in either order as one write; a list that ends
+  without the required edge is refused whole at its last removal
+  (`MISSING_REQUIRED_OUTGOING`), one that ends above the limit
+  `BOUND_EXCEEDED`. A single relate is judged as before.
+- **`memstead batch-relate` runs on a folder workspace.** It refused
+  there with `UNSUPPORTED_WORKSPACE_SHAPE`, while `memstead_relate` took
+  the same list on that shape. A list on one entity writes one file.
+  `batch-create` and `batch-update` keep their refusal: they span
+  several entity files, and a folder mem has no commit to make that
+  atomic. The `BOUND_EXCEEDED` refusal that can name no exit by a single
+  relate names the list on both shapes (it spoke of a mem-repo only),
+  and the quickstart's shape notice names the two commands that refuse.
+  The receipt of a batch command reads "in one write per touched mem"
+  (it read "in one commit", which a folder mem does not make).
 - **An entity read reports one token figure (breaking).** `_tokens` in
   the structured reply of `memstead_entity` and of `memstead entity
   --json` was the size of the whole rendered document, frontmatter

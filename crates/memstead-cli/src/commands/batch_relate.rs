@@ -1,10 +1,15 @@
 //! `memstead batch-relate --from <file.json>` — apply many edge changes
-//! in one call: one workspace load, one commit per touched mem,
-//! all-or-nothing with report-all refusals.
+//! in one call: one workspace load, one write per touched mem,
+//! all-or-nothing with report-all refusals. Runs on both workspace
+//! shapes.
 //!
 //! One list carries both additions and removals, **applied in order**
 //! (a later entry sees the effect of an earlier one — an add followed
-//! by a remove of the same edge nets to no edge). Each entry mirrors
+//! by a remove of the same edge nets to no edge). What a removal must
+//! leave in place (a blocking `required_outgoing`, a value an edge
+//! backs) and a declared limit are judged on the list's end state, so
+//! a removal and the edge that replaces it move an edge in either
+//! order. Each entry mirrors
 //! what `memstead relate` accepts, plus its own provenance `note` —
 //! per-entry, like the rest of the batch family; there is no
 //! batch-level note flag.
@@ -110,7 +115,10 @@ pub fn run(ctx: &CliContext, args: Args) -> anyhow::Result<()> {
         ));
     }
 
-    let mut engine = memstead_base::OperationScope::begin(crate::setup::full_engine(ctx)?);
+    // Both workspace shapes: the engine's relate list has no shape gate
+    // (MCP reaches it on a folder workspace for every list longer than
+    // one), and a list on one source entity writes one file.
+    let mut engine = memstead_base::OperationScope::begin(ctx.cli_engine()?.into_base());
     let result = engine
         .batch_relate(
             relates,

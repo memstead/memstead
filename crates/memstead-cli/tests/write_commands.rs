@@ -997,7 +997,7 @@ fn batch_update_from_file() {
         .arg(&payload)
         .assert()
         .success()
-        .stdout(contains("applied — 2 item(s) in one commit"));
+        .stdout(contains("applied — 2 item(s) in one write per touched mem"));
 }
 
 /// Atomic refusal: a 2-entry batch where the second entry targets a

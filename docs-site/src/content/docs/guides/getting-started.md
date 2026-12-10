@@ -79,8 +79,8 @@ memstead quickstart
 
 One mem, plain `.md` files in this folder, no git history — nothing else to set up.
 
-- **It cannot run the atomic `batch-*` commands or `recover`, and a delete here is final.** Those commands are mem-repo-only and refuse here with `UNSUPPORTED_WORKSPACE_SHAPE`. A folder mem keeps no history, so a deleted entity cannot be read or brought back through the engine; a git-branch mem buries it and it stays readable. `memstead install <scope>/<name>` works on either shape.
-- **The other shape** — mem-repo: many mems, git-backed, every mutation a commit — comes from `memstead mem-repo init` in a fresh folder. Switching later means starting a second workspace, so decide now if you want per-mutation history or the atomic batch commands.
+- **It cannot run `batch-create`, `batch-update` or `recover`, and a delete here is final.** Those commands are mem-repo-only and refuse here with `UNSUPPORTED_WORKSPACE_SHAPE`; `batch-relate` runs on either shape. A folder mem keeps no history, so a deleted entity cannot be read or brought back through the engine; a git-branch mem buries it and it stays readable. `memstead install <scope>/<name>` works on either shape.
+- **The other shape** — mem-repo: many mems, git-backed, every mutation a commit — comes from `memstead mem-repo init` in a fresh folder. Switching later means starting a second workspace, so decide now if you want per-mutation history or atomic writes over several entities.
 
 Next: Restart Claude Code so the `memstead` MCP server registers its tools — then try: memstead overview
 

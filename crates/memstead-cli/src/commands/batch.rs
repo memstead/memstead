@@ -28,7 +28,7 @@ pub(crate) fn render_batch_markdown(
         )
     } else if result.applied {
         format!(
-            "# Batch {command} applied — {} item(s) in one commit",
+            "# Batch {command} applied — {} item(s) in one write per touched mem",
             result.succeeded
         )
     } else if dry_run {

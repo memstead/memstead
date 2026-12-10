@@ -359,7 +359,7 @@ The response's `_hash` is the *new* token — chain it into your next mutation w
 
 In a `strict`-mode schema only declared relationship types are legal. Guess wrong and the refusal enumerates the whole legal vocabulary — no separate lookup call needed.
 
-`memstead_relate` takes a `relations` array of operation objects, applied atomically — a single edge is a list of one, and one failing entry refuses the whole list.
+`memstead_relate` takes a `relations` array of operation objects, applied atomically — a single edge is a list of one, and one failing entry refuses the whole list. A list is judged as one write: to point an edge elsewhere that the schema both requires and limits, send the removal and the replacement in one list, in either order (`memstead batch-relate` on the command line, on either workspace shape).
 
 **Call 1 — refused** (`RELATES_TO` is not in the default schema's vocabulary):
 
@@ -431,7 +431,7 @@ In a `strict`-mode schema only declared relationship types are legal. Guess wron
 }
 ```
 
-Two notes on edges: each `results[]` entry's `_hash` is that source entity's new lock token (relating rewrote its Relationships section) — with a longer `relations` list the whole batch lands all-or-nothing in one commit per touched mem, and one failing entry refuses everything (larger lists report every failure under `BATCH_REFUSED`). And `REFERENCES` is `manual_authoring: forbidden` — it's emitted automatically from `[[wiki-links]]` in section bodies; write the link, not the edge.
+Two notes on edges: each `results[]` entry's `_hash` is that source entity's new lock token (relating rewrote its Relationships section) — with a longer `relations` list the whole batch lands all-or-nothing in one write per touched mem, and one failing entry refuses everything (larger lists report every failure under `BATCH_REFUSED`). And `REFERENCES` is `manual_authoring: forbidden` — it's emitted automatically from `[[wiki-links]]` in section bodies; write the link, not the edge.
 
 ## Deleting: buried on a mem with history, final on a folder mem
 
