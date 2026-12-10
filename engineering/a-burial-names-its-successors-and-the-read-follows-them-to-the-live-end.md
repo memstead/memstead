@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-12-09T18:33:16Z
-last_modified: 2026-12-10T08:43:39Z
+last_modified: 2026-12-10T08:47:45Z
 status: accepted
 decided_on: 2026-12-09
 deciders: operator; session memstead-9f
@@ -26,6 +26,8 @@ A bound on a mem asks for room, and room is made by burying ([[a-delete-on-a-mem
 - A successor named under another name the workspace mounts the same branch under names the same mem, and a bare slug is read as one of the deleted entity's mem.
 - The plugin's tidy skill is the first caller: where a count or a total stands at warn it proposes burials in a stated order (uncited, then superseded, then condensed where the type's burial declaration allows it) and names a successor wherever one carries the buried entity on.
 - Cost accepted: an embedder that builds `DeleteEntityArgs` by hand passes one more field, and `delete_entity_with_ctx` takes one more parameter.
+
+- On a mem without history the tidy skill buries nothing: it proposes shrinking and splitting first, names every removal as final on that storage and never calls one a burial, and passes no successors, since a final delete writes no record to hold them.
 
 ## Relationships
 - **MOTIVATED_BY**: [[a-delete-on-a-mem-with-history-buries-a-mem-has-a-front-and-a-depth]]
