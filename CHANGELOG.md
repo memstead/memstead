@@ -51,6 +51,12 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   the engine's form. `memstead review-mark set` on a folder mem reads
   the same forms, as its help says it does, and stores the mark in the
   engine's form.
+- **The reload notice of a write names a command that exists.** When
+  a mem had moved under a command by more entities than the notice
+  lists in detail, the text pointed to `memstead changes-since`, or for
+  a mass change to the MCP tool `memstead_changes_since`; the command
+  line has neither. Both now name `memstead changes --mem <mem>
+  --since <head>`.
 - **`health --mem` reports a read-only mount.** `memstead health --mem
   <name>` and the scoped `memstead_health` refused `UNKNOWN_MEM` for a
   mounted mem that is read-only. The scope now takes every mounted mem

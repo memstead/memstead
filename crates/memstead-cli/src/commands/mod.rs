@@ -171,7 +171,7 @@ pub fn merge_mem_changed_json(
 }
 
 /// Render a human-readable `mem_changed` block for markdown CLI
-/// output. Empty when no reload happened. Names `memstead changes-since`
+/// output. Empty when no reload happened. Names `memstead changes`
 /// (never `memstead diff`) for the follow-up, matching the cross-surface
 /// recovery contract. (On a folder workspace `notices` is always
 /// empty, so this returns the empty string.)
@@ -202,13 +202,20 @@ pub fn render_mem_changed_block(notices: &[memstead_base::ops::MemChangedNotice]
             }
             NoticeChanges::Ids { entries } => {
                 out.push_str(&format!(
-                    "\n  - {} changed ids — `memstead changes-since --since {}` for the full delta",
+                    "\n  - {} changed ids — `memstead changes --mem {} --since {}` for the full delta",
                     entries.len(),
+                    n.mem,
                     n.from_head
                 ));
             }
-            NoticeChanges::Counts { self_inform, .. } => {
-                out.push_str(&format!("\n  - mass change — {self_inform}"));
+            NoticeChanges::Counts { .. } => {
+                // The engine's `self_inform` names the MCP tool; this is
+                // the command line, which reads the same delta under its
+                // own name.
+                out.push_str(&format!(
+                    "\n  - mass change — `memstead changes --mem {} --since {}` for the full delta",
+                    n.mem, n.from_head
+                ));
             }
         }
     }
@@ -308,6 +315,44 @@ pub fn hash_statement(
 
 #[cfg(test)]
 mod tests {
+    /// A delta too large to list in detail names the command that lists
+    /// it: `memstead changes` with the mem and the head the notice
+    /// starts from, a command the binary has. It holds for both sizes
+    /// past the detailed one, the id list and the counts.
+    #[test]
+    fn the_notice_block_of_a_larger_delta_names_a_command_that_exists() {
+        use clap::Parser as _;
+        use memstead_base::ops::{ChangeEnvelope, MemChangedNotice, NoticeChanges};
+        let named = "memstead changes --mem specs --since abc123";
+        crate::cli::Cli::try_parse_from(named.split(' '))
+            .unwrap_or_else(|e| panic!("the named command does not parse: {e}"));
+        for changed in [51, 501] {
+            let delta = (0..changed)
+                .map(|i| ChangeEnvelope::Updated {
+                    id: memstead_base::EntityId::new("specs", &format!("e{i}")),
+                    title: None,
+                    entity_type: None,
+                })
+                .collect();
+            let notice = MemChangedNotice::from_delta(
+                "specs".into(),
+                "abc123".into(),
+                "def456".into(),
+                delta,
+            );
+            assert!(
+                !matches!(notice.changes, NoticeChanges::Detailed { .. }),
+                "{changed} changes are past the detailed size"
+            );
+            let block = super::render_mem_changed_block(&[notice]);
+            assert!(block.contains(&format!("`{named}`")), "{changed}: {block}");
+            assert!(
+                !block.contains("memstead_changes_since"),
+                "{changed}: {block}"
+            );
+        }
+    }
+
     /// The markdown block names, per changed entity of a small delta,
     /// who wrote it last and why, where that write declared either.
     #[test]
