@@ -17,8 +17,6 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
-
 use memstead_base::Engine as BaseEngine;
 use memstead_base::vcs::ClientId;
 use memstead_base::vcs::{Actor, CommitContext};
@@ -130,8 +128,9 @@ fn memstead_word() -> String {
     shell_quote(&memstead_program())
 }
 
-/// The `UNSUPPORTED_WORKSPACE_SHAPE` refusal, in one place because both
-/// mem-repo-only gates mint it and they must not drift. Names the
+/// The `UNSUPPORTED_WORKSPACE_SHAPE` refusal, in one place because the
+/// gate in [`full_engine`] and the commands that refuse by shape on
+/// their own mint it and must not drift. Names the
 /// recovering command and the verbs that do work here, both resolved to
 /// this binary — the refusal is read by someone who is about to type
 /// what it says.
@@ -562,45 +561,6 @@ impl CliContext {
         engine.set_client(Some(cli_client_id()));
         Ok(CliEngine::Filesystem(engine))
     }
-
-    /// Build the unified [`memstead_base::Engine`] for a mem-repo-shaped
-    /// workspace. Delegates to `engine_from_workspace_root` which
-    /// handles layout detection, mount enumeration, schema resolution,
-    /// and readMems hydration in one pass.
-    ///
-    /// Mem-repo shape only: a folder workspace is refused below with
-    /// `UNSUPPORTED_WORKSPACE_SHAPE` before any engine boots.
-    pub fn engine(&self) -> anyhow::Result<BaseEngine> {
-        let cwd = std::env::current_dir().context("Could not determine current directory")?;
-
-        let Some(root) = find_workspace_root(&cwd) else {
-            return Err(workspace_not_initialised_error(
-                "No workspace found. Run from a directory containing `.memstead/workspace.toml` (run `memstead mem-repo init` to bootstrap).",
-            )
-            .into());
-        };
-
-        // Subcommands routed through `engine()` (rather than
-        // `cli_engine()`) require mem-repo shape — they read /
-        // write commit-shaped artefacts (`workspace dump` snapshots,
-        // `batch-update` commit envelopes) that have no analogue on a
-        // folder-mount-only workspace. Surface the mem-repo-only
-        // tag here so callers print an actionable message instead of
-        // booting into a foldery engine and erroring later.
-        if !memstead_base::is_mem_repo_shaped(&root) {
-            return Err(
-                unsupported_shape_error(&root, &unsupported_workspace_shape_message()).into(),
-            );
-        }
-
-        let mut engine =
-            engine_from_workspace_root(&root).map_err(|e| boot_error_to_cli(&root, e))?;
-        engine.set_role(self.role);
-        engine.set_identity(self.identity.clone());
-        // Same interim lazy-mount posture as `cli_engine_at`.
-        engine.ensure_mems_loaded(None);
-        Ok(engine)
-    }
 }
 
 /// Walk upward from `start` looking for the first ancestor that
@@ -716,7 +676,7 @@ pub fn full_engine(_ctx: &CliContext) -> anyhow::Result<BaseEngine> {
     let mut engine = engine_from_workspace_root(&root).map_err(|e| boot_error_to_cli(&root, e))?;
     engine.set_role(_ctx.role);
     engine.set_identity(_ctx.identity.clone());
-    // Same CLI lazy-mount posture as `cli_engine_at`/`engine()`: load
+    // Same CLI lazy-mount posture as `cli_engine_at`: load
     // every deferred mem up front, so no consumer of this seam (`mem
     // list` counts, `recover`, the batch commands, install/uninstall)
     // computes an answer over a partial store. `full_engine` names the
