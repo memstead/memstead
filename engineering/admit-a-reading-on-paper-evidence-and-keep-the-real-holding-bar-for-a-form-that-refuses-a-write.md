@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-11-10T10:43:10Z
-last_modified: 2026-11-12T22:49:56Z
+last_modified: 2026-12-10T08:37:43Z
 status: accepted
 decided_on: 2026-11-10
 deciders: operator, implementing agent
@@ -42,6 +42,7 @@ One thing stood with all four readers: a due date read from the newest confirmin
 - **REFERENCES**: [[a-due-axis-counts-from-an-engine-stamped-timestamp-with-an-offset-and-waits-for-its-roster-and-the-bundle-overstay-is-such-a-due-date]]
 - **REFERENCES**: [[check-state-is-derived-from-engine-recorded-check-acts-never-stamped]]
 - **REFERENCES**: [[gated-transitions-carry-a-floor-and-a-self-check-form-so-the-planning-contract-is-engine-refused]]
+- **REFERENCES**: [[a-bound-may-declare-a-limit-and-the-engine-refuses-the-write-that-grows-past-it]]
 
 ## Options
 
@@ -50,3 +51,7 @@ One thing stood with all four readers: a due date read from the newest confirmin
 - **Count the project's own holdings as a real holding for every form.** Rejected for forms that refuse a write: the author of the form would be its only witness. For a reading the own holdings are welcome as additional evidence and not required.
 - **Admit on paper evidence without a run.** Rejected: the proposal that prompted this misdescribed the engine's current behaviour in its premise, and only reading the code and running the case showed it.
 - **Split by what the form can do: a reading on paper evidence, a refusal on a real holding.** Chosen: a reading cannot refuse anyone's write and leaves every non-declaring schema byte-identical, so the cost of being wrong is one removed key.
+
+## Notes
+
+**2026-12-10, one refusing form admitted without a real holding (operator decision of 2026-12-08, recorded at the close of the bundle that built it).** The `limit` of a declared bound refuses the write that grows a mem past it ([[engineering--a-bound-may-declare-a-limit-and-the-engine-refuses-the-write-that-grows-past-it]]). It is a form that refuses a write, and no holding outside the project had asked for it. The operator waived the real-holding bar for this one form, on these grounds: a bound that only announces is ignored by every writer that does not run the referee; the refusal names its exits and never locks the tidying agent out; and the evidence a holding would have given was produced another way, by a generated fixture at real size (some three thousand entities) on which every bound kind was driven to its limit on every writing route, each cell confirmed by an independent grader. The rule itself stands as decided: the waiver is recorded per form, by the operator, with the evidence that stood in for the holding, and it is no precedent for a later form. The shape readings of the same release (`readings:` in a schema manifest) entered by the paper route this decision describes: they refuse no write, and a threshold at `warn` fails only the strict run.
