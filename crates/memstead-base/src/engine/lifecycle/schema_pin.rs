@@ -67,9 +67,38 @@ impl Engine {
         }) {
             return Err(EngineError::ReadOnlyMount(mem.to_string()));
         }
+        // A target no source resolves is refused with its cause before
+        // the workspace is locked: that refusal reads no mem, so a mem
+        // that is out of service elsewhere does not stand in front of
+        // it. The roster's capability decides first, as below.
+        let subject_takes_a_pin = self.mounts.iter().any(|m| m.mount.mem == mem)
+            || self.quarantined.iter().any(|q| {
+                q.mount.mem == mem
+                    && self
+                        .roster_capability_on_disk(mem)
+                        .unwrap_or(q.mount.capability)
+                        == crate::workspace::MountCapability::Write
+            });
+        if subject_takes_a_pin && self.resolve_schema_by_ref(target).is_none() {
+            return Err(self.unresolved_pin(Some(mem), target, Vec::new()));
+        }
         // A pin switch waits for a write in progress in any mem; the
         // subject may be unreadable (a repin is how it is repaired).
-        let (_write_lock, _) = self.lock_workspace_for_mem_operation(mem)?;
+        // The repair of a mem out of service reads no other mem, so the
+        // other mems out of service do not stand in front of it: each
+        // of several can be repaired in any order.
+        let repairs = self.quarantine_reason(mem).is_some();
+        let (_write_lock, _) = if repairs {
+            let out: Vec<String> = self
+                .quarantined
+                .iter()
+                .map(|q| q.mount.mem.clone())
+                .collect();
+            let out: Vec<&str> = out.iter().map(String::as_str).collect();
+            self.lock_workspace_for_mems_operation(&out)?
+        } else {
+            self.lock_workspace_for_mem_operation(mem)?
+        };
         // A quarantined mem's set-schema IS the repair path (an
         // unresolvable pin is the commonest quarantine cause): repin
         // the retained mount, then re-attempt the attach — the same
@@ -77,6 +106,16 @@ impl Engine {
         // repair. Ordinary mounts proceed below unchanged.
         if self.quarantine_reason(mem).is_some() {
             return self.set_schema_on_quarantined(mem, target);
+        }
+        // The mem came back into service while this call waited for the
+        // locks: the ordinary switch below validates against a view of
+        // every mem, and a mem out of service is in none.
+        if repairs && let Some(out) = self.quarantined.first() {
+            return Err(EngineError::StaleView {
+                mem: out.mount.mem.clone(),
+                cause: crate::engine::StaleCause::OutOfService,
+                detail: format!("{}: {}", out.reason_code, out.reason_message),
+            });
         }
         // Capability gate, identical in shape and position to the six
         // sibling setters (`set_mem_version` … `set_mem_sync_state`):
@@ -87,27 +126,9 @@ impl Engine {
 
         // The requested target must resolve before anything else —
         // an unknown ref is an error, not a migration into nowhere.
-        let target_schema = self.resolve_schema_by_ref(target).ok_or_else(|| {
-            // The migration resolver consulted workspace-authored
-            // schemas layered over the built-ins (`resolve_schema_by_ref`).
-            let consulted: Vec<_> = self
-                .workspace_schemas
-                .iter()
-                .chain(self.builtin_schemas.iter())
-                .cloned()
-                .collect();
-            EngineError::SchemaNotFound {
-                mem: mem.to_string(),
-                pin: target.as_display(),
-                sources: crate::engine::error::SchemaSourceDiagnostic::for_failed_pin(
-                    &target.name,
-                    &target.version,
-                    &consulted,
-                ),
-                install_hint: None,
-            }
-            .with_schema_install_probe(self.workspace_root())
-        })?;
+        let target_schema = self
+            .resolve_schema_by_ref(target)
+            .ok_or_else(|| self.unresolved_pin(Some(mem), target, Vec::new()))?;
         self.pin_is_held_where_the_mem_lives(&self.mounts[mount_idx].mount, target)?;
 
         // `Mount.schema` is now the optional assertion; for a mem the

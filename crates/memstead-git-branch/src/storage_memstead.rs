@@ -501,90 +501,119 @@ pub fn load_schemas_from_memstead_ref_at_gitdir(
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut out: Vec<Arc<Schema>> = Vec::new();
+    let mut out = memstead_base::engine::boot::SchemaRead::default();
     for (versioned_name, oid, kind) in entries {
         if !matches!(kind, gix::object::tree::EntryKind::Tree) {
             continue;
         }
-        let schema_obj = repo
-            .find_object(oid)
-            .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
-        let schema_tree = schema_obj
-            .try_into_tree()
-            .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
-
-        let manifest_yaml =
-            read_blob_string_for_schemas(&repo, &schema_tree, "schema.yaml", &versioned_name)?;
-        let mut types_yamls: Vec<(String, String)> = Vec::new();
-        if let Some(types_entry) = schema_tree
-            .lookup_entry_by_path("types")
-            .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?
-            && types_entry.mode().is_tree()
-        {
-            let types_obj = types_entry
-                .object()
-                .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
-            let types_tree = types_obj
-                .try_into_tree()
-                .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
-            for entry_res in types_tree.iter() {
-                let entry = entry_res.map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
-                if !entry.mode().is_blob() {
-                    continue;
-                }
-                let filename = match std::str::from_utf8(entry.filename()) {
-                    Ok(s) => s,
-                    Err(_) => continue,
-                };
-                let stem = match filename.strip_suffix(".yaml") {
-                    Some(s) => s.to_string(),
-                    None => continue,
-                };
-                let blob = repo
-                    .find_object(entry.oid().to_owned())
-                    .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
-                let bytes = blob.data.clone();
-                let contents = String::from_utf8(bytes).map_err(|e| {
-                    MemRepoSchemasError::NotUtf8(
-                        format!("{versioned_name}/types/{filename}"),
-                        e.to_string(),
-                    )
-                })?;
-                types_yamls.push((stem, contents));
-            }
-            types_yamls.sort_by(|a, b| a.0.cmp(&b.0));
+        // Package by package: one that does not load is kept with its
+        // fault, and the others load. Only a failure to read the
+        // registry itself (above) fails the whole read.
+        let mut manifest_seen: Option<String> = None;
+        match load_registry_package(&repo, oid, &versioned_name, &mut manifest_seen) {
+            Ok(schema) => out.schemas.push(Arc::new(schema)),
+            Err(e) => out
+                .failed
+                .push(memstead_base::engine::boot::FailedSchemaPackage::new(
+                    format!(
+                        "{}:refs/heads/__MEMSTEAD:schemas/{versioned_name}",
+                        gitdir.display()
+                    ),
+                    manifest_seen.as_deref(),
+                    &versioned_name,
+                    e.to_string(),
+                )),
         }
-
-        // Format generation from the sealed marker's presence —
-        // unmarked packages read with legacy semantics (absent
-        // required/optional key = required), marked ones with the
-        // current rule (absence = optional).
-        let format = match schema_tree
-            .lookup_entry_by_path(memstead_schema::loader::SCHEMA_FORMAT_MARKER_FILE)
-            .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?
-        {
-            Some(e) if e.mode().is_blob() => {
-                memstead_schema::loader::MetadataPolarityFormat::RequiredOptIn
-            }
-            _ => memstead_schema::loader::MetadataPolarityFormat::Legacy,
-        };
-        let schema = memstead_schema::loader::load_schema_from_memory_with_format(
-            &manifest_yaml,
-            &types_yamls,
-            format,
-        )
-        .map_err(|source| MemRepoSchemasError::Schema {
-            name: versioned_name.clone(),
-            source,
-        })?;
-        out.push(Arc::new(schema));
     }
 
-    if out.is_empty() {
+    if out.schemas.is_empty() && out.failed.is_empty() {
         Ok(LoadOutcome::NoSchemas)
     } else {
         Ok(LoadOutcome::Schemas(out))
     }
+}
+
+/// Load the package under one `<name>@<version>` tree of the registry.
+/// `manifest_seen` receives the manifest text as soon as it is read, so
+/// a package whose load refuses later is still named from its manifest.
+fn load_registry_package(
+    repo: &gix::Repository,
+    oid: gix::ObjectId,
+    versioned_name: &str,
+    manifest_seen: &mut Option<String>,
+) -> Result<Schema, MemRepoSchemasError> {
+    let schema_obj = repo
+        .find_object(oid)
+        .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
+    let schema_tree = schema_obj
+        .try_into_tree()
+        .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
+
+    let manifest_yaml =
+        read_blob_string_for_schemas(repo, &schema_tree, "schema.yaml", versioned_name)?;
+    *manifest_seen = Some(manifest_yaml.clone());
+    let mut types_yamls: Vec<(String, String)> = Vec::new();
+    if let Some(types_entry) = schema_tree
+        .lookup_entry_by_path("types")
+        .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?
+        && types_entry.mode().is_tree()
+    {
+        let types_obj = types_entry
+            .object()
+            .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
+        let types_tree = types_obj
+            .try_into_tree()
+            .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
+        for entry_res in types_tree.iter() {
+            let entry = entry_res.map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
+            if !entry.mode().is_blob() {
+                continue;
+            }
+            let filename = match std::str::from_utf8(entry.filename()) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let stem = match filename.strip_suffix(".yaml") {
+                Some(s) => s.to_string(),
+                None => continue,
+            };
+            let blob = repo
+                .find_object(entry.oid().to_owned())
+                .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?;
+            let bytes = blob.data.clone();
+            let contents = String::from_utf8(bytes).map_err(|e| {
+                MemRepoSchemasError::NotUtf8(
+                    format!("{versioned_name}/types/{filename}"),
+                    e.to_string(),
+                )
+            })?;
+            types_yamls.push((stem, contents));
+        }
+        types_yamls.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    // Format generation from the sealed marker's presence —
+    // unmarked packages read with legacy semantics (absent
+    // required/optional key = required), marked ones with the
+    // current rule (absence = optional).
+    let format = match schema_tree
+        .lookup_entry_by_path(memstead_schema::loader::SCHEMA_FORMAT_MARKER_FILE)
+        .map_err(|e| MemRepoSchemasError::GitTree(e.to_string()))?
+    {
+        Some(e) if e.mode().is_blob() => {
+            memstead_schema::loader::MetadataPolarityFormat::RequiredOptIn
+        }
+        _ => memstead_schema::loader::MetadataPolarityFormat::Legacy,
+    };
+    memstead_schema::loader::load_schema_from_memory_with_format(
+        &manifest_yaml,
+        &types_yamls,
+        format,
+    )
+    .map_err(|source| MemRepoSchemasError::Schema {
+        name: versioned_name.to_string(),
+        source,
+    })
 }
 
 fn read_blob_string_for_schemas(

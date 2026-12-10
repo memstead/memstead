@@ -139,7 +139,8 @@ pub struct MemForkResponse {
 /// source branch the remote lacks, a sha that does not resolve or is
 /// not on the source branch), `SCHEMA_NOT_FOUND` (the source's pin
 /// does not resolve in this workspace; the message names `memstead
-/// schema install`), `MEM_PATH_NOT_ALLOWED`, `MEM_SCHEMA_NOT_ALLOWED`,
+/// schema install`), `SCHEMA_LOAD_FAILED` (this workspace holds the
+/// pinned package and cannot load it), `MEM_PATH_NOT_ALLOWED`, `MEM_SCHEMA_NOT_ALLOWED`,
 /// `MEM_NAME_COLLISION`, `MEM_NAME_REF_CONFLICT`,
 /// `MEM_STORAGE_RESIDUE_DETECTED`, and for the remote and adopt forms
 /// `SCHEMA_VIOLATION_IN_FETCH` over the fetched tree. The adopt form
@@ -242,9 +243,38 @@ pub fn fork_mem(
     // reads its source under every mem's write lock: an entity rename
     // or a delete under way in another mem is finished first, and the
     // copy carries the references as that verb left them.
-    let (_write_lock, _reloaded) = engine
-        .lock_workspace_for_write_if(true)
-        .map_err(FullEngineError::from)?;
+    let (_write_lock, _reloaded) = match engine.lock_workspace_for_write_if(true) {
+        Ok(lock) => lock,
+        Err(stale @ crate::EngineError::StaleView { .. }) => {
+            // A mem is out of service, so no view can be locked. When it
+            // is the source this fork reads here (the local and the
+            // adopt form), the answer is that mem's own: out of service,
+            // with its reason, whichever mem the lock met first.
+            if (params.remote.is_none() || params.adopt)
+                && engine.quarantine_reason(&params.source).is_some()
+            {
+                return Err(engine.unknown_mem_error(&params.source).into());
+            }
+            // So is a new name that a mem out of service already holds.
+            if engine.quarantine_reason(&params.name).is_some() {
+                return Err(engine.unknown_mem_error(&params.name).into());
+            }
+            // A fork from a remote whose pin does not resolve here is
+            // refused for that all the same: that refusal reads no mem
+            // of this workspace, and the pin's cause is what the caller
+            // can act on.
+            if let Some(remote) = params.remote.as_deref()
+                && !params.adopt
+                && let Ok((bytes, _)) = resolve_remote_source(&ops, &gitdir, remote, &params.source)
+                && let Ok(config) = parse_source_config(&params.source, &bytes)
+                && let Err(unresolved) = resolve_fork_pin(engine, &root, &params, &config)
+            {
+                return Err(unresolved);
+            }
+            return Err(stale.into());
+        }
+        Err(other) => return Err(other.into()),
+    };
 
     // ---- Step 1: the source's config bytes and the ref the fork starts from ----
     // Local and remote forms: the ref is the source's tip. Adopt: the
@@ -265,18 +295,7 @@ pub fn fork_mem(
             (bytes, tip_ref, None)
         }
     };
-    let source_value: serde_json::Value = serde_json::from_slice(&config_bytes).map_err(|e| {
-        crate::EngineError::InvalidInput(format!(
-            "source {:?}: its config is not JSON: {e}",
-            params.source
-        ))
-    })?;
-    let source_config = memstead_schema::parse_mem_config(&source_value).map_err(|e| {
-        crate::EngineError::InvalidInput(format!(
-            "source {:?}: its config does not parse: {e}",
-            params.source
-        ))
-    })?;
+    let source_config = parse_source_config(&params.source, &config_bytes)?;
 
     // ---- Step 2: the commit the fork starts at ----
     let tip = (ops.resolve_ref)(&gitdir, &tip_ref)
@@ -333,34 +352,7 @@ pub fn fork_mem(
     };
 
     // ---- Step 3: the schema pin, copied and resolved, never re-pinned ----
-    let pin = source_config.schema.clone().ok_or_else(|| {
-        crate::EngineError::InvalidInput(format!(
-            "source {:?}: its config declares no schema pin",
-            params.source
-        ))
-    })?;
-    let mut catalogue: Vec<std::sync::Arc<memstead_schema::Schema>> =
-        engine.workspace_schemas().to_vec();
-    catalogue.extend_from_slice(engine.builtin_schemas());
-    let resolved_schema = crate::engine::SchemaResolver::new(&catalogue)
-        .resolve(&pin)
-        .map_err(|sources| {
-            // The pin is copied and never re-pinned, so the remedy is
-            // always the install, never `mem set-schema` (which would
-            // name a mem that does not exist yet): a package of the
-            // name in the tree when there is one, the placeholder
-            // otherwise.
-            let hint = crate::engine::error::probe_authoring_package(&root, &pin.name)
-                .unwrap_or_else(|| {
-                    crate::engine::error::SCHEMA_INSTALL_PACKAGE_UNKNOWN.to_string()
-                });
-            crate::EngineError::SchemaNotFound {
-                mem: params.name.clone(),
-                pin: pin.to_string(),
-                sources,
-                install_hint: Some(hint),
-            }
-        })?;
+    let resolved_schema = resolve_fork_pin(engine, &root, &params, &source_config)?;
     let canonical_schema_ref = memstead_schema::SchemaRef::new(
         resolved_schema.manifest.name.clone(),
         resolved_schema.version.clone(),
@@ -369,6 +361,9 @@ pub fn fork_mem(
     // ---- Step 4: the create rules, as for any created mem ----
     let canonical_location = root.join(&params.name);
     if !params.operator_mode {
+        let mut catalogue: Vec<std::sync::Arc<memstead_schema::Schema>> =
+            engine.workspace_schemas().to_vec();
+        catalogue.extend_from_slice(engine.builtin_schemas());
         admit_by_create_rules(
             engine,
             &params.name,
@@ -743,6 +738,64 @@ fn retarget_fork_tree(
 fn retarget_entity_id(id: &str, source: &str, fork: &str) -> Option<String> {
     let slug = id.strip_prefix(source)?.strip_prefix("--")?;
     (!slug.is_empty()).then(|| format!("{fork}--{slug}"))
+}
+
+/// The source's config, parsed from the bytes its registry entry holds.
+fn parse_source_config(
+    source: &str,
+    config_bytes: &[u8],
+) -> Result<memstead_schema::MemConfig, FullEngineError> {
+    let source_value: serde_json::Value = serde_json::from_slice(config_bytes).map_err(|e| {
+        crate::EngineError::InvalidInput(format!("source {source:?}: its config is not JSON: {e}"))
+    })?;
+    Ok(
+        memstead_schema::parse_mem_config(&source_value).map_err(|e| {
+            crate::EngineError::InvalidInput(format!(
+                "source {source:?}: its config does not parse: {e}"
+            ))
+        })?,
+    )
+}
+
+/// The schema the source's pin resolves to in this workspace. The pin
+/// is copied and never re-pinned: one that does not resolve refuses
+/// with the cause (`SCHEMA_NOT_FOUND` naming the install, or
+/// `SCHEMA_LOAD_FAILED` where the package is here and does not load).
+fn resolve_fork_pin(
+    engine: &crate::Engine,
+    root: &std::path::Path,
+    params: &MemForkParams,
+    source_config: &memstead_schema::MemConfig,
+) -> Result<std::sync::Arc<memstead_schema::Schema>, FullEngineError> {
+    let pin = source_config.schema.clone().ok_or_else(|| {
+        crate::EngineError::InvalidInput(format!(
+            "source {:?}: its config declares no schema pin",
+            params.source
+        ))
+    })?;
+    let mut catalogue: Vec<std::sync::Arc<memstead_schema::Schema>> =
+        engine.workspace_schemas().to_vec();
+    catalogue.extend_from_slice(engine.builtin_schemas());
+    Ok(crate::engine::SchemaResolver::new(&catalogue)
+        .resolve(&pin)
+        .map_err(|sources| {
+            // The pin is copied and never re-pinned, so the remedy is
+            // always the install, never `mem set-schema` (which would
+            // name a mem that does not exist yet): a package of the
+            // name in the tree when there is one, the placeholder
+            // otherwise.
+            crate::EngineError::unresolved_schema_pin(
+                engine.failed_schema_packages(),
+                Some(&params.name),
+                &pin,
+                sources,
+            )
+            .with_install_hint(|| {
+                crate::engine::error::probe_authoring_package(root, &pin.name).unwrap_or_else(
+                    || crate::engine::error::SCHEMA_INSTALL_PACKAGE_UNKNOWN.to_string(),
+                )
+            })
+        })?)
 }
 
 /// Local form: the source is a mounted git-branch mem of this

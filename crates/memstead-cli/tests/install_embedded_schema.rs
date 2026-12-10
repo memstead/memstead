@@ -506,7 +506,7 @@ fn builtin_installs_with_scaffolding_still_export_and_reread() {
 /// a mount can be registered against.
 fn staged_schemas(root: &Path) -> Vec<std::sync::Arc<memstead_schema::Schema>> {
     match memstead_git_branch::mem_repo_schemas::load_schemas_from_ref(root).unwrap() {
-        memstead_git_branch::mem_repo_schemas::LoadOutcome::Schemas(s) => s,
+        memstead_git_branch::mem_repo_schemas::LoadOutcome::Schemas(s) => s.schemas,
         _ => Vec::new(),
     }
 }

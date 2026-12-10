@@ -443,25 +443,9 @@ impl Engine {
             .ok_or_else(|| self.unknown_mem_error(mem))?;
         let effective: Arc<Schema> = match target_schema {
             None => pinned.clone(),
-            Some(target) => self.resolve_schema_by_ref(target).ok_or_else(|| {
-                let consulted: Vec<_> = self
-                    .workspace_schemas
-                    .iter()
-                    .chain(self.builtin_schemas.iter())
-                    .cloned()
-                    .collect();
-                EngineError::SchemaNotFound {
-                    mem: mem.to_string(),
-                    pin: target.as_display(),
-                    sources: crate::engine::error::SchemaSourceDiagnostic::for_failed_pin(
-                        &target.name,
-                        &target.version,
-                        &consulted,
-                    ),
-                    install_hint: None,
-                }
-                .with_schema_install_probe(self.workspace_root())
-            })?,
+            Some(target) => self
+                .resolve_schema_by_ref(target)
+                .ok_or_else(|| self.unresolved_pin(Some(mem), target, Vec::new()))?,
         };
         Ok(crate::ops::integrity::conformance_findings(
             &self.store,
@@ -517,15 +501,9 @@ impl Engine {
             .ok_or_else(|| self.unknown_mem_error(mem))?;
         let effective: Arc<Schema> = match target_schema {
             None => pinned.clone(),
-            Some(target) => {
-                self.resolve_schema_by_ref(target)
-                    .ok_or_else(|| EngineError::SchemaNotFound {
-                        mem: mem.to_string(),
-                        pin: target.as_display(),
-                        sources: Vec::new(),
-                        install_hint: None,
-                    })?
-            }
+            Some(target) => self
+                .resolve_schema_by_ref(target)
+                .ok_or_else(|| self.unresolved_pin(Some(mem), target, Vec::new()))?,
         };
         Ok(crate::ops::integrity::body_observations(
             &self.store,
@@ -541,15 +519,26 @@ impl Engine {
         &self,
         target: &memstead_schema::SchemaRef,
     ) -> Option<Arc<Schema>> {
-        self.schemas
-            .values()
-            .chain(self.workspace_schemas.iter())
+        let names_target = |s: &&Arc<Schema>| {
+            let (name, version) = s.id();
+            name == target.name && version == target.version
+        };
+        if let Some(schema) = self
+            .workspace_schemas
+            .iter()
             .chain(self.builtin_schemas.iter())
-            .find(|s| {
-                let (name, version) = s.id();
-                name == target.name && version == target.version
-            })
-            .cloned()
+            .find(names_target)
+        {
+            return Some(schema.clone());
+        }
+        // A schema only a mounted mem still holds (an archive's embedded
+        // one, or one its source no longer lists) resolves too, unless
+        // its source now holds the package broken: then the copy in
+        // memory is not what a new pin would get.
+        if crate::engine::boot::failed_package_for(&self.failed_schema_packages, target).is_some() {
+            return None;
+        }
+        self.schemas.values().find(names_target).cloned()
     }
 
     /// The mem's settled schema pin: the one its configuration states,

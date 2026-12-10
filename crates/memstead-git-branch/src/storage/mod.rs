@@ -121,7 +121,7 @@ fn write_schema_dispatch(
 /// resolvable warm. Absent ref/subtree resolves to empty.
 fn read_ref_schemas_dispatch(
     registry: &memstead_base::SchemaRegistry,
-) -> Result<Vec<std::sync::Arc<memstead_schema::Schema>>, memstead_base::backend::BackendError> {
+) -> Result<memstead_base::engine::boot::SchemaRead, memstead_base::backend::BackendError> {
     crate::mem_repo_schemas::read_registry_schemas(registry).map_err(|e| {
         memstead_base::backend::BackendError::Other(format!(
             "schema re-read from __MEMSTEAD ref at {}: {e}",

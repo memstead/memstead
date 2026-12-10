@@ -941,9 +941,11 @@ fn a_mount_under_a_schema_that_does_not_resolve_writes_nothing() {
             "--capability",
             "write",
         ],
-        "INVALID_INPUT",
+        "SCHEMA_NOT_FOUND",
     );
-    assert!(stderr.contains("SCHEMA_NOT_FOUND"), "{stderr}");
+    // The typed code of the cause is the wire code, and the message of
+    // an absent package speaks of no fault.
+    assert!(!stderr.contains("failed to load"), "{stderr}");
     assert_eq!(heads(&f.b), heads_before);
     assert_eq!(roster(&f.b), "", "no roster file was laid");
 }

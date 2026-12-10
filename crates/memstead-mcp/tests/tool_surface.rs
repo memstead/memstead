@@ -1188,8 +1188,10 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "_mem_schema",
         ],
         "memstead_schema" => &[
-            // The unknown-name refusal the description names.
+            // The unknown-name refusal the description names, and the
+            // one for a package that is present and does not load.
             "SCHEMA_NOT_FOUND",
+            "SCHEMA_LOAD_FAILED",
             // Response-shape fields shipped by build_schema_payload.
             // Full and lite ship the heavy arrays under distinct keys;
             // the description names all four so consumers decode by key
@@ -2163,6 +2165,7 @@ fn response_shape_refs(tool_name: &str) -> &'static [&'static str] {
             "memstead_mem_set_version",
             "UNKNOWN_MEM",
             "SCHEMA_NOT_FOUND",
+            "SCHEMA_LOAD_FAILED",
             "INVALID_INPUT",
         ],
         "memstead_mem_configure" => &[
@@ -2448,6 +2451,7 @@ const STRUCTURED_ERROR_CODES: &[&str] = &[
     "RENAME_PARTIAL_FAILURE",
     // Schema resolution
     "SCHEMA_NOT_FOUND",
+    "SCHEMA_LOAD_FAILED",
     "SCHEMA_RESOLVER_INIT_FAILED",
     // Fallback / boundary
     "PARSE_ERROR",

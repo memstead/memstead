@@ -11,7 +11,7 @@ pub struct HealthParams {
     )]
     pub include: Option<Vec<String>>,
     #[schemars(
-        description = "Schema ref (`name@x.y.z`) the `conformance`/`integrity` includes lint against instead of each mem's current pin. Omit (default) to lint against the current pin. Only consulted when `include` requests the conformance axis; an unresolvable ref refuses with SCHEMA_NOT_FOUND."
+        description = "Schema ref (`name@x.y.z`) the `conformance`/`integrity` includes lint against instead of each mem's current pin. Omit (default) to lint against the current pin. Only consulted when `include` requests the conformance axis; a ref no source holds refuses with SCHEMA_NOT_FOUND, one whose package is present and does not load with SCHEMA_LOAD_FAILED."
     )]
     pub target_schema: Option<String>,
     #[schemars(description = "Max results for most_connected (default: 10, max: 100)")]

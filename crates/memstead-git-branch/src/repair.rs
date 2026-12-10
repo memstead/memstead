@@ -26,9 +26,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use memstead_base::engine::SchemaResolver;
 use memstead_base::engine::error::SchemaSourceDiagnostic;
 use memstead_base::engine::lifecycle::bump_backend_schema_pin;
-use memstead_base::engine::{SchemaResolver, load_workspace_schemas};
 use memstead_base::workspace_store::WorkspaceStoreAdapter;
 use memstead_base::{BootError, Engine, EngineError, FileWorkspaceStore};
 
@@ -54,22 +54,33 @@ pub struct BelowBootSetSchema {
 /// walker, plus the `__MEMSTEAD:schemas/` registries of the mounts' git
 /// directories and the workspace's own mem-repo) layered over the
 /// built-ins. Ref-read failures degrade to built-ins with a warning,
-/// mirroring the boot path's best-effort overlay.
+/// mirroring the boot path's best-effort overlay. Beside the catalogue
+/// it returns the packages the sources hold that did not load, so a
+/// target naming one is answered with its fault as the booted path
+/// answers it.
 fn below_boot_schema_catalogue(
     workspace_root: &Path,
     mounts: &[memstead_base::Mount],
-) -> Result<Vec<Arc<memstead_schema::Schema>>, EngineError> {
+) -> Result<
+    (
+        Vec<Arc<memstead_schema::Schema>>,
+        Vec<memstead_base::engine::boot::FailedSchemaPackage>,
+    ),
+    EngineError,
+> {
     let fixed_dir = workspace_root.join(".memstead").join("schemas");
-    let mut catalogue = load_workspace_schemas(Some(fixed_dir.as_path()))?;
-    catalogue.extend(crate::mem_repo_schemas::read_workspace_ref_schemas(
-        workspace_root,
-        mounts,
-    ));
+    let (mut catalogue, mut failed) =
+        memstead_base::engine::boot::load_workspace_schemas_with_failures(Some(
+            fixed_dir.as_path(),
+        ));
+    let mut from_refs = crate::mem_repo_schemas::read_workspace_ref_schemas(workspace_root, mounts);
+    catalogue.append(&mut from_refs.schemas);
+    failed.append(&mut from_refs.failed);
     catalogue.extend(
         memstead_schema::builtins::load_builtin_schemas()
             .map_err(|e| EngineError::SchemaResolverInit(e.to_string()))?,
     );
-    Ok(catalogue)
+    Ok((catalogue, failed))
 }
 
 /// Repin a mem's schema without booting the workspace — the below-boot
@@ -78,8 +89,9 @@ fn below_boot_schema_catalogue(
 ///
 /// The target ref must resolve in the shared catalogue; an unresolvable
 /// target refuses with the same `SCHEMA_NOT_FOUND` trail the booted
-/// path produces — repair never force-writes a pin that resolves
-/// nowhere. A corrupt workspace store refuses typed through
+/// path produces, or with `SCHEMA_LOAD_FAILED` and the loader's fault
+/// where a source holds the package and it does not load — repair
+/// never force-writes a pin that resolves nowhere. A corrupt workspace store refuses typed through
 /// [`BootError::Store`].
 pub fn set_mem_schema_below_boot(
     workspace_root: &Path,
@@ -115,22 +127,22 @@ pub fn set_mem_schema_below_boot(
 
     // Shared target-ref validation: same resolver, same catalogue
     // construction, same refusal shape as the booted path.
-    let catalogue = below_boot_schema_catalogue(workspace_root, &workspace.mounts)
+    let (catalogue, failed) = below_boot_schema_catalogue(workspace_root, &workspace.mounts)
         .map_err(BootError::Engine)?;
     SchemaResolver::new(&catalogue)
         .resolve(target)
         .map_err(|_sources| {
             BootError::Engine(
-                EngineError::SchemaNotFound {
-                    mem: mem.to_string(),
-                    pin: target.as_display(),
-                    sources: SchemaSourceDiagnostic::for_failed_pin(
+                EngineError::unresolved_schema_pin(
+                    &failed,
+                    Some(mem),
+                    target,
+                    SchemaSourceDiagnostic::for_failed_pin(
                         &target.name,
                         &target.version,
                         &catalogue,
                     ),
-                    install_hint: None,
-                }
+                )
                 .with_schema_install_probe(Some(workspace_root)),
             )
         })?;

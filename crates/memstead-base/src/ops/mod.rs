@@ -231,6 +231,8 @@ pub struct FullRefreshReport {
 }
 
 /// One failed refresh item — `item` is `schema-source:<which>`,
+/// `schema-package:<name@version>` (a package a source holds that did
+/// not load; `error` says where it lies and the loader's fault),
 /// `mount:<mem>`, `mount-manifest`, or `workspace`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshFailure {

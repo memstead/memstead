@@ -332,15 +332,7 @@ impl Engine {
             .clone();
         let schema = crate::engine::SchemaResolver::new(&builtin_schemas)
             .resolve(&effective_pin)
-            .map_err(|sources| {
-                EngineError::SchemaNotFound {
-                    mem: mount.mem.clone(),
-                    pin: effective_pin.as_display(),
-                    sources,
-                    install_hint: None,
-                }
-                .with_schema_install_probe(self.workspace_root())
-            })?;
+            .map_err(|sources| self.unresolved_pin(Some(&mount.mem), &effective_pin, sources))?;
 
         // Step 4: load entities via the backend, push into the
         // engine's store with a LoadCollector so drift warnings
@@ -546,6 +538,15 @@ impl Engine {
 
         // --- Schema sources, additively. ---
         self.refresh_schema_sources(&mut report);
+        // A package a source now holds broken has taken the mems served
+        // under it out of service.
+        let mounted: Vec<String> = self.mounts.iter().map(|m| m.mount.mem.clone()).collect();
+        let mut broke: Vec<String> = Vec::new();
+        for mem in mounted {
+            if self.quarantine_where_the_bound_package_broke(&mem) {
+                broke.push(mem);
+            }
+        }
 
         // --- Mount roster: the same reconciliation every operation runs
         // (roster.rs), forced here even when the fingerprint says
@@ -555,7 +556,18 @@ impl Engine {
                 report.mems_mounted = change.added;
                 report.mems_unmounted = change.removed;
                 report.mems_quarantined = change.quarantined;
-                report.failures.extend(change.failures);
+                report.mems_quarantined.extend(broke);
+                // The reconciliation reads the schema sources as well:
+                // what it found there is in the report already.
+                for failure in change.failures {
+                    let known = report
+                        .failures
+                        .iter()
+                        .any(|f| f.item == failure.item && f.error == failure.error);
+                    if !known {
+                        report.failures.push(failure);
+                    }
+                }
             }
             Err(e) => report.failures.push(crate::ops::RefreshFailure {
                 item: "mount-manifest".to_string(),
@@ -591,9 +603,13 @@ impl Engine {
         };
         use crate::schema_source::SchemaSource as _;
         let mut fresh: Vec<std::sync::Arc<memstead_schema::Schema>> = Vec::new();
+        let mut failed: Vec<crate::engine::boot::FailedSchemaPackage> = Vec::new();
         let mut sources_complete = true;
-        match crate::schema_source::FolderSchemaSource::for_workspace(&root).read_schemas() {
-            Ok(mut s) => fresh.append(&mut s),
+        match crate::schema_source::FolderSchemaSource::for_workspace(&root).read() {
+            Ok(mut read) => {
+                fresh.append(&mut read.schemas);
+                failed.append(&mut read.failed);
+            }
             Err(e) => {
                 sources_complete = false;
                 report.failures.push(crate::ops::RefreshFailure {
@@ -616,7 +632,14 @@ impl Engine {
             );
             for registry in registries {
                 match (ops.read_ref_schemas)(&registry) {
-                    Ok(mut s) => fresh.append(&mut s),
+                    Ok(mut read) => {
+                        fresh.append(&mut read.schemas);
+                        for f in read.failed {
+                            if !failed.contains(&f) {
+                                failed.push(f);
+                            }
+                        }
+                    }
                     Err(e) => {
                         sources_complete = false;
                         report.failures.push(crate::ops::RefreshFailure {
@@ -631,6 +654,35 @@ impl Engine {
             let (name, version) = s.id();
             format!("{name}@{version}")
         };
+        // A package a source now holds broken is no longer the one this
+        // engine loaded: it leaves the catalogue, so a pin naming it is
+        // answered with the fault and not served from the copy held in
+        // memory. A source that holds a loadable package of the same
+        // name and version beside a broken one (two registries) keeps it.
+        let fresh_ids: std::collections::HashSet<(String, semver::Version)> =
+            fresh.iter().map(|s| s.id()).collect();
+        self.workspace_schemas.retain(|s| {
+            let (name, version) = s.id();
+            let pin = memstead_schema::SchemaRef::new(name.clone(), version.clone());
+            fresh_ids.contains(&(name, version))
+                || crate::engine::boot::failed_package_for(&failed, &pin).is_none()
+        });
+        for f in &failed {
+            report.failures.push(crate::ops::RefreshFailure {
+                item: format!("schema-package:{}", f.package()),
+                error: format!("present at {} and failed to load: {}", f.location, f.fault),
+            });
+        }
+        // The list is what the sources hold now. Where a source could
+        // not be read, what it was last seen to hold broken stays.
+        if !sources_complete {
+            for f in std::mem::take(&mut self.failed_schema_packages) {
+                if !failed.contains(&f) {
+                    failed.push(f);
+                }
+            }
+        }
+        self.failed_schema_packages = failed;
         let existing: std::collections::HashSet<String> =
             self.workspace_schemas.iter().map(|s| key(s)).collect();
         let fresh_keys: std::collections::HashSet<String> = fresh.iter().map(|s| key(s)).collect();

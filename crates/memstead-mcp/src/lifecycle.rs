@@ -152,7 +152,7 @@ pub struct MemSetSchemaParams {
     #[schemars(description = "Name of the writable mem whose schema pin is being set.")]
     pub mem: String,
     #[schemars(
-        description = "Target schema ref, exact `name@x.y.z`. Must resolve against the loaded schema catalogue (mem-pinned, workspace, built-in); unresolvable refs refuse with SCHEMA_NOT_FOUND, malformed refs with INVALID_INPUT."
+        description = "Target schema ref, exact `name@x.y.z`. Must resolve against the loaded schema catalogue (mem-pinned, workspace, built-in); a ref no source holds refuses with SCHEMA_NOT_FOUND, one whose package is present and does not load with SCHEMA_LOAD_FAILED (the loader's fault in the details), malformed refs with INVALID_INPUT."
     )]
     pub schema: String,
     #[schemars(

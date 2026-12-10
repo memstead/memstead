@@ -775,6 +775,21 @@ pub fn compose_health(
             .filter(|m| vf.is_none_or(|v| m.as_str() == v))
             .cloned()
             .collect();
+        // The target is resolved once, whatever the scan covers: a ref
+        // that names no package, or one that is there and does not
+        // load, is refused with its cause also where no mem is in
+        // service to be judged against it. An empty scan would
+        // otherwise report a clean result nobody computed. The answer
+        // names no mem: the target is no mem's pin.
+        if let Some(target) = target.as_ref()
+            && engine.resolve_schema_by_ref(target).is_none()
+        {
+            return Err(ComposeHealthError::Engine(engine.unresolved_pin(
+                None,
+                target,
+                Vec::new(),
+            )));
+        }
         let mut findings = Vec::new();
         let mut observations = Vec::new();
         for v in &scan_mems {

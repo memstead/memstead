@@ -1196,7 +1196,7 @@ pub fn compose_overview(
     if !engine.quarantined_mems().is_empty() {
         md.push_str("## Quarantined Mems\n\n");
         md.push_str(
-            "_(these mems failed to attach at boot and serve nothing — repair per the reason \
+            "_(these mems are out of service and serve nothing — repair per the reason \
              below, then run memstead_reload / `memstead reload` to bring them back)_\n\n",
         );
         for q in engine.quarantined_mems() {

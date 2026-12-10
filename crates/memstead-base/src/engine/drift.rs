@@ -601,15 +601,7 @@ impl Engine {
                     .collect();
                 crate::engine::SchemaResolver::new(&catalogue)
                     .resolve(pin)
-                    .map_err(|sources| {
-                        EngineError::SchemaNotFound {
-                            mem: mem.to_string(),
-                            pin: pin.as_display(),
-                            sources,
-                            install_hint: None,
-                        }
-                        .with_schema_install_probe(self.workspace_root())
-                    })
+                    .map_err(|sources| self.unresolved_pin(Some(mem), pin, sources))
             }
             None => Err(EngineError::MemConfigIncomplete {
                 mem: mem.to_string(),
@@ -1702,8 +1694,12 @@ impl Engine {
     /// Order, per the dependency between the refs: one fetch per
     /// mem-repo; the `__MEMSTEAD` ref first (schemas and mem configs);
     /// then the schema catalogue is re-read, every mounted mem's pin is
-    /// re-resolved from its (possibly new) config, and every mem
-    /// quarantined `SCHEMA_NOT_FOUND` is re-attached; then each mounted
+    /// re-resolved from its (possibly new) config, every mem
+    /// quarantined `SCHEMA_NOT_FOUND` or `SCHEMA_LOAD_FAILED` is
+    /// re-attached, and a mounted mem whose package the ref now holds
+    /// in a form this engine does not load is quarantined
+    /// `SCHEMA_LOAD_FAILED` (the report names the package and the
+    /// loader's fault; the ref moves all the same); then each mounted
     /// mem's declared branch, validated against the schema it now
     /// resolves to exactly as [`Self::pull`] validates; last the check
     /// rows of the mounted mems. A ref absent locally is created; a ref
@@ -1844,6 +1840,18 @@ impl Engine {
         // --- Leg 2: schemas, pins and quarantines re-resolved. ---
         let mut refresh = crate::ops::FullRefreshReport::default();
         self.refresh_schema_sources(&mut refresh);
+        // A package the registry carries and this engine cannot load is
+        // named, with its fault. The ref moved all the same: a clone
+        // that refused it could not follow its remote for any mem.
+        for f in self.failed_schema_packages() {
+            outcome.notices.push(format!(
+                "schema package {} is present at {} and failed to load: {}; mems pinned to it \
+                 are out of service (SCHEMA_LOAD_FAILED) until it is replaced by one that loads",
+                f.package(),
+                f.location,
+                f.fault
+            ));
+        }
         let mut unresolved: std::collections::HashMap<String, EngineError> =
             std::collections::HashMap::new();
         let mounted_git: Vec<String> = self
@@ -1851,6 +1859,12 @@ impl Engine {
             .iter()
             .filter(|m| matches!(m.mount.storage, MountStorage::GitBranch { .. }))
             .map(|m| m.mount.mem.clone())
+            .collect();
+        // A mem served under a package the registry now holds broken
+        // is out of service, as a boot on this registry would leave it.
+        let mounted_git: Vec<String> = mounted_git
+            .into_iter()
+            .filter(|mem| !self.quarantine_where_the_bound_package_broke(mem))
             .collect();
         for mem in &mounted_git {
             if let Err(e) = self.rebind_schema_from_config(mem) {
@@ -1861,8 +1875,13 @@ impl Engine {
             .quarantined
             .iter()
             .filter(|q| {
-                q.reason_code == "SCHEMA_NOT_FOUND"
-                    && matches!(q.mount.storage, MountStorage::GitBranch { .. })
+                // Both schema reasons: the package was absent, or present
+                // and broken. The pull may have brought the remedy of
+                // either.
+                matches!(
+                    q.reason_code.as_str(),
+                    "SCHEMA_NOT_FOUND" | "SCHEMA_LOAD_FAILED"
+                ) && matches!(q.mount.storage, MountStorage::GitBranch { .. })
             })
             .map(|q| q.mount.mem.clone())
             .collect();
@@ -2234,15 +2253,7 @@ impl Engine {
             .collect();
         let schema = crate::engine::SchemaResolver::new(&catalogue)
             .resolve(&pin)
-            .map_err(|sources| {
-                EngineError::SchemaNotFound {
-                    mem: mem.to_string(),
-                    pin: pin.as_display(),
-                    sources,
-                    install_hint: None,
-                }
-                .with_schema_install_probe(self.workspace_root())
-            })?;
+            .map_err(|sources| self.unresolved_pin(Some(mem), &pin, sources))?;
         let unchanged = self
             .schemas
             .get(mem)

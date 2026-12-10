@@ -76,10 +76,30 @@ impl Engine {
     pub fn from_mounts_with_schemas_dir_and_extra(
         mounts: Vec<(Mount, Box<dyn MemBackend>)>,
         schemas_dir: Option<&Path>,
-        mut extra: Vec<Arc<memstead_schema::Schema>>,
+        extra: Vec<Arc<memstead_schema::Schema>>,
     ) -> Result<Self, EngineError> {
-        let (mut local, failed) = load_workspace_schemas_with_failures(schemas_dir);
-        local.append(&mut extra);
+        Self::from_mounts_with_schemas_dir_and_read(
+            mounts,
+            schemas_dir,
+            SchemaRead {
+                schemas: extra,
+                failed: Vec::new(),
+            },
+        )
+    }
+
+    /// [`Self::from_mounts_with_schemas_dir_and_extra`] for a read that
+    /// also names the packages its source holds and could not load: a
+    /// mem pinned to one of them is quarantined `SCHEMA_LOAD_FAILED`
+    /// with the fault, as one pinned to a broken folder package is.
+    pub fn from_mounts_with_schemas_dir_and_read(
+        mounts: Vec<(Mount, Box<dyn MemBackend>)>,
+        schemas_dir: Option<&Path>,
+        mut extra: SchemaRead,
+    ) -> Result<Self, EngineError> {
+        let (mut local, mut failed) = load_workspace_schemas_with_failures(schemas_dir);
+        local.append(&mut extra.schemas);
+        failed.append(&mut extra.failed);
         Self::from_mounts_inner(mounts, local, failed)
     }
 
@@ -333,35 +353,16 @@ impl Engine {
                     // `propagating_relationships` key), that load
                     // failure is the honest reason — not a generic
                     // not-found.
-                    let failed = failed_schema_packages.iter().find(|f| {
-                        f.name.as_deref() == Some(effective_pin.name.as_str())
-                            && f.version
-                                .as_deref()
-                                .is_none_or(|v| v == effective_pin.version.to_string())
-                    });
-                    let (reason_code, reason_message) = match failed {
-                        Some(f) => (
-                            "SCHEMA_LOAD_FAILED".to_string(),
-                            format!(
-                                "schema package at {} failed to load: {}",
-                                f.path.display(),
-                                f.error
-                            ),
-                        ),
-                        None => {
-                            let e = EngineError::SchemaNotFound {
-                                mem: m.mount.mem.clone(),
-                                pin: effective_pin.as_display(),
-                                sources,
-                                install_hint: None,
-                            };
-                            (e.code().to_string(), e.to_string())
-                        }
-                    };
+                    let e = EngineError::unresolved_schema_pin(
+                        &failed_schema_packages,
+                        Some(&m.mount.mem),
+                        effective_pin,
+                        sources,
+                    );
                     quarantined.push(crate::engine::QuarantinedMem {
                         mount: m.mount.clone(),
-                        reason_code,
-                        reason_message,
+                        reason_code: e.code().to_string(),
+                        reason_message: e.to_string(),
                     });
                     quarantined_idx.insert(m_idx);
                     continue;
@@ -641,6 +642,7 @@ impl Engine {
             store,
             schemas,
             workspace_schemas,
+            failed_schema_packages,
             builtin_schemas: builtin_schemas_only,
             load_errors,
             community_memo: OnceCell::new(),
@@ -895,19 +897,85 @@ pub fn load_workspace_schemas(
     Ok(load_workspace_schemas_with_failures(schemas_dir).0)
 }
 
-/// One workspace-authored schema package that failed to load — the
-/// package is SKIPPED (never fails the boot; degrade, never
-/// disappear), and a mem pinning it quarantines with this failure as
-/// its typed reason. `name`/`version` are best-effort peeks at the
-/// package's `schema.yaml` header so the pin match works even though
-/// the full load refused.
-#[derive(Debug, Clone)]
+/// One schema package a source holds that failed to load. The package
+/// is SKIPPED (never fails the boot; degrade, never disappear), the
+/// packages beside it load, and every path that resolves a pin naming
+/// it answers `SCHEMA_LOAD_FAILED` with this failure, not a not-found.
+/// `name`/`version` are what the manifest declares, read with the
+/// schema crate's YAML reader ([`memstead_schema::loader::manifest_identity`]),
+/// or what the package directory's name states where the manifest does
+/// not parse; they are what a pin is matched against.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedSchemaPackage {
-    pub path: PathBuf,
+    /// Where the package lies: a directory of the folder schema source,
+    /// or a tree of a git directory's registry ref.
+    pub location: String,
     pub name: Option<String>,
     pub version: Option<String>,
     /// The loader's typed failure, rendered.
-    pub error: String,
+    pub fault: String,
+}
+
+impl FailedSchemaPackage {
+    /// A failure of the package at `location`, named from its manifest
+    /// where that parses and from its directory name (`<name>@<version>`)
+    /// otherwise.
+    pub fn new(
+        location: String,
+        manifest_yaml: Option<&str>,
+        dir_name: &str,
+        fault: String,
+    ) -> Self {
+        let identity = manifest_yaml
+            .and_then(memstead_schema::loader::manifest_identity)
+            .or_else(|| memstead_schema::loader::package_dir_identity(dir_name));
+        let (name, version) = match identity {
+            Some((name, version)) => (Some(name), Some(version)),
+            None => (None, None),
+        };
+        Self {
+            location,
+            name,
+            version,
+            fault,
+        }
+    }
+
+    /// Whether `pin` names this package. A package whose version could
+    /// not be read answers every version of its name: saying that a
+    /// present package failed is nearer the truth than not-found.
+    pub fn answers(&self, pin: &memstead_schema::SchemaRef) -> bool {
+        self.name.as_deref() == Some(pin.name.as_str())
+            && self
+                .version
+                .as_deref()
+                .is_none_or(|v| v == pin.version.to_string())
+    }
+
+    /// `name@version` as far as either is known.
+    pub fn package(&self) -> String {
+        match (&self.name, &self.version) {
+            (Some(name), Some(version)) => format!("{name}@{version}"),
+            (Some(name), None) => name.clone(),
+            _ => "<unnamed package>".to_string(),
+        }
+    }
+}
+
+/// The failed package that answers `pin`, if any source holds one.
+pub fn failed_package_for<'a>(
+    failed: &'a [FailedSchemaPackage],
+    pin: &memstead_schema::SchemaRef,
+) -> Option<&'a FailedSchemaPackage> {
+    failed.iter().find(|f| f.answers(pin))
+}
+
+/// What one read of a schema source yields: the packages that loaded,
+/// and the ones that are present and did not.
+#[derive(Debug, Clone, Default)]
+pub struct SchemaRead {
+    pub schemas: Vec<Arc<memstead_schema::Schema>>,
+    pub failed: Vec<FailedSchemaPackage>,
 }
 
 /// The sealed schema package an archive-backed mount carries inside its
@@ -964,23 +1032,17 @@ pub fn load_workspace_schemas_with_failures(
         match memstead_schema::load_schema_from_dir(&path) {
             Ok(schema) => schemas.push(Arc::new(schema)),
             Err(e) => {
-                // Best-effort header peek without a YAML dependency:
-                // top-level `name:` / `version:` are single-line
-                // scalars in every real package.
-                let header = std::fs::read_to_string(path.join("schema.yaml")).unwrap_or_default();
-                let peek = |k: &str| {
-                    header
-                        .lines()
-                        .find_map(|l| l.strip_prefix(&format!("{k}:")))
-                        .map(|v| v.trim().trim_matches('"').to_string())
-                        .filter(|v| !v.is_empty())
-                };
-                failures.push(FailedSchemaPackage {
-                    path: path.clone(),
-                    name: peek("name"),
-                    version: peek("version"),
-                    error: e.to_string(),
-                });
+                let manifest = std::fs::read_to_string(path.join("schema.yaml")).ok();
+                let dir_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                failures.push(FailedSchemaPackage::new(
+                    path.display().to_string(),
+                    manifest.as_deref(),
+                    &dir_name,
+                    e.to_string(),
+                ));
             }
         }
     }

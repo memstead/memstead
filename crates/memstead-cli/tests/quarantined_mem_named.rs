@@ -162,8 +162,10 @@ fn entity_calls() -> Vec<Vec<&'static str>> {
         vec!["update", E, "--auto-hash", "--section", "purpose=q"],
         vec!["update", E, "--force", "--section", "purpose=q"],
         vec!["delete", E],
+        vec!["rename", E, "Renamed"],
         vec!["rename", E, "Renamed", "--auto-hash"],
         vec!["rename", E, "Renamed", "--force"],
+        vec!["retype", E, "--type", "spec"],
         vec!["retype", E, "--type", "spec", "--auto-hash"],
         vec!["retype", E, "--type", "spec", "--force"],
         vec!["relate", E, "DEPENDS_ON", "live--alive"],
@@ -171,14 +173,11 @@ fn entity_calls() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// The calls that read the whole workspace: they refuse `MEM_VIEW_STALE`
-/// with the mem named as out of service, by design.
+/// The calls whose subject is a mem in service and that read the whole
+/// workspace: they refuse `MEM_VIEW_STALE` with the mem named as out of
+/// service, by design.
 fn workspace_wide_calls() -> Vec<Vec<&'static str>> {
-    vec![
-        vec!["retype", "held--kept", "--type", "spec"],
-        vec!["rename", "held--kept", "Renamed"],
-        vec!["relate", "live--alive", "DEPENDS_ON", "held--kept"],
-    ]
+    vec![vec!["relate", "live--alive", "DEPENDS_ON", "held--kept"]]
 }
 
 #[test]

@@ -629,6 +629,34 @@ fn format_suggestion(needle: &str, candidates: &[String]) -> String {
     }
 }
 
+/// The `name` and `version` a manifest declares, read with this crate's
+/// YAML reader and nothing else of the manifest: a package whose load
+/// refused is still told apart by the pin it would answer. Quoting
+/// style and trailing comments are YAML's business, so `name: 'x'` and
+/// `version: "0.1.0" # note` read as the plain spellings do. `None`
+/// when the text is no YAML mapping or carries neither key as a scalar;
+/// a version YAML reads as a number (`1.0`) is returned as written.
+pub fn manifest_identity(manifest_yaml: &str) -> Option<(String, String)> {
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(manifest_yaml).ok()?;
+    let scalar = |key: &str| -> Option<String> {
+        match value.get(key)? {
+            serde_yaml_ng::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            serde_yaml_ng::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    };
+    Some((scalar("name")?, scalar("version")?))
+}
+
+/// The `name` and `version` a package directory's name states
+/// (`<name>@<version>`), the layout every schema source stores a
+/// package under. Stands in for [`manifest_identity`] where the
+/// manifest does not parse at all.
+pub fn package_dir_identity(dir_name: &str) -> Option<(String, String)> {
+    let (name, version) = dir_name.rsplit_once('@')?;
+    (!name.is_empty() && !version.is_empty()).then(|| (name.to_string(), version.to_string()))
+}
+
 /// Load a schema from a directory containing `schema.yaml` and `types/*.yaml`.
 pub fn load_schema_from_dir(path: &Path) -> Result<Schema, SchemaLoadError> {
     let manifest_path = path.join("schema.yaml");

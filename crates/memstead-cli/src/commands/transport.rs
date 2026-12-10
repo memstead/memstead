@@ -300,7 +300,7 @@ fn run_push_all(ctx: &CliContext, remote: &str) -> anyhow::Result<()> {
 }
 
 /// `memstead pull --all`: one line per local ref moved, then the mems
-/// that returned to service, the mems still quarantined (with their
+/// that returned to service, the mems quarantined after the run (with their
 /// reason) and the notices. `--json` prints the whole outcome. Any
 /// refused ref turns the exit into a typed refusal carrying the first
 /// refusal's code, with the whole outcome under `details`.
@@ -336,10 +336,7 @@ fn run_pull_all(ctx: &CliContext, remote: &str) -> anyhow::Result<()> {
             println!("mem `{m}` serves again: its schema arrived with the pull");
         }
         for q in &outcome.quarantined {
-            println!(
-                "mem `{}` is still quarantined [{}]: {}",
-                q.mem, q.code, q.message
-            );
+            println!("mem `{}` is quarantined [{}]: {}", q.mem, q.code, q.message);
         }
         for r in &outcome.local_ahead {
             println!(

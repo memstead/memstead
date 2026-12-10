@@ -3784,3 +3784,51 @@ fn system_message_naming_an_unknown_identifier_refuses() {
     memstead_schema::check_system_message_markers(&schema)
         .expect("names the skeleton carries pass");
 }
+
+/// A manifest's name and version are read as YAML reads them: quoting
+/// style and a trailing comment change nothing, a version YAML takes
+/// for a number is returned as written, and a text that is no mapping
+/// or lacks a key yields nothing.
+#[test]
+fn a_manifest_identity_is_read_in_every_yaml_spelling() {
+    use memstead_schema::loader::manifest_identity;
+    let gears = Some(("gears".to_string(), "0.1.0".to_string()));
+    for manifest in [
+        "name: gears\nversion: 0.1.0\n",
+        "name: 'gears'\nversion: \"0.1.0\" # sealed\n",
+        "name: \"gears\"   # the package\nversion: '0.1.0'\n",
+        "\"name\": gears\n\"version\": 0.1.0\ndescription: |\n  name: other\n",
+        "# a comment first\nversion: 0.1.0\ntypes: [note]\nname: gears\n",
+    ] {
+        assert_eq!(manifest_identity(manifest), gears, "{manifest}");
+    }
+    assert_eq!(
+        manifest_identity("name: gears\nversion: 1.0\n"),
+        Some(("gears".to_string(), "1.0".to_string()))
+    );
+    for manifest in [
+        "name: [gears\n",
+        "- name: gears\n",
+        "name: gears\n",
+        "version: 0.1.0\n",
+        "name: ''\nversion: 0.1.0\n",
+        "name: {a: b}\nversion: 0.1.0\n",
+        "",
+    ] {
+        assert_eq!(manifest_identity(manifest), None, "{manifest}");
+    }
+}
+
+/// A package directory states its pin as `<name>@<version>`; a name
+/// without the separator, or with an empty side, states none.
+#[test]
+fn a_package_directory_name_states_the_pin() {
+    use memstead_schema::loader::package_dir_identity;
+    assert_eq!(
+        package_dir_identity("gears@0.1.0"),
+        Some(("gears".to_string(), "0.1.0".to_string()))
+    );
+    for name in ["gears", "@0.1.0", "gears@", ""] {
+        assert_eq!(package_dir_identity(name), None, "{name}");
+    }
+}

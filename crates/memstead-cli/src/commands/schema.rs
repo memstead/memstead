@@ -71,7 +71,9 @@ pub struct Args {
     /// `schema`, `name`, `version`, `origin`, the rendered `readme`
     /// (`null` when the package ships none) and `summary` (that
     /// summary, `null` otherwise). A name and version no store carries
-    /// refuse with `SCHEMA_NOT_FOUND`.
+    /// refuse with `SCHEMA_NOT_FOUND`; a package a store carries and
+    /// this engine cannot load refuses with `SCHEMA_LOAD_FAILED` and
+    /// the loader's fault.
     #[arg(value_name = "REF")]
     pub reference: Option<String>,
 }
@@ -248,7 +250,9 @@ fn show_builtin(ctx: &CliContext, reference: &str) -> anyhow::Result<()> {
                 // scaffold writes none): the package is there and a mem
                 // may be pinned to it, so it is shown from what it
                 // declares instead of being reported as not found.
-                None => match workspace_installed_schema(ctx, &schema_ref) {
+                None => match workspace_installed_schema(ctx, &schema_ref)
+                    .map_err(CliError::from_engine_op)?
+                {
                     Some(schema) => {
                         summary = Some(package_summary(&schema));
                         ("workspace", schema_ref.name.clone(), version.clone(), None)
@@ -312,25 +316,43 @@ fn show_builtin(ctx: &CliContext, reference: &str) -> anyhow::Result<()> {
 /// the `__MEMSTEAD:schemas/` registry of each git directory the
 /// workspace's git-branch mounts name and of its own mem-repo. `None`
 /// outside a workspace or when no store carries the name and version.
+/// A store that holds the package and cannot load it refuses
+/// `SCHEMA_LOAD_FAILED` with the loader's fault: the package is there,
+/// and "not found" would send the reader to get it.
 fn workspace_installed_schema(
     ctx: &CliContext,
     schema_ref: &SchemaRef,
-) -> Option<std::sync::Arc<memstead_schema::Schema>> {
-    let (_, root) = ctx.store_shape()?;
+) -> Result<Option<std::sync::Arc<memstead_schema::Schema>>, memstead_base::EngineError> {
+    let Some((_, root)) = ctx.store_shape() else {
+        return Ok(None);
+    };
     let folder = root.join(".memstead").join("schemas");
-    let (mut schemas, _failed) =
+    let (mut schemas, mut failed) =
         memstead_base::engine::boot::load_workspace_schemas_with_failures(Some(folder.as_path()));
     use memstead_base::WorkspaceStoreAdapter as _;
     let mounts = memstead_base::FileWorkspaceStore::new()
         .load(&root)
         .map(|workspace| workspace.mounts)
         .unwrap_or_default();
-    schemas
-        .extend(memstead_git_branch::mem_repo_schemas::read_workspace_ref_schemas(&root, &mounts));
-    schemas.into_iter().find(|schema| {
+    let mut from_refs =
+        memstead_git_branch::mem_repo_schemas::read_workspace_ref_schemas(&root, &mounts);
+    schemas.append(&mut from_refs.schemas);
+    failed.append(&mut from_refs.failed);
+    let found = schemas.into_iter().find(|schema| {
         let (name, version) = schema.id();
         name == schema_ref.name && version == schema_ref.version
-    })
+    });
+    if found.is_none()
+        && memstead_base::engine::boot::failed_package_for(&failed, schema_ref).is_some()
+    {
+        return Err(memstead_base::EngineError::unresolved_schema_pin(
+            &failed,
+            None,
+            schema_ref,
+            Vec::new(),
+        ));
+    }
+    Ok(found)
 }
 
 /// What a package declares, for a package that ships no README: its
@@ -394,7 +416,7 @@ fn workspace_installed_readme(ctx: &CliContext, schema_ref: &SchemaRef) -> Optio
     // directories its git-branch mounts name, then its own mem-repo.
     // A package the workspace does not resolve has no README here:
     // from another git directory it takes what its mounts pin.
-    workspace_installed_schema(ctx, schema_ref)?;
+    workspace_installed_schema(ctx, schema_ref).ok()??;
     use memstead_base::WorkspaceStoreAdapter as _;
     let mounts = memstead_base::FileWorkspaceStore::new()
         .load(&root)

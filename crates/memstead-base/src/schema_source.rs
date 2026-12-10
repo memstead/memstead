@@ -45,6 +45,17 @@ pub trait SchemaSource {
     /// Every schema package this source carries, parsed.
     fn read_schemas(&self) -> Result<Vec<Arc<Schema>>, SchemaSourceError>;
 
+    /// The packages that loaded and the ones that are present and did
+    /// not. A source reads package by package, so one that fails is
+    /// kept with its fault and the others load. The default suits a
+    /// source whose packages cannot fail one by one.
+    fn read(&self) -> Result<crate::engine::boot::SchemaRead, SchemaSourceError> {
+        Ok(crate::engine::boot::SchemaRead {
+            schemas: self.read_schemas()?,
+            failed: Vec::new(),
+        })
+    }
+
     /// Write a schema package — `(relative-path, bytes)` pairs such as
     /// `("schema.yaml", …)`, `("types/<t>.yaml", …)`,
     /// `("mem-template.json", …)` — into the source's storage.
@@ -83,6 +94,12 @@ impl SchemaSource for FolderSchemaSource {
         // Same walker the boot path uses — absent dir resolves to empty.
         crate::engine::boot::load_workspace_schemas(Some(&self.schemas_dir))
             .map_err(|e| SchemaSourceError::Read(e.to_string()))
+    }
+
+    fn read(&self) -> Result<crate::engine::boot::SchemaRead, SchemaSourceError> {
+        let (schemas, failed) =
+            crate::engine::boot::load_workspace_schemas_with_failures(Some(&self.schemas_dir));
+        Ok(crate::engine::boot::SchemaRead { schemas, failed })
     }
 
     fn write_schema(

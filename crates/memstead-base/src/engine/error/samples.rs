@@ -108,6 +108,7 @@ variant_tags!(
         Backend,
         SchemaNotFound,
         SchemaNotWhereTheMemLives,
+        SchemaLoadFailed,
         EmbeddedSchemaInvalid,
         SchemaPackageInvalid,
         SchemaResolverInit,
@@ -993,6 +994,7 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
                     versions_found: v(&["0.9.0"]),
                     pinned_version_match: false,
                     status: None,
+                    versions_failed_to_load: Vec::new(),
                 }],
                 install_hint: Some(s("memstead schema install")),
             },
@@ -1003,6 +1005,15 @@ pub fn every_engine_error() -> Vec<(String, EngineError)> {
                 mem: s("specs"),
                 pin: s("nope@1.0.0"),
                 gitdir: s("/store/mem-repo/.git"),
+            },
+        ),
+        (
+            "SchemaLoadFailed".into(),
+            EngineError::SchemaLoadFailed {
+                mem: Some(s("specs")),
+                package: s("x@1.0.0"),
+                location: s("/ws/.memstead/schemas/x@1.0.0"),
+                fault: s("unknown key"),
             },
         ),
         (

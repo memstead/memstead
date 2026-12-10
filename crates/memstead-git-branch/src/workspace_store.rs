@@ -290,7 +290,7 @@ pub fn engine_from_workspace_root(workspace_root: &Path) -> Result<Engine, BootE
     let fixed_schemas_dir = workspace_root.join(".memstead").join("schemas");
     // Root is known here, so an unresolved pin can be enriched with
     // the never-installed-package hint before it surfaces.
-    let mut engine = Engine::from_mounts_with_schemas_dir_and_extra(
+    let mut engine = Engine::from_mounts_with_schemas_dir_and_read(
         mounts,
         Some(fixed_schemas_dir.as_path()),
         ref_schemas,

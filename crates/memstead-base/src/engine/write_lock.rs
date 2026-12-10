@@ -215,6 +215,13 @@ impl Engine {
         id: &crate::EntityId,
     ) -> Result<(MemWriteGuard, Vec<crate::ops::WarningHint>), EngineError> {
         let mut warnings = self.roster_before_locking();
+        // An id that names a mem out of service is answered with that
+        // mem's own state and reason. The whole-workspace lock below
+        // would refuse as well, naming whichever mem out of service it
+        // met first.
+        if self.quarantine_reason(id.mem()).is_some() {
+            return Err(self.unknown_mem_error(id.mem()));
+        }
         if writes {
             let mem = id.mem();
             if self.mounts.iter().any(|m| {

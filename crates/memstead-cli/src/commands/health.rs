@@ -93,7 +93,9 @@ pub struct Args {
     pub include: Vec<String>,
 
     /// Schema ref (`name@x.y.z`) the conformance/integrity includes
-    /// lint against instead of each mem's current pin.
+    /// lint against instead of each mem's current pin. A ref no source
+    /// holds refuses `SCHEMA_NOT_FOUND`; one whose package is present
+    /// and does not load refuses `SCHEMA_LOAD_FAILED`.
     #[arg(long)]
     pub target_schema: Option<String>,
 

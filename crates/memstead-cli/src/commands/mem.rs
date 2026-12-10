@@ -71,7 +71,12 @@ pub enum MemAction {
     /// serves the branch as it is, with its history. Writes nothing
     /// into a git directory other than this workspace's own mem-repo.
     /// A running engine in the workspace serves the mem from its next
-    /// operation on. Remove the mount with `memstead mem unregister`.
+    /// operation on. A branch whose schema pin does not resolve in
+    /// this workspace refuses with the code of the cause
+    /// (`SCHEMA_NOT_FOUND`, or `SCHEMA_LOAD_FAILED` with the loader's
+    /// fault for a package that is present and does not load), and
+    /// nothing is mounted. Remove the mount with `memstead mem
+    /// unregister`.
     Mount(MountArgs),
     /// Router-only removal — unregisters the mem from the workspace
     /// but leaves its stored content in place for archive workflows.
@@ -204,7 +209,9 @@ pub struct ForkArgs {
     /// the fork's config is added), the fetched tree is validated against
     /// the source's schema pin before the mount exists
     /// (`SCHEMA_VIOLATION_IN_FETCH`), and the pin must resolve in this
-    /// workspace (`SCHEMA_NOT_FOUND`, remedy `memstead schema install`).
+    /// workspace (`SCHEMA_NOT_FOUND`, remedy `memstead schema install`;
+    /// `SCHEMA_LOAD_FAILED` with the loader's fault where this
+    /// workspace holds the package and cannot load it).
     /// No grant is inherited from a remote; the create rule's
     /// `default_cross_links` apply as for any created mem. Unknown
     /// remote: `UNKNOWN_REMOTE`; a configured one that cannot be reached:
@@ -320,8 +327,10 @@ pub struct SetSchemaArgs {
     pub name: String,
 
     /// Target schema ref, exact `name@x.y.z`. Must resolve against
-    /// the loaded schema catalogue; unresolvable refs refuse with
-    /// `SCHEMA_NOT_FOUND`, malformed refs with `INVALID_INPUT`.
+    /// the loaded schema catalogue; a ref no source holds refuses
+    /// with `SCHEMA_NOT_FOUND`, one whose package is present and does
+    /// not load with `SCHEMA_LOAD_FAILED` (the loader's fault in the
+    /// details), malformed refs with `INVALID_INPUT`.
     pub schema: String,
 }
 

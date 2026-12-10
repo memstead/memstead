@@ -1641,6 +1641,13 @@ pub fn create_mem(
             reason: "invalid_char",
         });
     }
+    // A name a mem out of service holds is answered with that mem's
+    // state and reason, before anything else is resolved: its storage
+    // is no residue of an earlier session, and the repair is the mem's
+    // own.
+    if engine.quarantine_reason(&params.name).is_some() {
+        return Err(engine.unknown_mem_error(&params.name).into());
+    }
 
     // ---- Step 0b: schema canonicalization ----
     // Resolve the agent-supplied schema pin against the engine's full
@@ -1655,13 +1662,7 @@ pub fn create_mem(
     let resolved_schema = crate::engine::SchemaResolver::new(&builtin_schemas)
         .resolve(&params.schema_ref)
         .map_err(|sources| {
-            crate::EngineError::SchemaNotFound {
-                mem: params.name.clone(),
-                pin: params.schema_ref.to_string(),
-                sources,
-                install_hint: None,
-            }
-            .with_schema_install_probe(engine.workspace_root())
+            engine.unresolved_pin(Some(&params.name), &params.schema_ref, sources)
         })?;
     let canonical_schema_ref = memstead_schema::SchemaRef::new(
         resolved_schema.manifest.name.clone(),
@@ -1745,20 +1746,22 @@ pub fn create_mem(
             let schema = crate::engine::SchemaResolver::new(&builtin_schemas)
                 .resolve(&pin)
                 .map_err(|sources| {
-                    let hint = workspace_root
-                        .as_deref()
-                        .and_then(|root| {
-                            crate::engine::error::probe_authoring_package(root, &pin.name)
-                        })
-                        .unwrap_or_else(|| {
-                            crate::engine::error::SCHEMA_INSTALL_PACKAGE_UNKNOWN.to_string()
-                        });
-                    crate::EngineError::SchemaNotFound {
-                        mem: params.name.clone(),
-                        pin: pin.to_string(),
+                    crate::EngineError::unresolved_schema_pin(
+                        engine.failed_schema_packages(),
+                        Some(&params.name),
+                        &pin,
                         sources,
-                        install_hint: Some(hint),
-                    }
+                    )
+                    .with_install_hint(|| {
+                        workspace_root
+                            .as_deref()
+                            .and_then(|root| {
+                                crate::engine::error::probe_authoring_package(root, &pin.name)
+                            })
+                            .unwrap_or_else(|| {
+                                crate::engine::error::SCHEMA_INSTALL_PACKAGE_UNKNOWN.to_string()
+                            })
+                    })
                 })?;
             memstead_schema::SchemaRef::new(schema.manifest.name.clone(), schema.version.clone())
         }
@@ -2505,15 +2508,7 @@ pub(super) fn admit_by_create_rules(
             };
             let resolved = crate::engine::SchemaResolver::new(catalogue)
                 .resolve(&parsed)
-                .map_err(|sources| {
-                    crate::EngineError::SchemaNotFound {
-                        mem: name.to_string(),
-                        pin: parsed.to_string(),
-                        sources,
-                        install_hint: None,
-                    }
-                    .with_schema_install_probe(workspace_root)
-                })?;
+                .map_err(|sources| engine.unresolved_pin(Some(name), &parsed, sources))?;
             let canon_str = memstead_schema::SchemaRef::new(
                 resolved.manifest.name.clone(),
                 resolved.version.clone(),
@@ -2803,6 +2798,13 @@ pub fn rename_mem(
             name: params.new.clone(),
             reason: "invalid_char",
         });
+    }
+
+    // A new name a mem out of service holds is answered with that mem's
+    // state and reason. The whole-workspace lock further down would
+    // refuse as well, naming whichever mem out of service it met first.
+    if engine.mount(&params.old).is_some() && engine.quarantine_reason(&params.new).is_some() {
+        return Err(engine.unknown_mem_error(&params.new).into());
     }
 
     // ---- Step 1: mode resolution ----

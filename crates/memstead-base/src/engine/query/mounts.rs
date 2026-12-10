@@ -456,12 +456,51 @@ impl Engine {
         self.schemas.get(mem).cloned()
     }
 
+    /// The packages the schema sources hold that did not load, as of
+    /// the last read of the sources.
+    pub fn failed_schema_packages(&self) -> &[crate::engine::boot::FailedSchemaPackage] {
+        &self.failed_schema_packages
+    }
+
+    /// The answer to a pin no source resolved, for `mem` or for a ref
+    /// resolved for no mem: `SCHEMA_LOAD_FAILED` with the package and
+    /// the loader's fault when a source holds the package and it did not
+    /// load, `SCHEMA_NOT_FOUND` with the source trail (and the install
+    /// hint the workspace tree offers) otherwise. `sources` empty means
+    /// the caller has no trail of its own: it is built from the
+    /// catalogue the engine holds.
+    pub fn unresolved_pin(
+        &self,
+        mem: Option<&str>,
+        pin: &memstead_schema::SchemaRef,
+        sources: Vec<crate::engine::error::SchemaSourceDiagnostic>,
+    ) -> EngineError {
+        let sources = if sources.is_empty() {
+            let consulted: Vec<_> = self
+                .workspace_schemas
+                .iter()
+                .chain(self.builtin_schemas.iter())
+                .cloned()
+                .collect();
+            crate::engine::error::SchemaSourceDiagnostic::for_failed_pin(
+                &pin.name,
+                &pin.version,
+                &consulted,
+            )
+        } else {
+            sources
+        };
+        EngineError::unresolved_schema_pin(&self.failed_schema_packages, mem, pin, sources)
+            .with_schema_install_probe(self.workspace_root())
+    }
+
     /// The resolved schema of `mem`, or the engine's refusal naming why
     /// there is none: an unknown mem refuses `UNKNOWN_MEM`, a mem held out
     /// of service at boot (an unresolvable pin among the reasons) refuses
     /// `MEM_QUARANTINED` with its reason, and a mounted mem whose pin does
     /// not resolve refuses `SCHEMA_NOT_FOUND` with the per-source
-    /// diagnostics. The one answer every surface renders for "this mem's
+    /// diagnostics, or `SCHEMA_LOAD_FAILED` where a source holds the
+    /// package and it does not load. The one answer every surface renders for "this mem's
     /// schema", so none builds the refusal by hand.
     pub fn resolved_schema(
         &self,
@@ -479,24 +518,21 @@ impl Engine {
             .cloned()
             .chain(self.builtin_schemas.iter().cloned())
             .collect();
-        let pin = self.schema_pin(&m.mount.mem);
-        let (pin_display, sources) = match &pin {
-            Some(pin) => (
-                pin.as_display(),
-                crate::engine::SchemaResolver::new(&catalogue)
-                    .resolve(pin)
+        match self.schema_pin(&m.mount.mem) {
+            Some(pin) => {
+                let sources = crate::engine::SchemaResolver::new(&catalogue)
+                    .resolve(&pin)
                     .err()
-                    .unwrap_or_default(),
-            ),
-            None => ("<no schema pin>".to_string(), Vec::new()),
-        };
-        Err(EngineError::SchemaNotFound {
-            mem: mem.to_string(),
-            pin: pin_display,
-            sources,
-            install_hint: None,
+                    .unwrap_or_default();
+                Err(self.unresolved_pin(Some(mem), &pin, sources))
+            }
+            None => Err(EngineError::SchemaNotFound {
+                mem: mem.to_string(),
+                pin: "<no schema pin>".to_string(),
+                sources: Vec::new(),
+                install_hint: None,
+            }),
         }
-        .with_schema_install_probe(self.workspace_root()))
     }
 
     /// Cached current branch-tip cursor (typically a 40-char hex

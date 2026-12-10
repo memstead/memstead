@@ -439,7 +439,7 @@ fn quarantines_the_pull_cannot_repair_stay_and_invalid_content_is_refused() {
 
     let out = ok(&f.b, &["pull", "--all"]);
     assert!(
-        out.contains("mem `phantom` is still quarantined [SCHEMA_NOT_FOUND]"),
+        out.contains("mem `phantom` is quarantined [SCHEMA_NOT_FOUND]"),
         "{out}"
     );
     assert!(out.contains("mem `knowledge` serves again"), "{out}");
@@ -814,7 +814,7 @@ fn a_broken_mem_repo_is_named_and_the_rest_still_restores() {
     assert!(!out.status.success());
     assert!(stderr.contains("no-such-repo"), "{stderr}");
     assert!(
-        stdout.contains("mem `elsewhere` is still quarantined"),
+        stdout.contains("mem `elsewhere` is quarantined"),
         "{stdout}"
     );
     for id in ["knowledge--first-note", "kitchen--stove"] {

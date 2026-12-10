@@ -245,6 +245,11 @@ pub struct Engine {
     /// so an agent sees what could be pinned. Empty when no
     /// `schemas_dir` was passed.
     workspace_schemas: Vec<Arc<Schema>>,
+    /// The packages the schema sources hold that did not load, as of the
+    /// last read of the sources (boot, and every refresh of them). A pin
+    /// naming one answers `SCHEMA_LOAD_FAILED` with its fault on every
+    /// path that resolves a pin ([`Self::unresolved_pin`]).
+    failed_schema_packages: Vec<crate::engine::boot::FailedSchemaPackage>,
     /// Embedded built-in schemas loaded once at boot from
     /// `memstead_schema::builtins::load_builtin_schemas()`. The boot path
     /// uses this catalogue to resolve each mount's schema pin; storing
@@ -959,7 +964,7 @@ pub type GitBranchReadSchemaFileFn = fn(
 /// [`crate::workspace::schema_registries`].
 pub type GitBranchReadRefSchemasFn = fn(
     registry: &crate::workspace::SchemaRegistry,
-) -> Result<Vec<Arc<memstead_schema::Schema>>, BackendError>;
+) -> Result<crate::engine::boot::SchemaRead, BackendError>;
 
 /// Collect one pinned schema's raw source files (manifest, sealed
 /// format marker, type definitions) from one git directory's

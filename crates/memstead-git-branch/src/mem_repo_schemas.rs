@@ -59,8 +59,9 @@ pub enum LoadOutcome {
     /// to overlay; caller may still load a disk-based source if
     /// configured.
     NoSchemas,
-    /// Schemas successfully loaded from `__MEMSTEAD:schemas/`.
-    Schemas(Vec<Arc<Schema>>),
+    /// What `__MEMSTEAD:schemas/` holds: the packages that loaded, and
+    /// the ones that are present and did not, each with its fault.
+    Schemas(memstead_base::engine::boot::SchemaRead),
 }
 
 /// Load every workspace-level schema from the mem-repo's unified
@@ -110,11 +111,23 @@ impl memstead_base::schema_source::SchemaSource for GitBranchSchemaSource {
         if !self.gitdir.is_dir() {
             return Ok(Vec::new());
         }
+        self.read().map(|read| read.schemas)
+    }
+
+    fn read(
+        &self,
+    ) -> Result<
+        memstead_base::engine::boot::SchemaRead,
+        memstead_base::schema_source::SchemaSourceError,
+    > {
+        if !self.gitdir.is_dir() {
+            return Ok(Default::default());
+        }
         match crate::storage_memstead::load_schemas_from_memstead_ref_at_gitdir(&self.gitdir) {
-            Ok(LoadOutcome::Schemas(schemas)) => Ok(schemas),
+            Ok(LoadOutcome::Schemas(read)) => Ok(read),
             // No `__MEMSTEAD` ref or no `schemas/` subtree → nothing
             // to overlay; the catalogue falls back to built-ins.
-            Ok(LoadOutcome::NoMemRepo) | Ok(LoadOutcome::NoSchemas) => Ok(Vec::new()),
+            Ok(LoadOutcome::NoMemRepo) | Ok(LoadOutcome::NoSchemas) => Ok(Default::default()),
             Err(e) => Err(memstead_base::schema_source::SchemaSourceError::Read(
                 e.to_string(),
             )),
@@ -147,14 +160,15 @@ impl memstead_base::schema_source::SchemaSource for GitBranchSchemaSource {
 /// git directory and no reader of such a set filters for itself.
 pub fn read_registry_schemas(
     registry: &memstead_base::SchemaRegistry,
-) -> Result<Vec<Arc<Schema>>, memstead_base::schema_source::SchemaSourceError> {
+) -> Result<memstead_base::engine::boot::SchemaRead, memstead_base::schema_source::SchemaSourceError>
+{
     use memstead_base::schema_source::SchemaSource as _;
-    let schemas = GitBranchSchemaSource::for_gitdir(&registry.gitdir).read_schemas()?;
+    let read = GitBranchSchemaSource::for_gitdir(&registry.gitdir).read()?;
     let Some(mounted) = &registry.mounted else {
-        return Ok(schemas);
+        return Ok(read);
     };
-    if schemas.is_empty() {
-        return Ok(schemas);
+    if read.schemas.is_empty() && read.failed.is_empty() {
+        return Ok(read);
     }
     let mut pinned: std::collections::HashSet<(String, semver::Version)> =
         std::collections::HashSet::new();
@@ -169,10 +183,24 @@ pub fn read_registry_schemas(
             pinned.insert((pin.name, pin.version));
         }
     }
-    Ok(schemas
-        .into_iter()
-        .filter(|schema| pinned.contains(&schema.id()))
-        .collect())
+    // A package that failed to load is taken on the same terms: only
+    // where a mounted mem pins it.
+    let pins_failed = |f: &memstead_base::engine::boot::FailedSchemaPackage| {
+        pinned.iter().any(|(name, version)| {
+            f.answers(&memstead_schema::SchemaRef::new(
+                name.clone(),
+                version.clone(),
+            ))
+        })
+    };
+    Ok(memstead_base::engine::boot::SchemaRead {
+        schemas: read
+            .schemas
+            .into_iter()
+            .filter(|schema| pinned.contains(&schema.id()))
+            .collect(),
+        failed: read.failed.into_iter().filter(pins_failed).collect(),
+    })
 }
 
 /// Every schema a workspace resolves from a `__MEMSTEAD:schemas/`
@@ -183,21 +211,28 @@ pub fn read_registry_schemas(
 /// Best-effort per registry: a stub or unreadable git directory, or a
 /// transient read failure, must not brick the caller. It is skipped
 /// with a warning and the remaining registries and the built-ins still
-/// resolve.
+/// resolve. A package that is present and does not load is no such
+/// failure: it is returned with its fault, and the packages beside it
+/// load.
 pub fn read_workspace_ref_schemas<'a>(
     workspace_root: &Path,
     mounts: impl IntoIterator<Item = &'a memstead_base::Mount>,
-) -> Vec<Arc<Schema>> {
+) -> memstead_base::engine::boot::SchemaRead {
     let mut seen: std::collections::HashSet<(String, semver::Version)> =
         std::collections::HashSet::new();
-    let mut out: Vec<Arc<Schema>> = Vec::new();
+    let mut out = memstead_base::engine::boot::SchemaRead::default();
     for registry in memstead_base::schema_registries(mounts, Some(workspace_root)) {
         let gitdir = registry.gitdir.clone();
         match read_registry_schemas(&registry) {
-            Ok(schemas) => {
-                for schema in schemas {
+            Ok(read) => {
+                for schema in read.schemas {
                     if seen.insert(schema.id()) {
-                        out.push(schema);
+                        out.schemas.push(schema);
+                    }
+                }
+                for failed in read.failed {
+                    if !out.failed.contains(&failed) {
+                        out.failed.push(failed);
                     }
                 }
             }
@@ -450,6 +485,7 @@ write_rules:
                 }
             ),
         };
+        let schemas = schemas.schemas;
         assert_eq!(
             schemas.len(),
             1,
@@ -543,7 +579,7 @@ write_rules:
             match self {
                 LoadOutcome::NoMemRepo => f.write_str("NoMemRepo"),
                 LoadOutcome::NoSchemas => f.write_str("NoSchemas"),
-                LoadOutcome::Schemas(s) => write!(f, "Schemas({})", s.len()),
+                LoadOutcome::Schemas(s) => write!(f, "Schemas({})", s.schemas.len()),
             }
         }
     }

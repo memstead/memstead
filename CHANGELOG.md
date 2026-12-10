@@ -36,6 +36,67 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   listing; a caller that sizes a read from the hit gets the number the
   read will state.
 
+- **A schema package that is present and does not load is named with
+  its fault (breaking).** `SCHEMA_LOAD_FAILED` is a code of the error
+  index: its details carry the package (`name@version`), where it
+  lies and what the loader said. Every path that resolves a pin
+  answers a present, broken package with it, where it answered
+  `SCHEMA_NOT_FOUND` and sent the reader to install a package that
+  was there: boot and a mount made beside a running server (the mem
+  is quarantined with that reason), `mem set-schema` (also on a
+  quarantined mem and below boot), `mem init`, `mem fork --remote`,
+  the schema read by ref (`memstead schema <ref>`, `memstead_schema`)
+  and the conformance read's target schema. That read resolves its
+  target once, also where no mem is in service to be judged against
+  it: there a broken ref, and one that names no package, came back as
+  an empty result with exit 0. `mem set-schema` and
+  `mem fork --remote` give this answer, and `SCHEMA_NOT_FOUND` for a
+  package no source holds, also while another mem of the workspace
+  is out of service, where they answered `MEM_VIEW_STALE` about that
+  other mem before the target was looked at. `mem mount` answers a pin
+  that does not resolve with the code of the cause, no longer with
+  `INVALID_INPUT` and a code in its message. One broken package in a
+  mem-repo's registry no longer takes every mem of the workspace out
+  of service: the registry is read package by package, and the mems
+  pinned to the other packages serve. `pull --all` goes on moving the
+  registry ref when it brings such a package, names it with its fault
+  in a notice, and quarantines the mems pinned to it; `reload --full`
+  names it under `failures` as `schema-package:<name@version>`, and a
+  `reload` of a mounted mem whose package broke since boot quarantines
+  the mem and says so. A quarantine keeps the reason
+  `SCHEMA_LOAD_FAILED` while the package stays broken, and `reload` or
+  `pull --all` bring the mem back once a corrected package is
+  installed or pulled. A folder package is matched to its pin through
+  a YAML read of its manifest, so `name: 'x'` and a version with a
+  trailing comment match as the plain spellings do. Where a source
+  holds the pinned name at another version only as a package that
+  does not load, the `SCHEMA_NOT_FOUND` trail says so under
+  `versions_failed_to_load`. The line `pull --all` prints for a mem
+  out of service reads `is quarantined` (it read `is still
+  quarantined`, also for a mem the pull itself took out of service),
+  and the `MEM_QUARANTINED` message says the mem is out of service
+  where it said the mem failed to attach at boot, which was untrue of
+  a mem quarantined later.
+- **A verb whose subject is a mem out of service answers for that mem
+  (breaking).** The entity verbs that lock the whole workspace
+  (`rename`, `retype`, `delete`) and a `mem fork` of a local source,
+  `--adopt` included, answered `MEM_VIEW_STALE` when the entity's mem
+  or the fork's source was quarantined, and with two mems out of
+  service they named whichever one the lock met first. They now answer
+  `MEM_QUARANTINED` for the mem that was named, with its reason, as
+  every other verb that names it does. A verb that is given such a
+  mem's name for a new mem answers the same: `mem fork` and
+  `mem rename` (they answered `MEM_VIEW_STALE`), `mem init` and
+  `memstead_mem_create` (they answered `MEM_STORAGE_RESIDUE_DETECTED`,
+  as if the mem were left over from an earlier session) and
+  `mem mount` (it answered `MEM_NAME_COLLISION`). A verb whose subject
+  is a mem in service still refuses `MEM_VIEW_STALE` while another mem
+  is out of service, where it reads the whole workspace. The repair of
+  a mem out of service with `mem set-schema` reads no other mem and is
+  no longer refused for one: with two mems quarantined, each repair
+  answered `MEM_VIEW_STALE` about the other mem, and neither could be
+  brought back before the other was taken off the roster.
+
 ### Fixed
 
 - **A search told only what to exclude leaves it out.** `memstead

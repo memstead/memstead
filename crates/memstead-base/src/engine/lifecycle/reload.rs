@@ -244,23 +244,7 @@ impl Engine {
         }
         // Same target-ref validation as the ordinary branch.
         if self.resolve_schema_by_ref(target).is_none() {
-            let consulted: Vec<_> = self
-                .workspace_schemas
-                .iter()
-                .chain(self.builtin_schemas.iter())
-                .cloned()
-                .collect();
-            return Err(EngineError::SchemaNotFound {
-                mem: mem.to_string(),
-                pin: target.as_display(),
-                sources: crate::engine::error::SchemaSourceDiagnostic::for_failed_pin(
-                    &target.name,
-                    &target.version,
-                    &consulted,
-                ),
-                install_hint: None,
-            }
-            .with_schema_install_probe(self.workspace_root()));
+            return Err(self.unresolved_pin(Some(mem), target, Vec::new()));
         }
         let Some(q_idx) = self.quarantined.iter().position(|q| q.mount.mem == mem) else {
             return Err(self.unknown_mem_error(mem));
@@ -448,13 +432,7 @@ impl Engine {
         let schema = match resolved {
             Ok(s) => s,
             Err(sources) => {
-                let err = EngineError::SchemaNotFound {
-                    mem: mem.to_string(),
-                    pin: effective_pin.as_display(),
-                    sources,
-                    install_hint: None,
-                }
-                .with_schema_install_probe(self.workspace_root());
+                let err = self.unresolved_pin(Some(mem), &effective_pin, sources);
                 requarantine(self, &err);
                 return Err(self.unknown_mem_error(mem));
             }
@@ -755,6 +733,55 @@ impl Engine {
     /// removed` from the underlying [`crate::ops::ReloadResult`]
     /// so callers don't have to merge three lists themselves —
     /// matches full's bundled wire shape.
+    /// Take `mem` out of service where the schema it is served under is
+    /// a package its source now holds broken: the copy this engine
+    /// loaded is no longer what the source states, and its writes would
+    /// be validated against a schema nobody can read back. Judged on the
+    /// failed packages of the last read of the sources, so the caller
+    /// reads them first. `true` when the mem was quarantined, with the
+    /// reason `SCHEMA_LOAD_FAILED` and the loader's fault. A mem whose
+    /// schema another source still supplies (a second registry, the
+    /// built-ins, its own archive) stays in service.
+    pub(crate) fn quarantine_where_the_bound_package_broke(&mut self, mem: &str) -> bool {
+        let Some(mount) = self
+            .mounts
+            .iter()
+            .find(|m| m.mount.mem == mem)
+            .map(|m| m.mount.clone())
+        else {
+            return false;
+        };
+        let Some(bound) = self.schemas.get(mem) else {
+            return false;
+        };
+        let (name, version) = bound.id();
+        let pin = memstead_schema::SchemaRef::new(name, version);
+        if crate::engine::boot::failed_package_for(&self.failed_schema_packages, &pin).is_none() {
+            return false;
+        }
+        let supplied = self
+            .workspace_schemas
+            .iter()
+            .chain(self.builtin_schemas.iter())
+            .chain(crate::engine::boot::embedded_archive_schemas(&mount).iter())
+            .any(|s| {
+                let (name, version) = s.id();
+                name == pin.name && version == pin.version
+            });
+        if supplied {
+            return false;
+        }
+        let reason = self.unresolved_pin(Some(mem), &pin, Vec::new());
+        if self.unmount_mem(mem).is_err() {
+            return false;
+        }
+        // Out of service, not off the roster: an operation naming it
+        // answers with the reason.
+        self.recently_unmounted.remove(mem);
+        self.quarantine_mount(mount, reason.code(), reason.to_string());
+        true
+    }
+
     pub fn reload_one_mem_report(
         &mut self,
         mem: &str,
@@ -788,6 +815,18 @@ impl Engine {
         } else {
             crate::ops::EMPTY_TREE_SHA.to_string()
         };
+
+        // A reload asked for by name reads the schema sources as they
+        // are now: a package that broke since this engine loaded it has
+        // taken the mems pinned to it out of service, and the reply
+        // says so with the fault.
+        if self.quarantine_reason(mem).is_none() && self.mount(mem).is_some() {
+            let mut refresh = crate::ops::FullRefreshReport::default();
+            self.refresh_schema_sources(&mut refresh);
+            if self.quarantine_where_the_bound_package_broke(mem) {
+                return Err(self.unknown_mem_error(mem));
+            }
+        }
 
         let result = self.reload_one_mem(mem)?;
 

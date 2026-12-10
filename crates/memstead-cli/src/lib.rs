@@ -283,6 +283,7 @@ impl CliError {
             | ProcessMemNotEligible { .. }
             | SchemaNotFound { .. }
             | SchemaNotWhereTheMemLives { .. }
+            | SchemaLoadFailed { .. }
             | EmbeddedSchemaInvalid { .. }
             | SchemaPackageInvalid { .. }
             | InvalidInput { .. }

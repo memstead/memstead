@@ -174,6 +174,12 @@ pub struct SchemaSourceDiagnostic {
     /// for the enumerable `local_storage`/`builtin` sources.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<&'static str>,
+    /// Versions of the pinned *name* this source holds as packages
+    /// that fail to load, ascending. They are present and serve no
+    /// pin; listed apart from `versions_found`, which names what a
+    /// repin can take. Absent from the wire when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub versions_failed_to_load: Vec<String>,
 }
 
 impl SchemaSourceDiagnostic {
@@ -216,18 +222,21 @@ impl SchemaSourceDiagnostic {
                 pinned_version_match: local.contains(requested),
                 versions_found: to_strings(&local),
                 status: None,
+                versions_failed_to_load: Vec::new(),
             },
             Self {
                 source: "builtin",
                 pinned_version_match: builtin.contains(requested),
                 versions_found: to_strings(&builtin),
                 status: None,
+                versions_failed_to_load: Vec::new(),
             },
             Self {
                 source: "remote",
                 versions_found: Vec::new(),
                 pinned_version_match: false,
                 status: Some("not_configured"),
+                versions_failed_to_load: Vec::new(),
             },
         ]
     }
@@ -299,7 +308,7 @@ pub enum EngineError {
     /// final clause the repair command; after the repair,
     /// `memstead_reload` re-attaches the mem without a restart.
     #[error(
-        "mem '{mem}' is quarantined — it failed to attach at boot and serves nothing until \
+        "mem '{mem}' is quarantined — it is out of service and serves nothing until \
          repaired: [{reason_code}] {reason_message}. After repairing, run memstead_reload \
          (or `memstead reload`) to bring it back into service; to take it off the roster \
          instead, run `memstead mem unregister {mem}`."
@@ -1157,6 +1166,21 @@ pub enum EngineError {
         pin: String,
         gitdir: String,
     },
+    /// A schema source holds the package a pin names, and the package
+    /// does not load. Deliberately NOT `SchemaNotFound`: the package is
+    /// present, so no advice to get it applies; it has to be replaced by
+    /// one that loads, or the pin moved. `mem` is the mem whose pin was
+    /// resolved, absent where a ref was resolved for no mem (a schema
+    /// read by ref). `package` is `name@version`, `location` where it
+    /// lies (a directory of the folder schema source, or a tree of a git
+    /// directory's registry ref), `fault` the loader's own diagnosis.
+    #[error("{}", schema_load_failed_message(mem.as_deref(), package, location, fault))]
+    SchemaLoadFailed {
+        mem: Option<String>,
+        package: String,
+        location: String,
+        fault: String,
+    },
     /// A sealed schema package carried inside a mem archive could not
     /// be loaded — the archive's own `.memstead/schema/` tree is
     /// broken. Deliberately NOT `SchemaNotFound`: the package is right
@@ -1933,6 +1957,7 @@ impl EngineError {
             EngineError::Backend(_) => "MEM_ERROR",
             EngineError::SchemaNotFound { .. } => "SCHEMA_NOT_FOUND",
             EngineError::SchemaNotWhereTheMemLives { .. } => "SCHEMA_NOT_FOUND",
+            EngineError::SchemaLoadFailed { .. } => "SCHEMA_LOAD_FAILED",
             EngineError::EmbeddedSchemaInvalid { .. } => "EMBEDDED_SCHEMA_INVALID",
             EngineError::SchemaPackageInvalid { .. } => "SCHEMA_VALIDATION_FAILED",
             EngineError::SchemaResolverInit(_) => "SCHEMA_RESOLVER_INIT_FAILED",
@@ -2527,10 +2552,13 @@ impl EngineError {
                 install_hint,
             } => {
                 let mut details = serde_json::json!({
-                    "mem": mem,
                     "pin": pin,
                     "sources": sources,
                 });
+                // A ref resolved for no mem carries no mem.
+                if !mem.is_empty() {
+                    details["mem"] = serde_json::json!(mem);
+                }
                 if let Some(path) = install_hint {
                     details["install_hint"] = if path == SCHEMA_INSTALL_PACKAGE_UNKNOWN {
                         serde_json::json!({
@@ -2721,6 +2749,22 @@ impl EngineError {
                 "schema": pin,
                 "error": reason,
             }),
+            EngineError::SchemaLoadFailed {
+                mem,
+                package,
+                location,
+                fault,
+            } => {
+                let mut details = serde_json::json!({
+                    "package": package,
+                    "location": location,
+                    "fault": fault,
+                });
+                if let Some(mem) = mem {
+                    details["mem"] = serde_json::json!(mem);
+                }
+                details
+            }
             EngineError::MemNameCollision {
                 name,
                 source_origin,
@@ -3257,7 +3301,12 @@ fn schema_not_found_message(
     sources: &[SchemaSourceDiagnostic],
     install_hint: &Option<String>,
 ) -> String {
-    let mut msg = format!("mem {mem}: schema pin {pin:?} did not resolve in any schema source");
+    // A ref resolved for no mem (a read's target schema) names none.
+    let mut msg = if mem.is_empty() {
+        format!("schema pin {pin:?} did not resolve in any schema source")
+    } else {
+        format!("mem {mem}: schema pin {pin:?} did not resolve in any schema source")
+    };
     if sources.is_empty() {
         return msg;
     }
@@ -3267,6 +3316,20 @@ fn schema_not_found_message(
         .map(|s| {
             if let Some(status) = s.status {
                 format!("{} ({status})", s.source)
+            } else if !s.versions_failed_to_load.is_empty() {
+                let broken = format!(
+                    "holds {} as a package that fails to load",
+                    s.versions_failed_to_load.join(", ")
+                );
+                if s.versions_found.is_empty() {
+                    format!("{} ({broken})", s.source)
+                } else {
+                    format!(
+                        "{} (holds {}; {broken})",
+                        s.source,
+                        s.versions_found.join(", ")
+                    )
+                }
             } else if s.versions_found.is_empty() {
                 format!("{} (nothing for {name:?})", s.source)
             } else {
@@ -3310,10 +3373,26 @@ fn schema_not_found_message(
              or the pinned version was never installed"
         ));
         if let Some(best) = best {
-            msg.push_str(&format!(
-                "; repin to an installed version: run: memstead mem set-schema {mem} {name}@{best}"
-            ));
+            if mem.is_empty() {
+                msg.push_str(&format!("; the newest installed version is {name}@{best}"));
+            } else {
+                msg.push_str(&format!(
+                    "; repin to an installed version: run: memstead mem set-schema {mem} {name}@{best}"
+                ));
+            }
         }
+    } else if let Some(broken) = sources
+        .iter()
+        .flat_map(|s| &s.versions_failed_to_load)
+        .next_back()
+    {
+        // The name is there at another version only, and that package
+        // does not load: nothing to repin to, and the fault is one
+        // read away.
+        msg.push_str(&format!(
+            "; the name {name:?} is present at another version only, as a package that fails \
+             to load: read its fault with `memstead schema {name}@{broken}`"
+        ));
     } else {
         // Name unknown everywhere and no authoring package in sight —
         // the repair path is still the install path, stated without a
@@ -3326,7 +3405,88 @@ fn schema_not_found_message(
     msg
 }
 
+/// Render the `SCHEMA_LOAD_FAILED` message: the package, where it lies
+/// and the loader's fault, then the two ways out. It never advises
+/// getting the package, which is there.
+fn schema_load_failed_message(
+    mem: Option<&str>,
+    package: &str,
+    location: &str,
+    fault: &str,
+) -> String {
+    let subject = match mem {
+        Some(mem) => format!("mem {mem}: schema package {package}"),
+        None => format!("schema package {package}"),
+    };
+    format!(
+        "{subject} is present at {location} and failed to load: {fault}. The package is there \
+         and broken: replace it with a corrected one that this engine loads, or move the pin \
+         to another schema"
+    )
+}
+
 impl EngineError {
+    /// The answer to a pin no source resolved: `SCHEMA_LOAD_FAILED` when
+    /// a source holds the package and it did not load (`failed` is the
+    /// list the schema sources yielded), and `SCHEMA_NOT_FOUND` with the
+    /// source trail otherwise. Every path that resolves a pin answers
+    /// through here, so none says not-found of a package that is there.
+    pub fn unresolved_schema_pin(
+        failed: &[crate::engine::boot::FailedSchemaPackage],
+        mem: Option<&str>,
+        pin: &memstead_schema::SchemaRef,
+        sources: Vec<SchemaSourceDiagnostic>,
+    ) -> Self {
+        match crate::engine::boot::failed_package_for(failed, pin) {
+            Some(f) => EngineError::SchemaLoadFailed {
+                mem: mem.map(str::to_string),
+                package: pin.as_display(),
+                location: f.location.clone(),
+                fault: f.fault.clone(),
+            },
+            None => {
+                // Other versions of the name that a source holds
+                // broken: the trail says so, where it would read
+                // "nothing for the name".
+                let mut sources = sources;
+                let mut broken: Vec<semver::Version> = failed
+                    .iter()
+                    .filter(|f| f.name.as_deref() == Some(pin.name.as_str()))
+                    .filter_map(|f| semver::Version::parse(f.version.as_deref()?).ok())
+                    .collect();
+                broken.sort();
+                broken.dedup();
+                if let Some(local) = sources.iter_mut().find(|s| s.source == "local_storage") {
+                    local.versions_failed_to_load = broken.iter().map(|v| v.to_string()).collect();
+                }
+                EngineError::SchemaNotFound {
+                    mem: mem.unwrap_or_default().to_string(),
+                    pin: pin.as_display(),
+                    sources,
+                    install_hint: None,
+                }
+            }
+        }
+    }
+
+    /// Set the install hint of a `SchemaNotFound` to one the caller
+    /// knows; every other error passes through unchanged, a
+    /// `SchemaLoadFailed` among them, whose package is present and
+    /// needs no hint how to get it.
+    pub fn with_install_hint(self, hint: impl FnOnce() -> String) -> Self {
+        match self {
+            EngineError::SchemaNotFound {
+                mem, pin, sources, ..
+            } => EngineError::SchemaNotFound {
+                mem,
+                pin,
+                sources,
+                install_hint: Some(hint()),
+            },
+            other => other,
+        }
+    }
+
     /// Attach the schema-install hint to a `SchemaNotFound` where a
     /// workspace root is known: probe the root's immediate
     /// subdirectories for an authoring schema package (a directory the
@@ -3363,7 +3523,13 @@ impl EngineError {
         };
         let hint = if install_hint.is_some() {
             install_hint
-        } else if sources.is_empty() || sources.iter().any(|s| !s.versions_found.is_empty()) {
+        } else if sources.is_empty()
+            || sources
+                .iter()
+                .any(|s| !s.versions_found.is_empty() || !s.versions_failed_to_load.is_empty())
+        {
+            // The name is installed at another version, loadable or
+            // not: an authoring package beside it is not "not installed".
             None
         } else {
             let name = pin.split('@').next().unwrap_or(&pin).to_string();
@@ -3766,6 +3932,22 @@ impl super::Engine {
     }
 
     pub fn unknown_schema(&self, name: &str) -> EngineError {
+        // A source holds the package and could not load it: that is the
+        // answer, for a ref and for a bare name no loaded schema carries.
+        let failed = self.failed_schema_packages();
+        if let Ok(pin) = name.parse::<memstead_schema::SchemaRef>()
+            && crate::engine::boot::failed_package_for(failed, &pin).is_some()
+        {
+            return EngineError::unresolved_schema_pin(failed, None, &pin, Vec::new());
+        }
+        if let Some(f) = failed.iter().find(|f| f.name.as_deref() == Some(name)) {
+            return EngineError::SchemaLoadFailed {
+                mem: None,
+                package: f.package(),
+                location: f.location.clone(),
+                fault: f.fault.clone(),
+            };
+        }
         let mut available: Vec<String> = self
             .schemas()
             .values()

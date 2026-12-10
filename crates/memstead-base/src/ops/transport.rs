@@ -188,7 +188,9 @@ pub struct PullAllOutcome {
     /// Mems that were quarantined because their schema pin did not
     /// resolve and serve again because the pulled schema ref carries it.
     pub returned_to_service: Vec<String>,
-    /// Mems still quarantined after the run, each with its reason.
+    /// Mems quarantined after the run, each with its reason: the ones
+    /// that were before it, and the ones whose schema package the pull
+    /// brought in a form this engine does not load.
     /// A mem whose quarantine has another cause is never pulled.
     pub quarantined: Vec<QuarantinedAfterPull>,
     /// Facts that are not failures: a mounted branch the remote does

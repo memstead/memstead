@@ -208,6 +208,7 @@ fn sealed_format_marker_decides_metadata_polarity() {
     else {
         panic!("schemas expected");
     };
+    let schemas = schemas.schemas;
     assert!(
         schemas[0]
             .get_type("doc")
@@ -227,6 +228,7 @@ fn sealed_format_marker_decides_metadata_polarity() {
     else {
         panic!("schemas expected");
     };
+    let schemas = schemas.schemas;
     assert!(
         !schemas[0]
             .get_type("doc")

@@ -183,12 +183,8 @@ pub fn mount_mem(
         }
         .into());
     }
-    if let Some(q) = engine.quarantine_reason(&params.name) {
-        return Err(crate::EngineError::MemNameCollision {
-            name: params.name.clone(),
-            source_origin: format!("a quarantined mount ({})", q.reason_code),
-        }
-        .into());
+    if engine.quarantine_reason(&params.name).is_some() {
+        return Err(engine.unknown_mem_error(&params.name).into());
     }
 
     // ---- the git directory and the branch ----
@@ -356,15 +352,11 @@ pub fn mount_mem(
             memstead_schema::SchemaRef::new(name, version) == pin
         });
     if !resolves {
-        return Err(crate::EngineError::InvalidInput(format!(
-            "mem {:?} is pinned to {pin}, a schema this workspace cannot resolve \
-             (SCHEMA_NOT_FOUND): it is neither built in nor installed here or in the git \
-             directory that holds the branch. Install it (`memstead schema install`, or \
-             `memstead pull --all` where the remote's registry carries it) and mount again; \
-             nothing was mounted",
-            params.name
-        ))
-        .into());
+        // The typed answer of the cause: a package that is present and
+        // did not load, or one no source holds. Nothing was written.
+        return Err(engine
+            .unresolved_pin(Some(&params.name), &pin, Vec::new())
+            .into());
     }
 
     // ---- writes begin ----
