@@ -99,6 +99,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **A refused cursor names the changes read of both surfaces.** The
+  `INVALID_CURSOR` messages and the refusal of a review-mark diff on a
+  mem without a mark told a command-line caller to use
+  `memstead_changes_since`, a name only the MCP surface has. They now
+  name `memstead changes` for the command line beside it. A review
+  mark refused on a folder mem is refused in the words of a folder
+  cursor (a timestamp), no longer as a commit that is not known.
 - **A search told only what to exclude leaves it out.** `memstead
   search --exclude <term>` without search text dropped the exclusion
   and listed everything; it now returns every entity except the

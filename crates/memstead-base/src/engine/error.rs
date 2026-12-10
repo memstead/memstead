@@ -1565,7 +1565,7 @@ pub enum EngineError {
     /// empty-tree sentinel; `MEM_ERROR` → genuine backend fault.
     /// `details.since` carries the offending cursor untruncated.
     #[error(
-        "commit cursor '{since}' is not a known commit in mem '{mem}' — pass the `head` a prior memstead_changes_since call returned, or the empty-tree sentinel to re-seed. A mutation's `write_id` is an identity, not a cursor"
+        "commit cursor '{since}' is not a known commit in mem '{mem}' — pass the `head` a prior changes read returned (`memstead changes` on the command line, `memstead_changes_since` over MCP), or the empty-tree sentinel to re-seed. A mutation's `write_id` is an identity, not a cursor"
     )]
     InvalidChangesCursor { mem: String, since: String },
     /// `memstead_changes_since` / `memstead changes --since` on a
@@ -1578,7 +1578,7 @@ pub enum EngineError {
     /// loop's branch (`INVALID_CURSOR` → re-seed) is backend-agnostic.
     /// `details.since` carries the offending cursor untruncated.
     #[error(
-        "changes cursor '{since}' is not an RFC3339 timestamp — on mem '{mem}' pass the `since` a prior memstead_changes_since call returned (the ledger's latest `ts`), or the empty string / empty-tree sentinel to read from the beginning. A mutation's `write_id` is an identity, not a cursor"
+        "changes cursor '{since}' is not an RFC3339 timestamp — on mem '{mem}' pass the `since` a prior changes read returned (the ledger's latest `ts`; `memstead changes` on the command line, `memstead_changes_since` over MCP), or the empty string / empty-tree sentinel to read from the beginning. A mutation's `write_id` is an identity, not a cursor"
     )]
     InvalidTimestampCursor { mem: String, since: String },
     /// `review_mark_diff` was called on a mem with no review mark set.
@@ -1586,7 +1586,7 @@ pub enum EngineError {
     /// diff surface refuses typed rather than silently equating "no
     /// mark" with "no changes".
     #[error(
-        "mem '{mem}' has no review mark — set one first, or read the full history via changes_since"
+        "mem '{mem}' has no review mark — set one first (`memstead review-mark set`), or read the full history with a changes read (`memstead changes` on the command line, `memstead_changes_since` over MCP)"
     )]
     ReviewMarkNotSet { mem: String },
     /// Mem config is missing a required field that the engine

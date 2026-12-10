@@ -179,8 +179,13 @@ impl Engine {
                 // Format-level validation (existence is not required:
                 // any parseable instant is a legal `since`), by the
                 // reader `changes_since` uses, so the two take the same
-                // cursors.
-                crate::ops::changes::canonical_folder_cursor(target).ok_or_else(invalid)
+                // cursors, and refused in the folder cursor's own words.
+                crate::ops::changes::canonical_folder_cursor(target).ok_or_else(|| {
+                    EngineError::InvalidTimestampCursor {
+                        mem: mem_name.to_string(),
+                        since: target.to_string(),
+                    }
+                })
             }
             MountStorage::GitBranch { .. } => {
                 // A git-branch cursor must resolve to a known commit —

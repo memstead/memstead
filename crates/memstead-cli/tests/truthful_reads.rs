@@ -1135,3 +1135,68 @@ fn a_search_hit_reports_the_token_figure_of_the_read() {
         }
     }
 }
+
+/// A refused cursor names the changes read of the surface the caller
+/// is on: the command line's `memstead changes` beside the MCP tool,
+/// on a folder mem, on a git-branch mem, and where a review mark is
+/// missing.
+#[test]
+fn a_refused_cursor_names_a_command_the_binary_has() {
+    let tmp = folder_workspace();
+    let folder = refusal(
+        tmp.path(),
+        &["changes", "--mem", "notes", "--since", "not-a-timestamp"],
+    );
+    let root = TempDir::new().unwrap();
+    let ws = root.path();
+    ok(ws, &["mem-repo", "init", "."]);
+    ok(ws, &["workspace", "allow-create", "--schema", "*", "*"]);
+    ok(ws, &["mem", "init", "live", "--schema", "default@1.3.0"]);
+    let branch = refusal(
+        ws,
+        &[
+            "changes",
+            "--mem",
+            "live",
+            "--since",
+            "0123456789abcdef0123456789abcdef01234567",
+        ],
+    );
+    let unmarked = refusal(ws, &["review-mark", "diff", "live"]);
+
+    for envelope in [&folder, &branch] {
+        assert_eq!(envelope["code"], "INVALID_CURSOR", "{envelope}");
+    }
+    for envelope in [&folder, &branch, &unmarked] {
+        let message = envelope["message"].as_str().unwrap();
+        assert!(
+            message.contains("`memstead changes` on the command line")
+                && message.contains("`memstead_changes_since` over MCP"),
+            "{envelope}"
+        );
+    }
+    // A mark refused on a folder mem speaks of the timestamp a folder
+    // cursor is, not of a commit.
+    let mark = refusal(
+        tmp.path(),
+        &["review-mark", "set", "notes", "not-a-timestamp"],
+    );
+    assert_eq!(mark["code"], "INVALID_CURSOR", "{mark}");
+    let message = mark["message"].as_str().unwrap();
+    assert!(
+        message.contains("is not an RFC3339 timestamp") && !message.contains("commit"),
+        "{mark}"
+    );
+    // The same sentence reaches an MCP caller.
+    let over_mcp = mcp(
+        tmp.path(),
+        "memstead_changes_since",
+        json!({ "mem": "notes", "since": "not-a-timestamp" }),
+    );
+    assert!(
+        over_mcp["structuredContent"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`memstead_changes_since` over MCP")),
+        "{over_mcp}"
+    );
+}
