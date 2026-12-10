@@ -57,6 +57,7 @@ pub const FULL_GIT_BRANCH_OPS: memstead_base::GitBranchOps = memstead_base::GitB
     push_ref: crate::ops::transport::push_ref_in_gitdir,
     ls_remote: ls_remote_dispatch,
     resolve_ref: resolve_ref_dispatch,
+    list_refs: crate::ops::transport::list_refs_in_gitdir,
     is_ancestor: is_ancestor_dispatch,
     is_empty_root: is_empty_root_dispatch,
     merge_base: merge_base_dispatch,

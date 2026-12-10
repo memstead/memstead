@@ -763,6 +763,44 @@ fn resolve_ref(gitdir: &Path, ref_name: &str) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+/// The refs of the store at `gitdir` whose full name starts with
+/// `prefix`, each with the id it stands at, in name order. Read with
+/// `git for-each-ref`; the prefix is compared here, as text, so it may
+/// end inside a path component and names no pattern.
+pub fn list_refs_in_gitdir(
+    gitdir: &Path,
+    prefix: &str,
+) -> Result<Vec<(String, String)>, BackendError> {
+    if !gitdir.is_dir() {
+        return Err(BackendError::Other(format!(
+            "gitdir not found: {}",
+            gitdir.display()
+        )));
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(gitdir)
+        .args(["for-each-ref", "--format=%(refname) %(objectname)"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| BackendError::Other(format!("git for-each-ref failed to start: {e}")))?;
+    if !output.status.success() {
+        return Err(BackendError::Other(format!(
+            "git for-each-ref failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let mut refs: Vec<(String, String)> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(name, _)| name.starts_with(prefix))
+        .map(|(name, at)| (name.to_string(), at.to_string()))
+        .collect();
+    refs.sort();
+    Ok(refs)
+}
+
 /// Check whether `ancestor_sha` is an ancestor of `descendant_sha`.
 /// True for the same commit (`git merge-base --is-ancestor` returns 0
 /// when ancestor == descendant). False when the relationship doesn't

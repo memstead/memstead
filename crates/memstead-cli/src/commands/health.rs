@@ -69,10 +69,13 @@ pub struct Args {
     /// edges — re-assert via `memstead relate` to refresh), checks
     /// (per-mem counts of the four derived check states plus the
     /// author≠checker independence gate: self_checked /
-    /// confirmed_independent / unconfirmable — transport is not
-    /// identity, so until a caller-declared identity exists every
-    /// ok-checked entity reports unconfirmable; the other two
-    /// categories are explicit empties), signals (entities whose
+    /// confirmed_independent / unconfirmable, read from the identity
+    /// each check and each write declared: a check with no identity,
+    /// a writer with none, and a check that names a write which is
+    /// none of the entity's own read unconfirmable; a mem whose rows
+    /// stand on a
+    /// checks ref no branch answers to gets `unplaced_rows` naming the
+    /// ref and `memstead checks --migrate`), signals (entities whose
     /// declared aggregate signals sit above `none`, each with value,
     /// level and contributing entity ids, plus per-level counts;
     /// `warn`-level signals participate in `--strict`, `notice`
@@ -825,6 +828,24 @@ fn render_markdown(v: &Value, mem: Option<&str>) -> String {
                 gate("confirmed_independent"),
                 gate("unconfirmable"),
             ));
+            if let Some(refs) = c["unplaced_rows"]["refs"].as_array() {
+                let listed: Vec<String> = refs
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "`{}` ({} row(s))",
+                            r["ref"].as_str().unwrap_or("?"),
+                            r["rows"].as_u64().unwrap_or(0)
+                        )
+                    })
+                    .collect();
+                lines.push(format!(
+                    "  - rows of this mem that no reading sees, on a checks ref no branch \
+                     answers to: {}; place them with `{}`",
+                    listed.join(", "),
+                    c["unplaced_rows"]["command"].as_str().unwrap_or("?"),
+                ));
+            }
             if let Some(foreign) = c.get("foreign_kinds").and_then(Value::as_object)
                 && !foreign.is_empty()
             {

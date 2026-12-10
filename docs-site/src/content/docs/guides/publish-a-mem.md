@@ -157,7 +157,9 @@ provenance (`confirmed_independent`, `self_checked` or `unconfirmable`) and
 seals it beside the record. The mount serves that reading in the checks axis
 and in the transition gates, so a plan whose criteria were confirmed
 independently stays satisfied on the archive. A member sealed before the
-reading existed reads `unconfirmable`.
+reading existed reads `unconfirmable`, and so does a record that names a
+write which is none of the entity's own in the source mem's history: the
+export seals what every reader of the source mem reads.
 
 ## Publishing over a private source: `--redact-anchors`
 

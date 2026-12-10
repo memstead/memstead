@@ -214,15 +214,19 @@ impl Engine {
             finding,
             renamed_from: None,
             carried_from: None,
-            // The write the check saw: the entity's last write as the
-            // mem's provenance holds it now, or, for an entity no note
-            // names (a file committed by hand), the last write of its
-            // file as the storage's own history holds it.
-            checked_write: self
-                .mem_touches(mem_name)
-                .last_write(entity_id)
-                .map(str::to_string)
-                .or_else(|| self.last_write_of_file(mem_name, entity_id)),
+            // The write the check saw: the newest write of the entity,
+            // among the writes its notes name and the writes that
+            // changed its file without naming it (a mem rename's link
+            // rewrite, a commit made by hand), as the mem's record and
+            // the storage's own history hold them now.
+            checked_write: {
+                let touches = self.mem_touches(mem_name);
+                self.entity_writes(entity_id, &touches)
+                    .writes
+                    .last()
+                    .map(|write| write.reference.clone())
+                    .or_else(|| self.last_write_of_file(mem_name, entity_id))
+            },
         };
         let record = ledger.stamp_local(record);
         self.append_check_rows(mem_name, std::slice::from_ref(&record))?;

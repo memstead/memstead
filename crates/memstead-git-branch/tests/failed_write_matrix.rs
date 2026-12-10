@@ -108,6 +108,7 @@ methods! {
     KeepsHistory => "keeps_history",
     ReadEntityAt => "read_entity_at",
     PathHistory => "path_history",
+    FileHistory => "file_history",
     WriteMemConfig => "write_mem_config",
     WriteMemConfigCas => "write_mem_config_cas",
     RecordPipelineEdit => "record_pipeline_edit",
@@ -401,6 +402,12 @@ impl MemBackend for FaultBackend {
         self.gate(Method::PathHistory)?;
         self.inner.path_history(rel_paths)
     }
+    fn file_history(
+        &self,
+    ) -> Result<Option<std::collections::HashMap<String, Vec<String>>>, BackendError> {
+        self.gate(Method::FileHistory)?;
+        self.inner.file_history()
+    }
     fn write_mem_config(&self, bytes: &[u8], ctx: &CommitContext<'_>) -> Result<(), BackendError> {
         self.gate(Method::WriteMemConfig)?;
         self.inner.write_mem_config(bytes, ctx)
@@ -512,6 +519,7 @@ fn every_listed_method_is_gated_by_the_wrapper() {
             Method::PathHistory => backend
                 .path_history(&[std::path::PathBuf::from("a.md")])
                 .is_err(),
+            Method::FileHistory => backend.file_history().is_err(),
             Method::WriteMemConfig => backend.write_mem_config(b"{}", &ctx).is_err(),
             Method::WriteMemConfigCas => backend.write_mem_config_cas(None, b"{}", &ctx).is_err(),
             Method::RecordPipelineEdit => backend
@@ -961,6 +969,7 @@ impl Method {
             | Method::KeepsHistory
             | Method::ReadEntityAt
             | Method::PathHistory
+            | Method::FileHistory
             | Method::ReadAnchorsSidecar => false,
         }
     }
@@ -981,6 +990,7 @@ const HOOKS: &[(&str, bool)] = &[
     ("push_ref", false),
     ("ls_remote", false),
     ("resolve_ref", false),
+    ("list_refs", false),
     ("is_ancestor", false),
     ("is_empty_root", false),
     ("merge_base", false),
@@ -2120,6 +2130,13 @@ fn view(engine: &Engine, hashes: bool) -> BTreeMap<String, String> {
 ///   the configuration before it commits, the failure refuses the write,
 ///   which the refusal arm checks. Hidden until 0.29 by the same merge
 ///   warning as `storage_present`.
+/// - `file_history`: the storage's own record of which writes changed
+///   which file, read when a check is recorded (to name the newest
+///   write of the entity) and when a check's standing is read. A check
+///   recorded while it cannot be read names the newest write the notes
+///   hold for the entity, which is a write of the entity all the same;
+///   a standing read while it cannot be read is `unconfirmable`, never
+///   a confirmation.
 const ABSORBED: &[Method] = &[
     Method::CurrentHead,
     Method::StoragePresent,
@@ -2130,6 +2147,7 @@ const ABSORBED: &[Method] = &[
     Method::LockWait,
     Method::KeepsHistory,
     Method::DiscardPending,
+    Method::FileHistory,
 ];
 
 struct Control {

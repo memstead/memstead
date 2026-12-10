@@ -792,6 +792,11 @@ pub type GitBranchLsRemoteFn =
 pub type GitBranchResolveRefFn =
     fn(gitdir: &Path, ref_name: &str) -> Result<Option<String>, BackendError>;
 
+/// The refs of a store whose full name starts with `prefix`, each with
+/// the id it stands at, in name order. A read.
+pub type GitBranchListRefsFn =
+    fn(gitdir: &Path, prefix: &str) -> Result<Vec<(String, String)>, BackendError>;
+
 /// `Engine::remote_status` dispatch: whether `ancestor` is reachable
 /// from `descendant` in the gitdir's history (`git merge-base
 /// --is-ancestor`). Read-only; tells local-ahead from behind from forked
@@ -1010,6 +1015,7 @@ pub struct GitBranchOps {
     pub push_ref: GitBranchPushRefFn,
     pub ls_remote: GitBranchLsRemoteFn,
     pub resolve_ref: GitBranchResolveRefFn,
+    pub list_refs: GitBranchListRefsFn,
     pub is_ancestor: GitBranchIsAncestorFn,
     pub is_empty_root: GitBranchIsEmptyRootFn,
     pub merge_base: GitBranchMergeBaseFn,

@@ -7,8 +7,54 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- **`memstead checks --migrate` places the rows of a checks ref no
+  branch answers to.** Rows left on such a ref by a mem rename under an
+  engine before 0.30.0 were seen by no reading. `health --include checks` now names the ref under
+  `unplaced_rows` on the mem its rows belong to, with the command, and
+  `checks --migrate` places each row on the one mounted branch whose
+  history holds the write the row names. A row that names no write, a
+  row whose write no mounted branch or more than one holds, and a row of
+  a deleted mem are left and counted, a row the mem named in its id
+  holds already is counted as held, a second run places nothing and the
+  ref keeps its rows. Opening a workspace places nothing.
+
 ### Changed
 
+- **A check is a check of the write it names, at every reader
+  (breaking).** A check record counts for an entity only when the write
+  it names (`checked_write`) is a write of that entity in the mem's own
+  history: the branch's commits on git-branch storage, the folder's
+  ledger on folder storage (a ledger write is found by its time, so a
+  merge of the ledger in your own repository unplaces nothing). Before, a record was read by the name it was
+  kept under and by its content hash alone, so a record could confirm an
+  entity it was never made for: after a mem took over a name another one
+  gave up, after a workspace's older ledger file was moved into the
+  store, or after a fetch. Such a record now reads `unconfirmable` where
+  it would have confirmed, and keeps a refusing standing of its own.
+  Both transition gates on every writing verb, the health `constraints`
+  and `checks` axes, the gates brief, a `due` axis dated by a check kind
+  and the check file an archive seals read the same placement. A record
+  that names no write (made by an engine before 0.26.0) is read by its
+  content hash, as before. A storage history that cannot be read gives
+  `unconfirmable`, never a confirmation.
+- **The writers a checker is compared with are read from the storage's
+  history too.** A mem rename rewrites the links into the renamed mem,
+  and a fork rewrites the links an entity holds into its own mem; neither
+  write names the entities it changed in a note, so whoever renamed or
+  forked was no writer of them and could confirm them as an independent
+  checker. On git-branch storage every write that changed an entity's
+  file now counts as a write of it under that write's identity: the
+  renamer's own check reads `self_checked`, and a rewrite of a plan's
+  criterion or member makes its writer an executor of that plan. The
+  same rewrite made under no identity leaves the rewritten entities
+  `unconfirmable` for good, and a later write under an identity does not
+  lift that: pass `--identity` on a rename and on a fork. An entity whose file an older
+  engine wrote under no identity, in a commit the notes do not name, now
+  reads `unconfirmable` where it read `confirmed_independent`. A check
+  recorded from now on names the newest write that changed the entity's
+  file, which after such a rewrite is the rewrite.
 - **A branch under two mount names is one mem for links and relations.**
   Where one branch is mounted under a second name, a body link or a
   relation target spelled with either name is a target within the mem,

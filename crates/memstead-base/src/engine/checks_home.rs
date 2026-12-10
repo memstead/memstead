@@ -75,7 +75,262 @@ pub struct MigratedChecks {
     pub held: usize,
 }
 
+/// The command that places the rows of a checks ref no branch answers
+/// to, as the health checks axis and the command's own report name it.
+pub const PLACE_ORPHANED_ROWS_COMMAND: &str = "memstead checks --migrate";
+
+/// One checks ref no branch of its store answers to, and what a
+/// placement does with its rows ([`Engine::orphaned_check_rows`]).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OrphanedChecksRef {
+    /// The store the ref stands in.
+    #[serde(skip)]
+    pub gitdir: PathBuf,
+    /// The ref's full name.
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    /// Rows the ref holds.
+    pub rows: usize,
+    /// Rows a placement would add to a mem's store, by mem: each names
+    /// a write that exactly one mounted branch's history holds, and
+    /// that mem's store does not hold the row yet.
+    pub placeable: std::collections::BTreeMap<String, usize>,
+    /// Rows a mem's store already holds (placed by an earlier run).
+    pub held: usize,
+    /// Rows that are placed nowhere: one that names no write, one whose
+    /// write no mounted branch's history holds or more than one holds
+    /// (a fork shares its source's history), one a mem delete marked as
+    /// the deleted mem's record, one whose mem this workspace may not
+    /// write checks into.
+    pub left: usize,
+    /// The rows behind `placeable`, with the mem each goes to.
+    #[serde(skip)]
+    pub(crate) to_place: Vec<(String, CheckRecord)>,
+}
+
+/// What one run of the placement did with one orphaned ref.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PlacedChecks {
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    /// Rows this run added, by the mem whose store took them.
+    pub placed: std::collections::BTreeMap<String, usize>,
+    /// Rows a mem's store held before the run.
+    pub held: usize,
+    /// Rows placed nowhere.
+    pub left: usize,
+}
+
 impl Engine {
+    /// The checks refs of this workspace's stores that no branch answers
+    /// to, each with what a placement would do with its rows. A ref is
+    /// named after the branch whose rows it holds; an engine before
+    /// 0.30.0 left it behind when the mem was renamed, and a ref can be
+    /// written by hand. Its rows are read by no mem.
+    ///
+    /// A row belongs to the mem whose history holds the write it names
+    /// ([`CheckRecord::checked_write`]) when exactly one mounted
+    /// branch's history holds it. The name the ref carries places
+    /// nothing. A read: nothing is written.
+    pub fn orphaned_check_rows(&self) -> Vec<OrphanedChecksRef> {
+        let Some(hook) = self.git_branch_ops.as_ref() else {
+            return Vec::new();
+        };
+        // The mounted branches, each once (a branch may be mounted under
+        // more than one name: the first name stands for it).
+        let mut branches: Vec<(&PathBuf, &String, &str)> = Vec::new();
+        for m in &self.mounts {
+            if let MountStorage::GitBranch { gitdir, branch } = &m.mount.storage
+                && !branches
+                    .iter()
+                    .any(|(g, b, _)| *g == gitdir && *b == branch)
+            {
+                branches.push((gitdir, branch, m.mount.mem.as_str()));
+            }
+        }
+        let mut stores: Vec<&PathBuf> = Vec::new();
+        for (gitdir, _, _) in &branches {
+            if !stores.contains(gitdir) && self.can_hold_store_checks(gitdir) {
+                stores.push(gitdir);
+            }
+        }
+        let mut out = Vec::new();
+        // Each mounted branch's writes, read when the first row asks.
+        let mut record: HashMap<&str, crate::engine::independence::MemTouches> = HashMap::new();
+        for gitdir in stores {
+            let Ok(refs) = (hook.list_refs)(gitdir, "refs/") else {
+                continue;
+            };
+            let exists = |name: &str| refs.iter().any(|(r, _)| r == name);
+            for (ref_name, _) in &refs {
+                let Some(name) =
+                    ref_name.strip_prefix(crate::workspace::MEMSTEAD_CHECKS_REF_PREFIX)
+                else {
+                    continue;
+                };
+                if exists(&format!("refs/heads/{name}")) {
+                    continue;
+                }
+                let rows = self
+                    .read_checks_file_at(gitdir, ref_name, crate::workspace::CHECKS_REF_FILE)
+                    .ok()
+                    .flatten()
+                    .map(|bytes| CheckLedger::parse_lines(&bytes))
+                    .unwrap_or_default();
+                // Rows that stood on the ref when a mem of this name was
+                // deleted are that mem's record and no one else's.
+                let marker = format!(
+                    "{}{name}",
+                    crate::workspace::MEMSTEAD_VANISHED_CHECKS_REF_PREFIX
+                );
+                let of_the_deleted: std::collections::HashSet<String> = if exists(&marker) {
+                    self.read_checks_file_at(gitdir, &marker, crate::workspace::CHECKS_REF_FILE)
+                        .ok()
+                        .flatten()
+                        .map(|bytes| CheckLedger::parse_lines(&bytes))
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|row| serde_json::to_string(row).ok())
+                        .collect()
+                } else {
+                    Default::default()
+                };
+                let mut found = OrphanedChecksRef {
+                    gitdir: gitdir.clone(),
+                    ref_name: ref_name.clone(),
+                    rows: rows.len(),
+                    placeable: Default::default(),
+                    held: 0,
+                    left: 0,
+                    to_place: Vec::new(),
+                };
+                // The store reads each row under the mem's name as it
+                // stands; a row is held when the store has its bytes
+                // read that way.
+                let as_read = |mem: &str, row: &CheckRecord| {
+                    let mut row = row.clone();
+                    let id = crate::EntityId(std::mem::take(&mut row.entity));
+                    row.entity = crate::EntityId::new(mem, id.path()).0;
+                    serde_json::to_string(&row).unwrap_or_default()
+                };
+                let mut stored: HashMap<&str, std::collections::HashSet<String>> = HashMap::new();
+                let mut holds = |mem: &'_ str, row: &CheckRecord| -> bool {
+                    let Some((store, _, name)) = branches
+                        .iter()
+                        .find(|(g, _, name)| *g == gitdir && *name == mem)
+                    else {
+                        return false;
+                    };
+                    stored
+                        .entry(*name)
+                        .or_insert_with(|| {
+                            if !matches!(self.check_home(name), CheckHome::Store { .. }) {
+                                return Default::default();
+                            }
+                            self.store_check_rows(store, name)
+                                .iter()
+                                .map(|held| as_read(name, held))
+                                .collect()
+                        })
+                        .contains(&as_read(name, row))
+                };
+                for row in rows {
+                    let line = serde_json::to_string(&row).unwrap_or_default();
+                    // A row no write places is still counted as held
+                    // where the mem its id names has it already: the
+                    // count says what no reading sees, and that row is
+                    // seen.
+                    let named = crate::EntityId(row.entity.clone()).mem().to_string();
+                    let Some(write) = row
+                        .checked_write
+                        .as_deref()
+                        .filter(|_| !of_the_deleted.contains(&line))
+                    else {
+                        if !of_the_deleted.contains(&line) && holds(&named, &row) {
+                            found.held += 1;
+                        } else {
+                            found.left += 1;
+                        }
+                        continue;
+                    };
+                    let mut holders = branches.iter().filter(|(_, _, mem)| {
+                        record
+                            .entry(*mem)
+                            .or_insert_with(|| self.mem_touches(mem))
+                            .knows_write(write)
+                    });
+                    let (Some((_, _, mem)), None) = (holders.next(), holders.next()) else {
+                        if holds(&named, &row) {
+                            found.held += 1;
+                        } else {
+                            found.left += 1;
+                        }
+                        continue;
+                    };
+                    if !matches!(self.check_home(mem), CheckHome::Store { .. }) {
+                        found.left += 1;
+                        continue;
+                    }
+                    if holds(mem, &row) {
+                        found.held += 1;
+                    } else {
+                        *found.placeable.entry(mem.to_string()).or_insert(0) += 1;
+                        found.to_place.push((mem.to_string(), row));
+                    }
+                }
+                out.push(found);
+            }
+        }
+        out
+    }
+
+    /// Place the rows of every checks ref no branch answers to
+    /// ([`Self::orphaned_check_rows`]): each row that names a write
+    /// exactly one mounted branch's history holds is united into that
+    /// mem's store, as it was written (the store reads it under the
+    /// mem's name). The orphaned ref keeps its rows. A second run finds
+    /// every such row held and writes nothing. Never run by opening a
+    /// workspace: a row changes hands only when asked.
+    pub fn place_orphaned_check_rows(&self) -> Result<Vec<PlacedChecks>, EngineError> {
+        let mut out = Vec::new();
+        for found in self.orphaned_check_rows() {
+            let mut placed = std::collections::BTreeMap::new();
+            let mut by_mem: std::collections::BTreeMap<String, Vec<CheckRecord>> =
+                Default::default();
+            for (mem, row) in found.to_place {
+                by_mem.entry(mem).or_default().push(row);
+            }
+            for (mem, rows) in by_mem {
+                let CheckHome::Store { gitdir } = self.check_home(&mem) else {
+                    continue;
+                };
+                let added =
+                    self.append_store_check_rows(&gitdir, &mem, &rows)
+                        .map_err(|e| match e {
+                            e @ EngineError::CheckNotRecorded { .. } => e,
+                            other => EngineError::CheckNotRecorded {
+                                reason: format!(
+                                    "placing the rows of `{}` in the checks ref of mem `{mem}` \
+                                 failed: {}; the rows stay on the ref they were read from",
+                                    found.ref_name,
+                                    other.prose_render()
+                                ),
+                            },
+                        })?;
+                if added > 0 {
+                    placed.insert(mem, added);
+                }
+            }
+            out.push(PlacedChecks {
+                ref_name: found.ref_name,
+                placed,
+                held: found.held,
+                left: found.left,
+            });
+        }
+        Ok(out)
+    }
+
     /// A backend over `ref_name` in `gitdir`, for reading and writing a
     /// checks tree. Never mounted, never registered.
     pub(crate) fn checks_ref_backend(

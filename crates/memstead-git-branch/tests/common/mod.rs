@@ -163,6 +163,12 @@ impl MemBackend for Tapped {
         self.on("path_history")?;
         self.inner.path_history(rel_paths)
     }
+    fn file_history(
+        &self,
+    ) -> Result<Option<std::collections::HashMap<String, Vec<String>>>, BackendError> {
+        self.on("file_history")?;
+        self.inner.file_history()
+    }
     fn write_mem_config(&self, bytes: &[u8], ctx: &CommitContext<'_>) -> Result<(), BackendError> {
         self.on("write_mem_config")?;
         self.inner.write_mem_config(bytes, ctx)

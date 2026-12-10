@@ -157,7 +157,14 @@ pub struct ListArgs {
     /// run moved. Idempotent; the file keeps its lines. An engine moves
     /// them on its own when it opens a workspace whose file changed, which
     /// this command's own opening does too, so a first run mostly reports
-    /// rows held and none moved. Takes no filter.
+    /// rows held and none moved. Then place the rows of every checks ref
+    /// no branch answers to (left behind by a mem rename under an engine
+    /// before 0.30.0, or written by hand): a row goes to the mem whose
+    /// history holds the write it names when exactly one mounted
+    /// branch's history holds it, and stays where it is otherwise. That
+    /// part runs only here, never on opening; the report counts the rows
+    /// placed, the rows a mem held already and the rows left, and a
+    /// second run places none. Takes no filter.
     #[arg(long, conflicts_with_all = ["mem", "kind", "verdict", "identity", "entity", "since", "until"])]
     pub migrate: bool,
 }
@@ -620,8 +627,16 @@ fn run_migrate(ctx: &CliContext) -> anyhow::Result<()> {
     let moved = engine
         .migrate_checks_to_stores()
         .map_err(|e| CliError::new(ExitKind::Validation, e.code(), e.prose_render()))?;
+    let orphaned = engine
+        .place_orphaned_check_rows()
+        .map_err(|e| CliError::new(ExitKind::Validation, e.code(), e.prose_render()))?;
+    let placed: usize = orphaned.iter().flat_map(|o| o.placed.values()).sum();
+    let left: usize = orphaned.iter().map(|o| o.left).sum();
     if ctx.json {
-        print_json(&serde_json::json!({ "migrated": moved }))?;
+        print_json(&serde_json::json!({
+            "migrated": moved,
+            "orphaned": { "placed": placed, "left": left, "refs": orphaned },
+        }))?;
         return Ok(());
     }
     let mut md = String::from("# Check rows moved into the stores\n\n");
@@ -633,6 +648,32 @@ fn run_migrate(ctx: &CliContext) -> anyhow::Result<()> {
             "- `{}`: {} of the file's row(s) in the store, {} moved by this run\n",
             m.mem, m.held, m.moved
         ));
+    }
+    if !orphaned.is_empty() {
+        md.push_str(&format!(
+            "\n# Rows of checks refs no branch answers to\n\n{placed} row(s) placed, {left} left.\n\n"
+        ));
+        for o in &orphaned {
+            let to: Vec<String> = o
+                .placed
+                .iter()
+                .map(|(mem, rows)| format!("{rows} placed in `{mem}`, "))
+                .collect();
+            let why = if o.left > 0 {
+                " (a row left names no write, names a write that no mounted branch's history \
+                 holds or more than one holds, is a deleted mem's, or belongs to a mem that \
+                 may not take checks)"
+            } else {
+                ""
+            };
+            md.push_str(&format!(
+                "- `{}`: {}{} already held, {} left{why}\n",
+                o.ref_name,
+                to.concat(),
+                o.held,
+                o.left
+            ));
+        }
     }
     print_markdown(&md);
     Ok(())

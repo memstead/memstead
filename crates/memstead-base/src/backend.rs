@@ -564,6 +564,23 @@ pub trait MemBackend: Send + Sync {
         Ok(None)
     }
 
+    /// Every file of this mem with the writes of the mem's own history
+    /// that changed its bytes, newest first, keyed by the file's
+    /// mem-relative path with forward slashes: for each path, what
+    /// [`Self::path_history`] answers for it alone, read in one pass
+    /// over the history. A write that joined two lines of history
+    /// counts for a path only where it left the file other than every
+    /// line it joined had it. `Ok(None)` where the storage keeps no
+    /// history to read it from.
+    ///
+    /// A reader that asks for many entities of one mem (a health pass,
+    /// a gates brief) takes this once and not one walk per entity.
+    fn file_history(
+        &self,
+    ) -> Result<Option<std::collections::HashMap<String, Vec<String>>>, BackendError> {
+        Ok(None)
+    }
+
     /// Drop every backend-side artifact for this mem — the
     /// symmetric counterpart to the writes performed by
     /// `memstead_mem_create` (entity-seed commit on the per-mem

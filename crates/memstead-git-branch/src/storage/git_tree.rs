@@ -1148,6 +1148,96 @@ impl memstead_base::backend::MemBackend for GitTreeBackend {
         ))
     }
 
+    fn file_history(
+        &self,
+    ) -> Result<
+        Option<std::collections::HashMap<String, Vec<String>>>,
+        memstead_base::backend::BackendError,
+    > {
+        use memstead_base::backend::BackendError;
+        let mut by_path: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        if self.live_tip()?.is_none() {
+            return Ok(Some(by_path));
+        }
+        // One walk over this branch, newest first: each commit with the
+        // paths it left other than its parent had them (`-m`: once per
+        // parent for a commit with several). A read; it moves no ref
+        // and writes no object. `-z` keeps every path as its bytes, and
+        // the record mark is a byte no path and no commit id holds.
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&self.gitdir)
+            .args([
+                "-c",
+                "log.showRoot=true",
+                "log",
+                "-z",
+                "--format=%x01%H %P",
+                "--name-only",
+                "--no-renames",
+                "-m",
+                &self.ref_name,
+                "--",
+            ])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| BackendError::Other(format!("git log failed to start: {e}")))?;
+        if !output.status.success() {
+            return Err(BackendError::Other(format!(
+                "git log over {} failed: {}",
+                self.ref_name,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        // A commit with several parents arrives as one record per
+        // parent, one after the other. It changed a path when the path
+        // stands in every one of them: other than each line it joined.
+        let mut pending: Option<(String, usize, std::collections::HashMap<String, usize>)> = None;
+        let settle =
+            |done: Option<(String, usize, std::collections::HashMap<String, usize>)>,
+             by_path: &mut std::collections::HashMap<String, Vec<String>>| {
+                if let Some((commit, parents, seen)) = done {
+                    let mut paths: Vec<String> = seen
+                        .into_iter()
+                        .filter(|(_, records)| *records >= parents.max(1))
+                        .map(|(path, _)| path)
+                        .collect();
+                    paths.sort();
+                    for path in paths {
+                        by_path.entry(path).or_default().push(commit.clone());
+                    }
+                }
+            };
+        for record in text.split('\u{1}').filter(|r| !r.is_empty()) {
+            let mut fields = record.split('\0');
+            let mut header = fields.next().unwrap_or_default().split_whitespace();
+            let Some(commit) = header.next().filter(|c| c.len() == 40) else {
+                continue;
+            };
+            let parents = header.count();
+            if pending.as_ref().is_none_or(|(held, _, _)| held != commit) {
+                settle(pending.take(), &mut by_path);
+                pending = Some((
+                    commit.to_string(),
+                    parents,
+                    std::collections::HashMap::new(),
+                ));
+            }
+            let seen = &mut pending.as_mut().expect("set above").2;
+            for path in fields {
+                let path = path.trim_start_matches('\n');
+                if !path.is_empty() {
+                    *seen.entry(path.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+        settle(pending.take(), &mut by_path);
+        Ok(Some(by_path))
+    }
+
     fn write_anchors_sidecar(
         &self,
         bytes: &[u8],

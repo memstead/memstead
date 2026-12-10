@@ -454,6 +454,10 @@ pub fn health_checks_axis(
         engine.check_ledger_all().in_standing_order();
     let from_ledger = CheckMaps::from_records(ledger_records.iter());
 
+    // Checks refs no branch answers to that hold rows of a mounted mem:
+    // read by no one until they are placed.
+    let orphaned = engine.orphaned_check_rows();
+
     let mut mems: Vec<String> = engine.mem_names().iter().map(|s| s.to_string()).collect();
     mems.sort();
     let mut out = serde_json::Map::new();
@@ -658,11 +662,31 @@ pub fn health_checks_axis(
                 "self_checked": capped(self_checked),
                 "confirmed_independent": capped(confirmed_independent),
                 "unconfirmable": capped(unconfirmable),
-                "comparator": "every identity that mutated the verified plan, its criteria or its session-log notes since the criterion was written; a non-criterion compares against every identity that wrote it up to the write the check saw",
+                "comparator": "every identity that mutated the verified plan, its criteria or its session-log notes since the criterion was written; a non-criterion compares against every identity that wrote it up to the write the check saw; writers are read from the notes and from the storage's history, and a record that names a write which is none of the entity's own reads unconfirmable",
                 "executors": serde_json::Value::Object(executors),
                 "readings": serde_json::Value::Object(readings),
             }),
         );
+        // A ref that holds rows of this mem which no reading sees yet,
+        // and the command that places them.
+        let unplaced: Vec<serde_json::Value> = orphaned
+            .iter()
+            .filter_map(|found| {
+                found
+                    .placeable
+                    .get(&mem)
+                    .map(|rows| serde_json::json!({ "ref": found.ref_name, "rows": rows }))
+            })
+            .collect();
+        if !unplaced.is_empty() {
+            m.insert(
+                "unplaced_rows".into(),
+                serde_json::json!({
+                    "refs": unplaced,
+                    "command": crate::engine::checks_home::PLACE_ORPHANED_ROWS_COMMAND,
+                }),
+            );
+        }
         out.insert(mem, serde_json::Value::Object(m));
     }
     serde_json::Value::Object(out)

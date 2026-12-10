@@ -168,6 +168,21 @@ workspace you delete first are gone. A folder mem, and a mem mounted
 through a mount that may not check (read-only without the `check`
 grant, or writable and denied it), keep their rows in that file.
 
+A checks ref can outlive its branch: a mem renamed by an engine before
+0.30.0 left its rows on a ref no branch answers to, and no reading sees
+them. `memstead
+health --include checks` names such a ref under `unplaced_rows` on the
+mem its rows belong to, and `memstead checks --migrate` places them: a
+row goes to the one mounted branch whose history holds the write the row
+names (`checked_write`). A row that names no write, a row whose write no
+mounted branch or more than one holds, and a row of a mem that was
+deleted stay where they are and are counted as left. A row the mem named
+in its id holds already is counted as held, whether or not it names a
+write: a ref that is a copy of a mounted mem's own rows reports nothing
+left. The run reports per ref what it placed, what was held and what it
+left, a second run places nothing, and the ref itself is never removed. No engine places these rows on its own:
+opening a workspace reads them and writes nothing.
+
 `push --all` is the whole-workspace form: it lists the remote once, skips
 every ref already in sync (a run with nothing to send prints nothing),
 prints one line per ref it moved, and names a ref it could not

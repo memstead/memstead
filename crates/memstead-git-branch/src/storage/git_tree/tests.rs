@@ -1763,3 +1763,115 @@ fn an_unreadable_blob_fails_its_own_row_not_the_whole_read() {
     assert_eq!(a.1.as_ref().unwrap(), b"# A\n");
     assert!(b.1.is_err(), "{:?}", b.1);
 }
+
+/// The one-pass file history answers, for every file, what the
+/// per-path walk answers for it alone: the writes after which the file
+/// is another file than before (made, changed, removed), newest first.
+/// A write that joined two lines of history counts for a file only
+/// where it left the file other than both lines had it.
+#[test]
+fn file_history_names_each_files_writes_and_a_join_only_where_it_changed_the_file() {
+    use memstead_base::backend::MemBackend;
+
+    let tmp = TempDir::new().unwrap();
+    let gitdir = fresh_repo_dir(tmp.path());
+    let name = "refs/heads/test";
+    let writer = GitTreeBackend::new(gitdir.clone(), name.to_string());
+    assert_eq!(
+        <GitTreeBackend as MemBackend>::file_history(&writer).unwrap(),
+        Some(Default::default()),
+        "a branch that does not exist has a history with nothing in it"
+    );
+    let write = |path: &str, bytes: &[u8]| {
+        <GitTreeBackend as MemBackend>::write_entity(&writer, Path::new(path), bytes).unwrap();
+        <GitTreeBackend as MemBackend>::commit(&writer, "w", &ctx_for_test()).unwrap()
+    };
+    let made_a = write("a b.md", b"one");
+    let made_b = write("deep/b.md", b"one");
+    let changed_a = write("a b.md", b"two");
+    <GitTreeBackend as MemBackend>::delete_entity(&writer, Path::new("deep/b.md")).unwrap();
+    let removed_b = <GitTreeBackend as MemBackend>::commit(&writer, "d", &ctx_for_test()).unwrap();
+
+    let history = <GitTreeBackend as MemBackend>::file_history(&writer)
+        .unwrap()
+        .expect("a git branch keeps a history");
+    assert_eq!(history["a b.md"], vec![changed_a.clone(), made_a.clone()]);
+    assert_eq!(
+        history["deep/b.md"],
+        vec![removed_b.clone(), made_b.clone()]
+    );
+    for path in ["a b.md", "deep/b.md"] {
+        assert_eq!(
+            Some(history[path].clone()),
+            <GitTreeBackend as MemBackend>::path_history(&writer, &[PathBuf::from(path)]).unwrap(),
+            "{path}: the one pass and the walk for the path alone agree"
+        );
+    }
+
+    // Two lines of history joined by hand: one side changes `a b.md`,
+    // the other adds `c.md`, and the join takes both as they are. A
+    // second join changes `c.md` itself.
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&gitdir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let base = removed_b.clone();
+    let left = write("a b.md", b"three");
+    git(&["update-ref", name, &base]);
+    let side = GitTreeBackend::new(gitdir.clone(), name.to_string());
+    <GitTreeBackend as MemBackend>::write_entity(&side, Path::new("c.md"), b"one").unwrap();
+    let right = <GitTreeBackend as MemBackend>::commit(&side, "c", &ctx_for_test()).unwrap();
+    // The joined tree: the left line's tree plus the right line's file.
+    let index = tmp.path().join("index");
+    let with_index = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&gitdir)
+            .args(args)
+            .env("GIT_INDEX_FILE", &index)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    with_index(&["read-tree", &left]);
+    let blob = git(&["rev-parse", &format!("{right}:c.md")]);
+    with_index(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},c.md"),
+    ]);
+    let joined_tree = with_index(&["write-tree"]);
+    let joined = git(&[
+        "commit-tree",
+        &joined_tree,
+        "-p",
+        &left,
+        "-p",
+        &right,
+        "-m",
+        "join",
+    ]);
+    git(&["update-ref", name, &joined]);
+    let reader = GitTreeBackend::new(gitdir.clone(), name.to_string());
+    let history = <GitTreeBackend as MemBackend>::file_history(&reader)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        history["a b.md"],
+        vec![left.clone(), changed_a, made_a],
+        "the join changed nothing of the file one line had changed"
+    );
+    assert_eq!(history["c.md"], vec![right.clone()]);
+}
