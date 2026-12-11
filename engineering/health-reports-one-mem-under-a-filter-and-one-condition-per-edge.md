@@ -1,7 +1,7 @@
 ---
 type: decision
 created_date: 2026-09-02T20:10:22Z
-last_modified: 2026-09-08T21:09:00Z
+last_modified: 2026-12-10T09:17:33Z
 status: accepted
 decided_on: 2026-09-02
 deciders: coordinating session (bundle B), implementing agent, operator directive 2026-09-02
@@ -26,3 +26,7 @@ A scoped read is one mem's picture; the MCP server applies the same scope (corre
 ## Options
 
 Filtering only the anchors section rejected (a half-filter is the same lie in a smaller room); suppressing every grant finding beside a dangling one rejected (it hides a genuinely missing grant).
+
+## Notes
+
+2026-12-10 amendment: the filter takes every mounted mem, a read-only mount included. Until then the scope check admitted writable mems only and refused `UNKNOWN_MEM` for a mounted read-only mem, although the unscoped report holds content for it (its entities, links and schema pin). The scoped report holds what the unscoped one holds for the mem: the conformance scan covers writable mems in both, so it stays empty under a read-only scope.
