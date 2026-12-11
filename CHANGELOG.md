@@ -7,6 +7,8 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-11
+
 ### Added
 
 - **`memstead checks --migrate` places the rows of a checks ref no
@@ -9123,7 +9125,8 @@ First tagged release, with pre-built binaries for macOS, Linux, and Windows
   store, the folder and git-branch storage backends, the `memstead` CLI, and the
   `memstead-mcp` MCP server.
 
-[Unreleased]: https://github.com/memstead/memstead/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/memstead/memstead/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/memstead/memstead/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/memstead/memstead/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/memstead/memstead/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/memstead/memstead/compare/v0.28.0...v0.29.0
